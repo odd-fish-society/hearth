@@ -14,6 +14,8 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <unistd.h>
+#include <string>
 #include <vector>
 
 namespace hearth::app_gpu_tests {
@@ -98,7 +100,8 @@ namespace hearth::app_gpu_tests {
 
 	TEST_CASE("app gpu: --capture-ui writes the PNG and its sidecar, and exits 0")
 	{
-		const std::filesystem::path dir = std::filesystem::temp_directory_path() / "hearth_app_gpu_capture";
+		// One folder per process: suites of several builds run side by side.
+		const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("hearth_app_gpu_capture_" + std::to_string(getpid()));
 		std::filesystem::create_directories(dir);
 		const std::filesystem::path png = dir / "capture.png";
 		std::filesystem::remove(png);
@@ -139,7 +142,7 @@ namespace hearth::app_gpu_tests {
 	TEST_CASE("app gpu: a frame limit before the capture exits 3")
 	{
 		AppDesc desc = Offscreen(16, 16);
-		desc.CaptureUiPath = (std::filesystem::temp_directory_path() / "hearth_app_never.png").string();
+		desc.CaptureUiPath = (std::filesystem::temp_directory_path() / ("hearth_app_never_" + std::to_string(getpid()) + ".png")).string();
 		desc.MinFrames = 10;
 		desc.FrameLimit = 4;
 		App app(desc);
