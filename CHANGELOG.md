@@ -4,6 +4,28 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.6.0
+
+Hearth builds with Kiln. Existing callers don't need to change.
+
+- Hearth builds with [Kiln](https://github.com/odd-fish-society/kiln) 0.4
+  or later (`kiln build hearth_tests hearth_platform_tests
+  hearth_default_host_tests hearth_rhi_tests hearth_rhi_gpu_tests`), which
+  fetches its libraries at their pins into the checkout's `.kiln/` folder.
+  The `hearth` plugin's modules are `core`, `platform`, `rhi`, `app` and
+  `default_host`; each suite is a target. The `headless` feature leaves out
+  the platform and the GPU layer, `hearth_app` declares the app,
+  `null_platform` builds GLFW's null platform only, and `no_zones` and
+  `no_gpu_debug` match the CMake options. A Kiln 0.5.1 workspace can
+  include Hearth's, and a plugin it already has for one of Hearth's
+  libraries is used instead of Hearth's wrapper. The CMake build stays, at
+  the same pins; its examples build in `build-cmake/`, because `build/`
+  holds the Kiln targets.
+- The suite's test library is hamr 0.2.1.
+- The app's capture cases write to a folder named for their process, so
+  two builds' suites can run side by side.
+- Hearth is under the Odd Fish Society License.
+
 ## 0.5.0
 
 The app: the loop's owner for a program that is not an engine, and a
