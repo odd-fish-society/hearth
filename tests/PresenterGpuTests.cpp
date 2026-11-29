@@ -7,6 +7,7 @@
 #include "hearth/rhi/vulkan/VulkanRhiDevice.h"
 #include "hearth/rhi/vulkan/WindowPresenter.h"
 
+#include "GpuTestPool.h"
 #include "hamr/test.h"
 #include "loom/loom.h"
 
@@ -21,14 +22,7 @@ namespace hearth::presenter_gpu_tests {
 
 	using namespace hearth::rhi;
 
-	// The pool the presenters' threads run on, one for the binary: loom's
-	// thread indices are process-wide, and the device keys its record
-	// command pools on them, so every case's workers must be the same ones.
-	void EnsurePool()
-	{
-		static loom::Pool pool({ .workerCount = 4 });
-		(void)pool;
-	}
+	using gpu_tests::EnsurePool;
 
 	// An offscreen device on its own (the presenter claims the window slot
 	// and the main context).

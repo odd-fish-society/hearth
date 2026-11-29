@@ -22,8 +22,11 @@ Hearth builds with Kiln. Existing callers don't need to change.
   the same pins; its examples build in `build-cmake/`, because `build/`
   holds the Kiln targets.
 - The suite's test library is hamr 0.2.1.
-- The app's capture cases write to a folder named for their process, so
-  two builds' suites can run side by side.
+- The GPU suite's cases share one thread pool, so they pass in any order
+  (an App case run first made pools whose new thread indices ran past the
+  device's record command pools on a machine with few cores), and the
+  app's capture cases write to a folder named for their process, so two
+  builds' suites can run side by side.
 - Hearth is under the Odd Fish Society License.
 
 ## 0.5.0

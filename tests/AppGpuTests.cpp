@@ -6,6 +6,7 @@
 #include "hearth/rhi/vulkan/VulkanRhiDevice.h"
 #include "hearth/rhi/vulkan/WindowPresenter.h"
 
+#include "GpuTestPool.h"
 #include "hamr/test.h"
 
 #include <atomic>
@@ -15,7 +16,6 @@
 #include <sstream>
 #include <string>
 #include <unistd.h>
-#include <string>
 #include <vector>
 
 namespace hearth::app_gpu_tests {
@@ -51,14 +51,15 @@ namespace hearth::app_gpu_tests {
 		std::atomic<int> Records = 0;
 	};
 
+	// Every App runs on the binary's one pool (GpuTestPool.h).
 	AppDesc Offscreen(uint32_t width, uint32_t height)
 	{
+		gpu_tests::EnsurePool();
 		AppDesc desc;
 		desc.Title = "hearth app test";
 		desc.Display = DisplayMode::Offscreen;
 		desc.RenderTargetWidth = width;
 		desc.RenderTargetHeight = height;
-		desc.Workers = 2;
 		return desc;
 	}
 
