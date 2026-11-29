@@ -1,0 +1,78 @@
+// Hearth's libraries:
+//   core           the host seam (hearth/Host.h), the log, assert and zone
+//                  macros, and the frame loop (hearth/Loop.h)
+//   platform       windows, events, input, the clipboard, gamepads and
+//                  Vulkan surfaces, on GLFW (the only Hearth code that
+//                  includes it)
+//   rhi            the GPU layer: the RHI interface, the render graph and
+//                  the Vulkan device
+//   app            the loop's owner for a program that is not an engine
+//   default_host   the host for a program without one of its own
+// A module may not name a plugin its target hasn't enabled, so `platform`
+// and `rhi` are left out under the headless feature (no GLFW or Vulkan),
+// and `app`, which needs stb, is declared only with the hearth_app feature.
+
+const flags = require "build/flags"
+
+plugin "hearth" {
+    enabled_by_default = false,
+    optional_deps = { "glfw", "vulkan_headers", "volk", "vma", "loom", "blake3", "spirv_cross", "stb_image" },
+}
+
+module "core" {
+    sources = glob("../../src/core/*.cpp"),
+    public_includes = { "../../include" },
+    public_defines = flags.core_defines,
+    flags = flags.flags,
+    public_link_flags = flags.link_flags,
+    cpp_std = "c++20",
+}
+
+if (!flags.headless) {
+    module "platform" {
+        sources = glob("../../src/platform/*.cpp"),
+        public_includes = {},
+        deps = {
+            public = { "hearth/core" },
+            private = { "glfw/glfw", "vulkan_headers/vulkan_headers" },
+        },
+        flags = flags.flags,
+        public_link_flags = flags.link_flags,
+        cpp_std = "c++20",
+    }
+
+    module "rhi" {
+        sources = { glob("../../src/rhi/*.cpp"), glob("../../src/rhi/vulkan/*.cpp") },
+        public_includes = {},
+        deps = {
+            public = { "hearth/core", "hearth/platform", "volk/volk", "vma/vma", "loom/loom" },
+            private = { "blake3/blake3", "spirv_cross/spirv_cross", "vulkan_headers/vulkan_headers" },
+        },
+        flags = flags.flags,
+        public_link_flags = flags.link_flags,
+        cpp_std = "c++20",
+    }
+}
+
+if (flags.app) {
+    module "app" {
+        sources = glob("../../src/app/*.cpp"),
+        public_includes = {},
+        deps = {
+            public = { "hearth/core", "hearth/platform", "hearth/rhi", "volk/volk", "vma/vma", "loom/loom" },
+            private = { "blake3/blake3", "stb_image/stb_image", "vulkan_headers/vulkan_headers" },
+        },
+        flags = flags.flags,
+        public_link_flags = flags.link_flags,
+        cpp_std = "c++20",
+    }
+}
+
+module "default_host" {
+    sources = glob("../../src/default_host/*.cpp"),
+    public_includes = {},
+    deps = { public = { "hearth/core" } },
+    flags = flags.flags,
+    public_link_flags = flags.link_flags,
+    cpp_std = "c++20",
+}

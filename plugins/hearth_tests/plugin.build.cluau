@@ -1,0 +1,19 @@
+// hearth_tests: the host seam, the macros with their switches off, and the
+// frame loop, against a test host (tests/TestHost.cpp).
+
+const flags = require "build/flags"
+
+plugin "hearth_tests" {
+    enabled_by_default = false,
+    public_deps = { "hearth", "hamr" },
+}
+
+module "tests" {
+    sources = { "../../tests/main.cpp", "../../tests/TestHost.cpp", "../../tests/HostTests.cpp", "../../tests/DisabledTests.cpp", "../../tests/LoopTests.cpp" },
+    private_includes = { "../../tests" },
+    deps = {
+        private = { "hearth/core", "hamr/test" },
+    },
+    flags = flags.flags,
+    cpp_std = "c++20",
+}

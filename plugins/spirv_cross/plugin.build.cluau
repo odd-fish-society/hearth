@@ -1,0 +1,15 @@
+// SPIRV-Cross's core (the parser and reflection), from the `spirv_cross`
+// dependency.
+
+plugin "spirv_cross" {
+    enabled_by_default = false,
+}
+
+c_library "spirv_cross" {
+    sources = {
+        "dep:spirv_cross/spirv_cross.cpp", "dep:spirv_cross/spirv_parser.cpp",
+        "dep:spirv_cross/spirv_cross_parsed_ir.cpp", "dep:spirv_cross/spirv_cfg.cpp",
+    },
+    public_includes = { "dep:spirv_cross" },
+    cpp_std = "c++17",
+}

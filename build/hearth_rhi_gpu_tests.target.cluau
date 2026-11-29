@@ -1,0 +1,6 @@
+target "hearth_rhi_gpu_tests" {
+    platforms = { "linux" },
+    enable_plugins = { "hearth_rhi_gpu_tests", "hearth", "glfw", "vulkan_headers", "volk", "vma", "loom", "blake3", "spirv_cross", "stb_image", "hamr" },
+    features = { hearth_app = "1" },
+    link = { "hearth_rhi_gpu_tests/tests" },
+}

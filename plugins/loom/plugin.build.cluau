@@ -1,0 +1,11 @@
+// loom, from the `loom` dependency.
+
+plugin "loom" {
+    enabled_by_default = false,
+}
+
+module "loom" {
+    sources = glob("dep:loom/src/*.cpp"),
+    public_includes = { "dep:loom/include" },
+    cpp_std = "c++20",
+}

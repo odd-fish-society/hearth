@@ -1,0 +1,10 @@
+// Vulkan-Headers, from the `vulkan_headers` dependency.
+
+plugin "vulkan_headers" {
+    enabled_by_default = false,
+}
+
+c_library "vulkan_headers" {
+    sources = {},
+    public_includes = { "dep:vulkan_headers/include" },
+}

@@ -1,0 +1,32 @@
+// GLFW (TinyEngine's fork), from the `glfw` dependency: X11 and Wayland on
+// Linux (the fork commits its generated Wayland protocol headers), or with
+// the null_platform feature the null platform only.
+
+const flags = require "build/flags"
+
+plugin "glfw" {
+    enabled_by_default = false,
+}
+
+const g = "dep:glfw/src/"
+const common: { string } = {
+    g .. "context.c", g .. "init.c", g .. "input.c", g .. "monitor.c", g .. "platform.c", g .. "vulkan.c", g .. "window.c",
+    g .. "egl_context.c", g .. "osmesa_context.c",
+    g .. "null_init.c", g .. "null_monitor.c", g .. "null_window.c", g .. "null_joystick.c",
+    g .. "posix_module.c", g .. "posix_time.c", g .. "posix_thread.c",
+}
+const windowed: { string } = {
+    g .. "posix_poll.c", g .. "linux_joystick.c",
+    g .. "x11_init.c", g .. "x11_monitor.c", g .. "x11_window.c", g .. "xkb_unicode.c", g .. "glx_context.c",
+    g .. "wl_init.c", g .. "wl_monitor.c", g .. "wl_window.c",
+}
+
+c_library "glfw" {
+    sources = flags.null_platform && common || { common, windowed },
+    public_includes = { "dep:glfw/include" },
+    defines = flags.null_platform && {} || { "_GLFW_X11", "_GLFW_WAYLAND" },
+    // The X11 backend links libX11 directly.
+    public_syslibs = flags.null_platform && {} || { "X11" },
+    // GLFW's sources use O_CLOEXEC and other POSIX names.
+    c_std = "gnu11",
+}

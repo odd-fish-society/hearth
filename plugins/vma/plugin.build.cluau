@@ -1,0 +1,11 @@
+// The Vulkan Memory Allocator's header, from the `vma` dependency (Hearth
+// compiles its implementation in src/rhi/vulkan).
+
+plugin "vma" {
+    enabled_by_default = false,
+}
+
+c_library "vma" {
+    sources = {},
+    public_includes = { "dep:vma/include" },
+}

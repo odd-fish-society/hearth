@@ -1,7 +1,9 @@
-// Hearth's suite for hamr (github.com/Aosiee/hamr): `hamr run` here.
+// Hearth's suite for hamr (github.com/odd-fish-society/hamr): `hamr run` here.
 //
-// Each configuration builds in its own build-hamr-<name> directory and runs
-// the suite binaries' cases side by side. The fast tier is GCC release and
+// Each configuration builds with Kiln (its binaries copied into
+// build-kiln-<name>/, since Kiln writes every build of a config to one bin
+// folder) or, with `--set builder=cmake`, with CMake in build-hamr-<name>/,
+// and runs the suite binaries' cases side by side. The fast tier is GCC release and
 // debug and a Clang release; the nightly tier adds the address,
 // undefined-behaviour and thread sanitizers and a build without zones and
 // the GPU developer tools. The GPU suite runs on whatever Vulkan device the
@@ -9,7 +11,9 @@
 //
 //     hamr run                       the fast tier
 //     hamr run --tier nightly        every configuration
-//     hamr run --set hamrDir=<dir>   a local hamr checkout instead of fetching
+//     hamr run --set builder=cmake   built with CMake
+//     hamr run --set kiln=<path>     another Kiln binary (default: kiln on PATH)
+//     hamr run --set hamrDir=<dir>   (CMake) a local hamr checkout instead of fetching
 //     hamr run --set glfwDir=<dir> --set vulkanHeadersDir=<dir>   the same for GLFW and Vulkan-Headers
 //     (and volkDir, vmaDir, loomDir, blake3Dir, spirvCrossDir for the GPU layer's, stbDir for the app's)
 //
@@ -22,6 +26,8 @@ type Context = hamr.Context
 const suite = hamr.suite("hearth", { budgets = { fast = 120, nightly = 480 } })
 const gcc = suite:var("gcc", "g++")
 const clang = suite:var("clang", "clang++")
+const builder = suite:var("builder", "kiln")
+const kiln = suite:var("kiln", "kiln")
 const hamrDir = suite:var("hamrDir", "")
 const glfwDir = suite:var("glfwDir", "")
 const vulkanHeadersDir = suite:var("vulkanHeadersDir", "")
@@ -43,30 +49,60 @@ for (_, library in libraryDirs) {
 	}
 }
 
-type Config = { name: string, cxx: string, type: string, flags: { string }, tier: string, sanitizer: string? }
+// type and flags are CMake's; config, features and clang are Kiln's.
+type Config = { name: string, cxx: string, type: string, flags: { string }, tier: string, sanitizer: string?,
+	config: string, features: { string }?, clang: boolean? }
 
 const configs: { Config } = {
-	{ name = "gcc-release", cxx = gcc, type = "Release", flags = {}, tier = "fast" },
-	{ name = "gcc-debug", cxx = gcc, type = "Debug", flags = {}, tier = "fast" },
-	{ name = "clang-release", cxx = clang, type = "Release", flags = {}, tier = "fast" },
-	{ name = "no-zones", cxx = gcc, type = "Debug", flags = { "-DHEARTH_NO_ZONES=ON", "-DHEARTH_GPU_DEBUG=OFF" }, tier = "nightly" },
-	{ name = "asan", cxx = gcc, type = "RelWithDebInfo", flags = { "-DHEARTH_SANITIZE=address" }, tier = "nightly", sanitizer = "address" },
-	{ name = "ubsan", cxx = gcc, type = "RelWithDebInfo", flags = { "-DHEARTH_SANITIZE=undefined" }, tier = "nightly", sanitizer = "undefined" },
-	{ name = "tsan", cxx = gcc, type = "RelWithDebInfo", flags = { "-DHEARTH_SANITIZE=thread" }, tier = "nightly", sanitizer = "thread" },
+	{ name = "gcc-release", cxx = gcc, type = "Release", flags = {}, tier = "fast", config = "release" },
+	{ name = "gcc-debug", cxx = gcc, type = "Debug", flags = {}, tier = "fast", config = "dev" },
+	{ name = "clang-release", cxx = clang, type = "Release", flags = {}, tier = "fast", config = "release", clang = true },
+	{ name = "no-zones", cxx = gcc, type = "Debug", flags = { "-DHEARTH_NO_ZONES=ON", "-DHEARTH_GPU_DEBUG=OFF" }, tier = "nightly", config = "dev", features = { "no_zones=1", "no_gpu_debug=1" } },
+	{ name = "asan", cxx = gcc, type = "RelWithDebInfo", flags = { "-DHEARTH_SANITIZE=address" }, tier = "nightly", sanitizer = "address", config = "dev-asan" },
+	{ name = "ubsan", cxx = gcc, type = "RelWithDebInfo", flags = { "-DHEARTH_SANITIZE=undefined" }, tier = "nightly", sanitizer = "undefined", config = "dev-ubsan" },
+	{ name = "tsan", cxx = gcc, type = "RelWithDebInfo", flags = { "-DHEARTH_SANITIZE=thread" }, tier = "nightly", sanitizer = "thread", config = "dev-tsan" },
 }
 
-const kPaths = { "include/**", "src/**", "tests/**", "CMakeLists.txt" }
+const kPaths = { "include/**", "src/**", "tests/**", "CMakeLists.txt", "kiln.workspace.cluau", "build/*.cluau", "plugins/**" }
+const kBinaries = { "hearth_tests", "hearth_platform_tests", "hearth_default_host_tests", "hearth_rhi_tests", "hearth_rhi_gpu_tests" }
 
 for (_, c in configs) {
-	const dir = `build-hamr-{c.name}`
+	const dir = if (builder == "cmake") `build-hamr-{c.name}` else `build-kiln-{c.name}`
 	suite:step(`build:{c.name}`, {
 		tier = c.tier,
-		doc = `Configures and builds Hearth and its suite ({c.cxx}, {c.type}).`,
+		doc = if (builder == "cmake") `Configures and builds Hearth and its suite with CMake ({c.cxx}, {c.type}).`
+			else `Builds Hearth and its suite with Kiln ({c.config}{if (c.clang) ", Clang" else ""}).`,
 		resources = { exclusive = true },
 		timeout = 900,
 		budget = if (c.sanitizer != nil) 60 else 30,
 		paths = kPaths,
 		run = function(ctx: Context) {
+			if (builder != "cmake") {
+				// The targets first: --feature and --tool take every value after them.
+				const build = { kiln, "build" }
+				for (_, b in kBinaries) {
+					table.insert(build, b)
+				}
+				for (_, a in { "--config", c.config, "--feature", "null_platform=1", "--feature", "werror=1", "-j", tostring(host.cores()) }) {
+					table.insert(build, a)
+				}
+				for (_, f in c.features or {}) {
+					table.insert(build, "--feature")
+					table.insert(build, f)
+				}
+				if (c.clang) {
+					for (_, t in { "cxx=clang++", "cc=clang" }) {
+						table.insert(build, "--tool")
+						table.insert(build, t)
+					}
+				}
+				ctx:run(build)
+				ctx:run({ "mkdir", "-p", dir })
+				for (_, b in kBinaries) {
+					ctx:run({ "cp", `.kiln/out/linux-{c.config}/bin/{b}`, `{dir}/{b}` })
+				}
+				return
+			}
 			const configure = { "cmake", "-S", ".", "-B", dir, "-G", "Ninja", `-DCMAKE_BUILD_TYPE={c.type}`, `-DCMAKE_CXX_COMPILER={c.cxx}`, "-DHEARTH_NULL_PLATFORM_ONLY=ON" }
 			if (hamrDir != "") {
 				table.insert(configure, `-DHEARTH_HAMR_DIR={hamrDir}`)

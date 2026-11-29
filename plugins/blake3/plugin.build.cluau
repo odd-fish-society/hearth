@@ -1,0 +1,13 @@
+// BLAKE3's portable C implementation, from the `blake3` dependency: the
+// checksum covers a pipeline cache file of a few megabytes, once per run.
+
+plugin "blake3" {
+    enabled_by_default = false,
+}
+
+c_library "blake3" {
+    sources = { "dep:blake3/c/blake3.c", "dep:blake3/c/blake3_dispatch.c", "dep:blake3/c/blake3_portable.c" },
+    public_includes = { "dep:blake3/c" },
+    defines = { "BLAKE3_NO_SSE2", "BLAKE3_NO_SSE41", "BLAKE3_NO_AVX2", "BLAKE3_NO_AVX512" },
+    c_std = "c11",
+}

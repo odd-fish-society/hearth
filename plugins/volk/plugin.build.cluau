@@ -1,0 +1,12 @@
+// volk, from the `volk` dependency. volk.h includes the Vulkan headers, so
+// they are on its public include path.
+
+plugin "volk" {
+    enabled_by_default = false,
+}
+
+c_library "volk" {
+    sources = { "dep:volk/volk.c" },
+    public_includes = { "dep:volk", "dep:vulkan_headers/include" },
+    c_std = "c11",
+}

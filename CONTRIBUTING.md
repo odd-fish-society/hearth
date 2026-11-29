@@ -7,8 +7,9 @@ Hearth keeps three kinds of branch.
   only moves forward to a `dev` commit that CI has passed, so CI does not
   run on `main` again.
 - **`dev`** is where work gathers between releases. Every push to it runs
-  the Linux workflow: GCC and Clang, Debug and Release, a build without zones,
-  and the address, undefined-behaviour and thread sanitizers.
+  the Linux workflow, built with Kiln: GCC and Clang, dev and release, a
+  build without zones, and the address, undefined-behaviour and thread
+  sanitizers; and one GCC Release build with CMake.
 - **Streams**, `stream/<name>`, are where a feature or a fix is built. Each
   one branches from `dev` and holds one piece of work. CI does not run on a
   push to a stream; to check one on GitHub before it lands, start the Linux

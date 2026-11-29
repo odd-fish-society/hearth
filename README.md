@@ -1,10 +1,10 @@
 # Hearth
 
-[![Linux](https://github.com/Aosiee/hearth/actions/workflows/linux.yml/badge.svg?branch=dev)](https://github.com/Aosiee/hearth/actions/workflows/linux.yml)
+[![Linux](https://github.com/odd-fish-society/hearth/actions/workflows/linux.yml/badge.svg?branch=dev)](https://github.com/odd-fish-society/hearth/actions/workflows/linux.yml)
 [![Windows: not supported](https://img.shields.io/badge/Windows-not%20supported-lightgrey)](#building)
 [![macOS: not supported](https://img.shields.io/badge/macOS-not%20supported-lightgrey)](#building)
 
-[![Release](https://img.shields.io/github/v/release/Aosiee/hearth)](https://github.com/Aosiee/hearth/releases/latest)
+[![Release](https://img.shields.io/github/v/release/odd-fish-society/hearth)](https://github.com/odd-fish-society/hearth/releases/latest)
 
 The base a real-time application stands on: the OS platform (windows,
 events, input), the frame loop and the GPU layer, shared by an engine and
@@ -226,25 +226,56 @@ int main(int argc, char** argv)
 C++20 (`std::format`), GLFW (TinyEngine's fork, fetched at its pinned
 commit) and Vulkan-Headers for the platform; volk, the Vulkan Memory
 Allocator, loom, BLAKE3 and SPIRV-Cross for the GPU layer; stb_image_write
-for the app's capture; and for the suite hamr's C++ test library. Linux is what is checked today;
-`-DHEARTH_NULL_PLATFORM_ONLY=ON` builds GLFW with its null platform alone
-(no window-system libraries, as CI does).
+for the app's capture; and for the suite hamr's C++ test library. Linux is
+what is checked today; GLFW's null platform alone needs no window-system
+libraries (CI builds it so).
+
+With [Kiln](https://github.com/odd-fish-society/kiln) 0.4 or later, which
+fetches every dependency at the commit `kiln.workspace.cluau` pins into the
+checkout's `.kiln/` folder:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-build/hearth_tests && build/hearth_platform_tests && build/hearth_default_host_tests
-build/hearth_rhi_tests && build/hearth_rhi_gpu_tests   # the second needs a Vulkan device
+kiln build hearth_tests hearth_platform_tests hearth_default_host_tests hearth_rhi_tests hearth_rhi_gpu_tests
+B=.kiln/out/linux-release/bin
+$B/hearth_tests && $B/hearth_platform_tests && $B/hearth_default_host_tests
+$B/hearth_rhi_tests && $B/hearth_rhi_gpu_tests   # the second needs a Vulkan device
 ```
 
-Each dependency is fetched at the commit or tag `CMakeLists.txt` pins;
+`--feature null_platform=1` builds GLFW with its null platform alone,
+`--config dev` is a debug build, and `--config dev-asan`, `dev-ubsan`,
+`dev-tsan` and `dev-asan-ubsan` build with the sanitizers they name.
+`--feature no_zones=1` and `--feature no_gpu_debug=1` leave out the zones
+and the GPU layer's developer tools (the `shipping` config leaves out
+both), and `--feature werror=1` adds `-Wpedantic` and makes warnings errors,
+as CI builds. `--dependency <name>=<dir>` builds against a local checkout.
+The `hearth` plugin's modules are `hearth/core`, `hearth/platform`,
+`hearth/rhi`, `hearth/app` (declared with `--feature hearth_app=1`, since
+it needs stb) and `hearth/default_host`; `--feature headless=1` leaves out
+the platform and the GPU layer, for a program without windows. A Kiln
+workspace (Kiln 0.5.1 or later) includes Hearth's with
+`workspaces = { { path = "libs/hearth" } }`; a plugin it already has for one
+of Hearth's libraries (`glfw`, `vulkan_headers`, `volk`, `vma`, `loom`,
+`blake3`, `spirv_cross`, `stb_image`, `hamr`) is used instead of Hearth's.
+
+With CMake (3.20 or later), which fetches each dependency at the commit or
+tag `CMakeLists.txt` pins:
+
+```sh
+cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build-cmake
+build-cmake/hearth_tests   # and the same binaries as above
+```
+
 `-DHEARTH_<NAME>_DIR=<dir>` uses a local checkout. A host build adds Hearth
 with `add_subdirectory` and links `hearth::core`, `hearth::platform`,
 `hearth::rhi` or `hearth::app` (plus `hearth::default_host` if it has no
 host of its own).
-The GPU suite runs on any Vulkan 1.3 device; CI uses Mesa's lavapipe. The full suite, side by side and in every configuration, runs
-through [hamr](https://github.com/Aosiee/hamr): `hamr run` (`--tier
-nightly` adds the sanitizers).
+
+The GPU suite runs on any Vulkan 1.3 device; CI uses Mesa's lavapipe. The
+full suite, side by side and in every configuration, runs through
+[hamr](https://github.com/odd-fish-society/hamr): `hamr run` (`--tier
+nightly` adds the sanitizers) builds with Kiln, or with CMake given
+`--set builder=cmake`.
 
 ## Branches and releases
 

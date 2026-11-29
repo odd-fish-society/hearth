@@ -1,0 +1,18 @@
+// hearth_default_host_tests: the default host.
+
+const flags = require "build/flags"
+
+plugin "hearth_default_host_tests" {
+    enabled_by_default = false,
+    public_deps = { "hearth", "hamr" },
+}
+
+module "tests" {
+    sources = { "../../tests/DefaultHostTests.cpp" },
+    private_includes = { "../../tests" },
+    deps = {
+        private = { "hearth/default_host", "hamr/test" },
+    },
+    flags = flags.flags,
+    cpp_std = "c++20",
+}

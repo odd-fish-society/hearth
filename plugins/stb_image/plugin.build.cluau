@@ -1,0 +1,10 @@
+// stb's image headers (stb_image_write.h), from the `stb_image` dependency.
+
+plugin "stb_image" {
+    enabled_by_default = false,
+}
+
+c_library "stb_image" {
+    sources = {},
+    public_includes = { "dep:stb_image" },
+}

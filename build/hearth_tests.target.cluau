@@ -1,0 +1,5 @@
+target "hearth_tests" {
+    platforms = { "linux" },
+    enable_plugins = { "hearth_tests", "hearth", "glfw", "vulkan_headers", "volk", "vma", "loom", "blake3", "spirv_cross", "stb_image", "hamr" },
+    link = { "hearth_tests/tests" },
+}

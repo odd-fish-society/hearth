@@ -1,7 +1,8 @@
-# A release for each version tag (vX.Y.Z): Hearth built and its suite run
-# on Linux, then published as a GitHub release whose notes are the tag's
-# message. GitHub attaches the source archives; a program builds Hearth
-# from source (FetchContent or add_subdirectory). An existing tag is
+# A release for each version tag (vX.Y.Z): Hearth built with Kiln and its
+# suite run on Linux, then published as a GitHub release whose notes are the
+# tag's message. GitHub attaches the source archives; a program builds
+# Hearth from source (a Kiln workspace including Hearth's, FetchContent or
+# add_subdirectory). An existing tag is
 # released again by running the workflow by hand with its name.
 name: Release
 
@@ -39,35 +40,27 @@ jobs:
             exit 1
           fi
 
-      - name: The pinned hamr commit
-        id: pins
-        run: echo "hamr=$(sed -n 's/^set(HEARTH_HAMR_COMMIT \([0-9a-f]*\).*/\1/p' CMakeLists.txt)" >> "$GITHUB_OUTPUT"
-
-      - name: Check out hamr
-        uses: actions/checkout@v5
+      - uses: odd-fish-society/kiln/.github/actions/setup-kiln@v0.5.1
         with:
-          repository: Aosiee/hamr
-          ref: ${{ steps.pins.outputs.hamr }}
-          path: external/hamr
+          version: 0.5.1
 
       - name: Build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-            -DHEARTH_HAMR_DIR="$GITHUB_WORKSPACE/external/hamr" -DHEARTH_NULL_PLATFORM_ONLY=ON
-          cmake --build build -j "$(nproc)"
+          kiln build hearth_tests hearth_platform_tests hearth_default_host_tests hearth_rhi_tests hearth_rhi_gpu_tests \
+            --feature null_platform=1 --feature werror=1 -j "$(nproc)" --progress plain
 
       - name: Suite
         run: |
-          timeout 10m build/hearth_tests
-          timeout 10m build/hearth_platform_tests
-          timeout 10m build/hearth_default_host_tests
-          timeout 10m build/hearth_rhi_tests
+          timeout 10m .kiln/out/linux-release/bin/hearth_tests
+          timeout 10m .kiln/out/linux-release/bin/hearth_platform_tests
+          timeout 10m .kiln/out/linux-release/bin/hearth_default_host_tests
+          timeout 10m .kiln/out/linux-release/bin/hearth_rhi_tests
 
       - name: Install lavapipe
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
 
       - name: GPU suite
-        run: timeout 10m build/hearth_rhi_gpu_tests
+        run: timeout 10m .kiln/out/linux-release/bin/hearth_rhi_gpu_tests
 
       - name: Notes from the tag
         run: |
@@ -75,11 +68,19 @@ jobs:
           {
             git tag -l --format='%(contents)' "$TAG"
             echo
+            echo "Use it from Kiln (0.5.1 or later): check it out inside your workspace and include its"
+            echo "workspace; a plugin you already have for one of its libraries (glfw, vulkan_headers,"
+            echo "volk, vma, loom, blake3, spirv_cross, stb_image, hamr) is used instead of its own."
+            echo
+            echo '```cluau'
+            echo 'workspace "game" { workspaces = { { path = "libs/hearth" } } }'
+            echo '```'
+            echo
             echo "Use it from CMake:"
             echo
             echo '```cmake'
             echo "include(FetchContent)"
-            echo "FetchContent_Declare(hearth GIT_REPOSITORY https://github.com/Aosiee/hearth.git GIT_TAG $TAG)"
+            echo "FetchContent_Declare(hearth GIT_REPOSITORY https://github.com/odd-fish-society/hearth.git GIT_TAG $TAG)"
             echo "FetchContent_MakeAvailable(hearth)"
             echo "target_link_libraries(my_program PRIVATE hearth::platform)"
             echo '```'

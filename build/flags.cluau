@@ -1,0 +1,77 @@
+// The compile and link flags and the switches of Hearth's own code, by
+// config and feature.
+//
+//   release, dev, shipping   no sanitizer
+//   dev-asan, dev-ubsan, dev-tsan, dev-asan-ubsan   the sanitizers they name
+//
+// Asserts are checked in the dev configs. Zones and the GPU layer's
+// developer tools (validation layers, object names, debug labels, GPU
+// timestamps) are on in every config but shipping.
+//
+// Features (`--feature name=1`):
+//   werror           -Wpedantic, and warnings are errors (what CI builds
+//                    with)
+//   no_zones         compile the profiler zones out
+//   no_gpu_debug     build the GPU layer without its developer tools
+//   headless         core and default_host only: no platform or GPU layer,
+//                    so no GLFW or Vulkan (a server)
+//   hearth_app       declare hearth::app (it needs stb)
+//   null_platform    GLFW with its null platform only: no X11 or Wayland
+//                    libraries, and no display to run the platform cases
+
+let conf = config.config
+let features = config.features
+
+let debug = conf == "dev" || string.sub(conf, 1, 4) == "dev-"
+let shipping = !debug && conf != "release"
+
+let sanitize: { string } =
+    (conf == "dev-asan" && { "-fsanitize=address", "-fno-omit-frame-pointer" })
+    || (conf == "dev-tsan" && { "-fsanitize=thread" })
+    || (conf == "dev-ubsan" && { "-fsanitize=undefined", "-fno-sanitize-recover=undefined" })
+    || (conf == "dev-asan-ubsan" && { "-fsanitize=address", "-fsanitize=undefined", "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer" })
+    || {}
+
+let flags: { string } = {}
+for (_, f in ipairs(sanitize)) {
+    table.insert(flags, f)
+}
+table.insert(flags, "-Wall")
+table.insert(flags, "-Wextra")
+if (features.werror == "1") {
+    table.insert(flags, "-Wpedantic")
+    // vk_mem_alloc.h marks pointers _Nullable/_Nonnull under Clang, which
+    // -Wpedantic flags; a CMake build includes it as a system header, and
+    // Kiln has no system include paths. GCC ignores the unknown option.
+    table.insert(flags, "-Wno-nullability-extension")
+    table.insert(flags, "-Werror")
+}
+
+let link_flags: { string } =
+    (conf == "dev-asan" && { "-fsanitize=address" })
+    || (conf == "dev-tsan" && { "-fsanitize=thread" })
+    || (conf == "dev-ubsan" && { "-fsanitize=undefined" })
+    || (conf == "dev-asan-ubsan" && { "-fsanitize=address", "-fsanitize=undefined" })
+    || {}
+
+// hearth::core's public defines: they must match in every TU, since the
+// GPU device's layout depends on HEARTH_GPU_DEBUG.
+let core_defines: { string } = {}
+if (debug) {
+    table.insert(core_defines, "HEARTH_ENABLE_ASSERTS")
+}
+if (!shipping && features.no_zones != "1") {
+    table.insert(core_defines, "HEARTH_ENABLE_ZONES")
+}
+if (!shipping && features.no_gpu_debug != "1") {
+    table.insert(core_defines, "HEARTH_GPU_DEBUG")
+}
+
+return {
+    flags = flags,
+    link_flags = link_flags,
+    core_defines = core_defines,
+    headless = features.headless == "1",
+    app = features.hearth_app == "1" && features.headless != "1",
+    null_platform = features.null_platform == "1",
+}

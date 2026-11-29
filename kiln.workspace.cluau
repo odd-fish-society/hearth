@@ -1,0 +1,72 @@
+// Hearth's Kiln workspace. Its libraries are dependencies: Kiln fetches them
+// at the commits below into .kiln/store and links them at .kiln/deps/<name>
+// (`--dependency glfw=<dir>` builds against your own checkout instead).
+// CMakeLists.txt pins the same commits for the CMake build.
+//
+//     kiln build hearth_tests hearth_platform_tests hearth_default_host_tests hearth_rhi_tests hearth_rhi_gpu_tests
+//     kiln build ... --feature null_platform=1     GLFW's null platform only (no X11 or Wayland libraries)
+//     kiln build ... --config dev-asan             with a sanitizer
+//
+// A workspace that includes this one (Kiln 0.5) and has a plugin of any of
+// these names uses its own instead, and fetches nothing for it.
+
+workspace "hearth" {
+    kiln_version = ">=0.4",
+    strict_globs = true,
+    cpp_std = "c++20",
+    default_config = "release",
+}
+
+// TinyEngine's fork of GLFW, for the platform.
+dependency "glfw" {
+    git = "https://github.com/Aosiee/te-glfw-fork.git",
+    commit = "21b45cdfe6547987a711673982cb10e0905f0722",
+}
+
+// Vulkan-Headers v1.4.354.
+dependency "vulkan_headers" {
+    git = "https://github.com/KhronosGroup/Vulkan-Headers.git",
+    commit = "d5f520ad23842d578d8a2f8ac68c071fe9161767",
+}
+
+// volk vulkan-sdk-1.4.328.0: Vulkan loaded at run time.
+dependency "volk" {
+    git = "https://github.com/zeux/volk.git",
+    commit = "f30088b3f4160810b53e19258dd2f7395e5f0ba3",
+}
+
+// The Vulkan Memory Allocator v3.2.1.
+dependency "vma" {
+    git = "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git",
+    commit = "c788c52156f3ef7bc7ab769cb03c110a53ac8fcb",
+}
+
+// loom: the submit threads and record jobs.
+dependency "loom" {
+    git = "https://github.com/odd-fish-society/loom.git",
+    commit = "83f9b4468b19d3b1427db3bcb14ff144440e2882",
+}
+
+// BLAKE3 1.5.4: the pipeline cache file's checksum and the capture's hash.
+dependency "blake3" {
+    git = "https://github.com/BLAKE3-team/BLAKE3.git",
+    commit = "95e42b84fc4709974c7b23c7ae885989ab36c31e",
+}
+
+// SPIRV-Cross vulkan-sdk-1.4.328.0: shader reflection.
+dependency "spirv_cross" {
+    git = "https://github.com/KhronosGroup/SPIRV-Cross.git",
+    commit = "7affe74d77f93a622bb5002789d5332d32e512ee",
+}
+
+// stb (its image headers): stb_image_write, for hearth::app's capture.
+dependency "stb_image" {
+    git = "https://github.com/nothings/stb.git",
+    commit = "6b5799bae8a1fe3792691ef4b72ae26434c3e799",
+}
+
+// hamr 0.2.1: only its C++ test library, for the suite.
+dependency "hamr" {
+    git = "https://github.com/odd-fish-society/hamr.git",
+    commit = "bf6027108676679c16a684ef3c5e0ccf2825a85c",
+}

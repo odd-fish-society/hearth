@@ -1,0 +1,20 @@
+// hearth_rhi_gpu_tests: the GPU layer on this machine's Vulkan device (lavapipe
+// in CI): an offscreen device, a compute dispatch read back, the bindless
+// retire, an offscreen presenter and its clients, the app.
+
+const flags = require "build/flags"
+
+plugin "hearth_rhi_gpu_tests" {
+    enabled_by_default = false,
+    public_deps = { "hearth", "hamr", "volk", "vma", "vulkan_headers", "loom" },
+}
+
+module "tests" {
+    sources = { "../../tests/main.cpp", "../../tests/RhiGpuTests.cpp", "../../tests/PresenterGpuTests.cpp", "../../tests/AppGpuTests.cpp" },
+    private_includes = { "../../tests" },
+    deps = {
+        private = { "hearth/app", "hearth/default_host", "hamr/test", "volk/volk", "vma/vma", "vulkan_headers/vulkan_headers", "loom/loom" },
+    },
+    flags = flags.flags,
+    cpp_std = "c++20",
+}

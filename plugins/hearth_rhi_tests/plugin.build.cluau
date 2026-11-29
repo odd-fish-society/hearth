@@ -1,0 +1,19 @@
+// hearth_rhi_tests: the GPU layer's cases that need no GPU (the render graph,
+// the pipeline cache file, the descriptor write log) and the app's flags.
+
+const flags = require "build/flags"
+
+plugin "hearth_rhi_tests" {
+    enabled_by_default = false,
+    public_deps = { "hearth", "hamr", "volk", "vma", "vulkan_headers", "loom" },
+}
+
+module "tests" {
+    sources = { "../../tests/main.cpp", "../../tests/RenderGraphTests.cpp", "../../tests/PipelineCacheFileTests.cpp", "../../tests/DescriptorLogUtilTests.cpp", "../../tests/AppArgsTests.cpp" },
+    private_includes = { "../../tests" },
+    deps = {
+        private = { "hearth/app", "hearth/default_host", "hamr/test", "volk/volk", "vma/vma", "vulkan_headers/vulkan_headers", "loom/loom" },
+    },
+    flags = flags.flags,
+    cpp_std = "c++20",
+}
