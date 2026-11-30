@@ -4,6 +4,32 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.9.0
+
+Shadow maps on both devices: comparison samplers, and on WebGPU, depth
+textures and storage buffers in a pipeline's group 0. Two Vulkan
+`BeginRendering` bugs are fixed. Existing callers don't need to change.
+
+- `SamplerDesc::CompareEnable` and `Compare` make a comparison sampler: a
+  sample compares the reference with the texel and returns 1 or 0 (linear
+  filtering averages the neighbours' results). `VulkanRhiDevice::GetSampler`
+  gives a sampler's Vulkan object, to write into a descriptor with a view.
+- `WebGpuDevice::CreatePipeline(desc, webgpu::BindingLayout, name)` lays out
+  group 0: texture pairs (`@binding(2i)`, `@binding(2i + 1)`) that are each
+  `Filterable` (`texture_2d<f32>` + `sampler`), `Unfilterable` (+ a
+  non-filtering sampler, for 32-bit float formats) or `Depth`
+  (`texture_depth_2d` + `sampler_comparison`), then read-only storage
+  buffers, bound with the new `WebGpuCommandList::BindStorageBuffers`. A
+  bind that does not suit its pair (the format, or the sampler's filtering
+  or comparison) skips the draw with an error. `CreatePipeline(desc,
+  textureCount, name)` is the all-`Filterable` form, as before.
+- Vulkan `BeginRendering` now renders one layer (the layer count was 0, a
+  validation error for every caller), and a depth-only pass renders over
+  its depth attachment (its render area was empty and the GPU hung).
+- The web smoke sample draws a depth-only pass and samples it through a
+  comparison sampler, its colours from a storage buffer; the GPU suite
+  checks a LESS and a GREATER comparison sampler on one depth texel.
+
 ## 0.8.0
 
 Hearth builds for the web: a browser platform and a WebGPU device, beside
