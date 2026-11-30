@@ -275,6 +275,140 @@ TEST_CASE("loop: a stop inside a frame finishes the frame without the cap's wait
 	CHECK(loop.FrameIndex() == 2);
 }
 
+TEST_CASE("loop: RunFrame runs one frame of the phases Run runs, in the same order")
+{
+	hearth::test::Reset();
+	std::vector<std::string> ran;
+	auto build = [&ran](Loop& loop) {
+		auto record = [&ran](const char* name) { return [&ran, name](const Frame& frame) { ran.push_back(std::to_string(frame.Index) + " " + name); }; };
+		loop.SetFixedStep(0.125, 8);
+		loop.SetFixedDelta(0.25);
+		loop.Add(Phase::EndFrame, 100, "end", record("end"));
+		loop.Add(Phase::Update, 200, "update.b", record("update.b"));
+		loop.Add(Phase::Update, 100, "update.a", record("update.a"));
+		loop.Add(Phase::BeginFrame, 100, "begin", record("begin"));
+		loop.Add(Phase::Present, 100, "present", record("present"));
+		loop.Add(Phase::Pump, 100, "pump", record("pump"));
+		loop.Add(Phase::Events, 100, "events", record("events"));
+		loop.Add(Phase::Input, 100, "input", record("input"));
+		loop.Add(Phase::Simulate, 100, "simulate", record("simulate"));
+		loop.AddFixed(100, "fixed", [&ran](const Frame& frame, const FixedStep& step) {
+			ran.push_back(std::to_string(frame.Index) + " fixed " + std::to_string(step.Tick));
+		});
+	};
+
+	Loop run;
+	TestTime runTime;
+	runTime.Attach(run);
+	build(run);
+	StopAfter(run, 2);
+	REQUIRE(run.Run());
+	const std::vector<std::string> fromRun = ran;
+	ran.clear();
+
+	Loop frames;
+	TestTime frameTime;
+	frameTime.Attach(frames);
+	build(frames);
+	CHECK_FALSE(frames.IsRunning());
+	CHECK(frames.RunFrame());
+	CHECK_FALSE(frames.IsRunning());
+	CHECK_FALSE(frames.InFrame());
+	CHECK(frames.RunFrame());
+	CHECK(ran == fromRun);
+	CHECK(frames.FrameIndex() == 2);
+	CHECK(frames.FixedTick() == 4);
+	CHECK(frames.LastDelta() == 0.25);
+	CHECK_FALSE(Refused());
+}
+
+TEST_CASE("loop: RunFrame logs the order once, measures the delta between calls and never waits")
+{
+	hearth::test::Reset();
+	Loop loop;
+	TestTime time;
+	time.Attach(loop);
+	time.Now = 5.0;
+	loop.SetFrameCap(0.5);
+	std::vector<Frame> frames;
+	loop.Add(Phase::Update, 100, "update", [&](const Frame& frame) {
+		CHECK(loop.InFrame());
+		CHECK(loop.IsRunning());
+		frames.push_back(frame);
+	});
+	CHECK(loop.RunFrame());
+	time.Now += 0.1;
+	CHECK(loop.RunFrame());
+	time.Now += 0.3;
+	CHECK(loop.RunFrame());
+	REQUIRE(frames.size() == 3);
+	CHECK(frames[0].Index == 1);
+	CHECK(frames[0].Delta == 0.0);
+	CHECK(frames[1].Delta == hamr::test::Approx(0.1));
+	CHECK(frames[2].Delta == hamr::test::Approx(0.3));
+	CHECK(frames[2].Time == hamr::test::Approx(5.4));
+	CHECK(time.Sleeps.empty());
+	int orderLines = 0;
+	for (const hearth::test::Call& call : hearth::test::Calls())
+		if (call.What == "log" && call.Category == "LogLoop" && call.Text.starts_with("Loop: "))
+			++orderLines;
+	CHECK(orderLines == 1);
+}
+
+TEST_CASE("loop: RunFrame returns false once stopping; a stop inside a frame finishes it")
+{
+	hearth::test::Reset();
+	Loop loop;
+	TestTime time;
+	time.Attach(loop);
+	std::vector<std::string> ran;
+	loop.Add(Phase::Update, 100, "update", [&](const Frame& frame) {
+		ran.push_back("update");
+		if (frame.Index == 2)
+			loop.Stop();
+	});
+	loop.Add(Phase::Present, 100, "present", [&](const Frame&) { ran.push_back("present"); });
+	CHECK(loop.RunFrame());
+	CHECK_FALSE(loop.RunFrame()); // frame 2 stopped, after finishing
+	CHECK_FALSE(loop.RunFrame()); // sticky: no frame runs
+	CHECK(ran == std::vector<std::string>{ "update", "present", "update", "present" });
+	CHECK(loop.FrameIndex() == 2);
+	CHECK_FALSE(Refused());
+
+	Loop stopped;
+	time.Attach(stopped);
+	int runs = 0;
+	stopped.Add(Phase::Update, 100, "update", [&](const Frame&) { ++runs; });
+	stopped.Stop();
+	CHECK_FALSE(stopped.RunFrame());
+	CHECK(runs == 0);
+}
+
+TEST_CASE("loop: RunFrame is refused inside a frame and while Run runs")
+{
+	hearth::test::Reset();
+	Loop loop;
+	TestTime time;
+	time.Attach(loop);
+	bool nested = true;
+	loop.Add(Phase::Update, 100, "update", [&](const Frame&) { nested = loop.RunFrame(); });
+	StopAfter(loop, 1);
+	loop.Run();
+	CHECK_FALSE(nested);
+	CHECK(Refused());
+	CHECK(loop.FrameIndex() == 1);
+
+	hearth::test::Reset();
+	Loop driven;
+	time.Attach(driven);
+	bool runInside = true;
+	driven.Add(Phase::Update, 100, "update", [&](const Frame&) { runInside = driven.Run(); });
+	CHECK(driven.RunFrame());
+	CHECK_FALSE(runInside);
+	CHECK(Refused());
+	CHECK(driven.FrameIndex() == 1);
+}
+
 TEST_CASE("loop: a stop before Run runs no frame")
 {
 	hearth::test::Reset();

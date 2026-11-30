@@ -198,6 +198,25 @@ namespace hearth {
 			m_Sleep(cap - spent);
 	}
 
+	void Loop::RunOneFrame()
+	{
+		const double start = m_Clock();
+		const double delta = m_FixedDelta > 0.0 ? m_FixedDelta : start - m_LastStart;
+		m_LastStart = start;
+		m_LastDelta = delta;
+		const Frame frame{ ++m_FrameIndex, start, delta, false };
+		m_InFrame = true;
+		for (uint32_t index = 0; index < kPhaseCount; ++index)
+		{
+			const Phase phase = static_cast<Phase>(index);
+			if (phase == Phase::Fixed)
+				RunFixed(frame);
+			else
+				RunPhase(phase, frame);
+		}
+		m_InFrame = false;
+	}
+
 	bool Loop::Run()
 	{
 		HEARTH_ASSERT(IsOwnerThread(), "a loop runs on its own thread");
@@ -208,29 +227,39 @@ namespace hearth {
 		}
 		m_Running = true;
 		LogOrder();
-		double last = m_Clock();
+		m_LastStart = m_Clock();
+		m_Started = true;
 		while (!IsStopping())
 		{
-			const double start = m_Clock();
-			const double delta = m_FixedDelta > 0.0 ? m_FixedDelta : start - last;
-			last = start;
-			m_LastDelta = delta;
-			const Frame frame{ ++m_FrameIndex, start, delta, false };
-			m_InFrame = true;
-			for (uint32_t index = 0; index < kPhaseCount; ++index)
-			{
-				const Phase phase = static_cast<Phase>(index);
-				if (phase == Phase::Fixed)
-					RunFixed(frame);
-				else
-					RunPhase(phase, frame);
-			}
-			m_InFrame = false;
+			RunOneFrame();
 			if (!IsStopping())
-				CapFrame(start, m_FrameCap);
+				CapFrame(m_LastStart, m_FrameCap);
 		}
 		m_Running = false;
 		return true;
+	}
+
+	bool Loop::RunFrame()
+	{
+		HEARTH_ASSERT(IsOwnerThread(), "a loop runs on its own thread");
+		if (m_Running || m_InFrame)
+		{
+			HEARTH_LOG_ERROR(LogLoop, "RunFrame refused: {}", m_InFrame ? "called inside a frame" : "Run drives the loop");
+			HEARTH_ASSERT(false, "RunFrame is called inside a frame or while Run runs");
+			return false;
+		}
+		if (IsStopping())
+			return false;
+		if (!m_Started)
+		{
+			LogOrder();
+			m_LastStart = m_Clock();
+			m_Started = true;
+		}
+		m_Running = true;
+		RunOneFrame();
+		m_Running = false;
+		return !IsStopping();
 	}
 
 	bool Loop::RunPaused(const std::function<bool()>& keepPaused)

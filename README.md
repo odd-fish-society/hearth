@@ -85,6 +85,10 @@ loop.Run();                         // until loop.Stop()
   way while the simulation stands still.
 - **Zones:** each client runs in a profiler zone named by it
   (`.Zone = false` opts out).
+- **One frame at a time:** `RunFrame()` runs one frame of the same phases
+  and returns false once the loop is stopping, for a program whose frames
+  are driven from outside (a browser's animation callback). It never waits
+  off the frame cap; that wait is `Run`'s, between its frames.
 - `SetClock`, `SetSleep` and `SetFixedDelta` make a run deterministic (a
   capture) or testable.
 

@@ -109,6 +109,13 @@ namespace hearth {
 		// Runs frames until Stop. Logs the clients' order first. Refused
 		// (false) while running.
 		bool Run();
+		// Runs one frame, the phases Run runs, and returns whether the loop
+		// goes on (false once it is stopping; a stop before the call runs no
+		// frame). For a program whose frames are driven from outside, such
+		// as a browser's animation callback: the first call logs the order,
+		// and no call waits off the frame cap (that wait is Run's, between
+		// its frames). Refused (false) inside a frame or while Run runs.
+		bool RunFrame();
 		// Runs paused frames until `keepPaused` returns false or the loop
 		// stops; called from a client inside a frame (or outside Run). The
 		// running frame's own delta and fixed accumulator are untouched.
@@ -120,6 +127,7 @@ namespace hearth {
 		void Stop();
 
 		bool IsStopping() const;
+		// Run is running, or a RunFrame frame is.
 		bool IsRunning() const { return m_Running; }
 		bool InFrame() const { return m_InFrame; }
 		bool IsPaused() const { return m_Paused; }
@@ -150,6 +158,7 @@ namespace hearth {
 		void RunPhase(Phase phase, const Frame& frame);
 		void RunFixed(const Frame& frame);
 		void CapFrame(double frameStart, double cap);
+		void RunOneFrame();
 
 		std::vector<Client> m_Clients; // sorted by (phase, key)
 		ClientId m_NextId = 1;
@@ -162,6 +171,8 @@ namespace hearth {
 		double m_PausedFrameCap = 1.0 / 60.0;
 		double m_Accumulator = 0.0;
 		double m_LastDelta = 0.0;
+		double m_LastStart = 0.0;   // the previous frame's start, for the next delta
+		bool m_Started = false;     // the order logged and m_LastStart seeded
 		uint64_t m_FrameIndex = 0;
 		uint64_t m_FixedTick = 0;
 		bool m_Running = false;
