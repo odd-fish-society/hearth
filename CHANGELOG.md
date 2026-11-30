@@ -4,6 +4,22 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.7.0
+
+Hearth uses loom 0.21.2 (from 0.9.0). Callers that use loom themselves
+update their own calls (loom's CHANGELOG.md opens with what changed for
+callers of 0.9.0); Hearth's own API is unchanged.
+
+- loom is pinned at 0.21.2, for Kiln and for CMake. A host that runs its
+  own pool, as `App` lets it, needs loom 0.21 or later: Hearth now names
+  `loom::PoolConfig`, `HasActivePool` and `TaskDesc::profilerTag`.
+- The presenter no longer raises its frame counters with a negative
+  `Signal`, which loom now ignores (so the next signal ended the program):
+  the enqueue raises the count with `AddToCounter`, and a counter that has
+  reached zero is replaced by a new one. `Stop` destroys each slot's
+  counters once the submit thread has finished, so a window that closes
+  no longer leaves two counters live in the pool.
+
 ## 0.6.0
 
 Hearth builds with Kiln. Existing callers don't need to change.
