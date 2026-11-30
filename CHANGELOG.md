@@ -4,6 +4,42 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.8.0
+
+Hearth builds for the web: a browser platform and a WebGPU device, beside
+GLFW and Vulkan, which stay the first tier. Existing callers don't need to
+change.
+
+- `Loop::RunFrame` runs one frame, the phases `Run` runs, for a program
+  whose frames are driven from outside (a browser's animation callback).
+  It returns whether the loop goes on, logs the order on its first call and
+  never waits off the frame cap.
+- On Kiln's `web` platform (Emscripten, wasm64 with threads; a Kiln 0.8
+  workspace declares its tools) the build defines `HEARTH_PLATFORM_WEB`,
+  and the platform is the browser through Emscripten's html5 API
+  (`Backend::Web`): one window on the page's canvas
+  (`Window::CanvasSelector()`), keys by their DOM `code`, the mouse, the
+  wheel, focus, pointer lock, CSS cursors and standard-mapping gamepads.
+  The clipboard is empty, and the Vulkan surface helpers are not declared.
+- On the web the GPU layer is a WebGPU device (`hearth/rhi/webgpu/`, over
+  Dawn's webgpu.h for Emscripten, from the host's `emdawnwebgpu` plugin).
+  `webgpu::RequestDevice` hands the device over asynchronously; command
+  lists record on any thread and `Submit` replays them on the device's
+  thread; the timeline completes through the queue's work-done callback,
+  and a lost device ends every wait. A `webgpu::CanvasPresenter` hands out
+  each frame's canvas texture.
+- Shaders can come as WGSL: `ShaderDesc` and `Device::CreateShaderFromDesc`
+  (which other devices answer with the SPIR-V). On WebGPU, push constants
+  are a storage buffer at `@group(1) @binding(0)`.
+- Core WebGPU has no bindless set, so a pipeline made with
+  `WebGpuDevice::CreatePipeline(desc, textureCount, name)` samples
+  per-draw texture/sampler pairs from group 0, bound by
+  `WebGpuCommandList::BindTextures` and cached as bind groups. What the
+  device can't honour (shader reload, SPIR-V, labels, timestamps, dynamic
+  depth bias) it says once in the log.
+- `hearth_web_smoke` (`samples/web_smoke`) is the web build's smoke test:
+  the canvas, the device and `RunFrame` frames.
+
 ## 0.7.0
 
 Hearth uses loom 0.21.2 (from 0.9.0). Callers that use loom themselves
