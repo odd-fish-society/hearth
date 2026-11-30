@@ -44,7 +44,7 @@ dependency "vma" {
 // loom: the submit threads and record jobs.
 dependency "loom" {
     git = "https://github.com/odd-fish-society/loom.git",
-    commit = "83f9b4468b19d3b1427db3bcb14ff144440e2882",
+    commit = "3f75aced1d2b224e40d50c2cc4ddbd9f19df022e",
 }
 
 // BLAKE3 1.5.4: the pipeline cache file's checksum and the capture's hash.

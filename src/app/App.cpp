@@ -201,9 +201,9 @@ namespace hearth {
 
 		// A program that already runs a pool keeps it (loom has one at a
 		// time); otherwise the App owns one.
-		if (!loom::IsInitialised())
+		if (!loom::HasActivePool())
 		{
-			loom::LoomConfig poolConfig;
+			loom::PoolConfig poolConfig;
 			poolConfig.workerCount = m_Desc.Workers;
 			m_Pool = std::make_unique<loom::Pool>(poolConfig);
 		}

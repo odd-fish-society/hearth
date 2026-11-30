@@ -121,10 +121,7 @@ namespace hearth::rhi {
 		// frame at a time and in order; it never steals other work.
 		m_SubmitThread = loom::RegisterDedicatedThread({ .name = "Frame Submit", .idle = loom::DedicatedConfig::Idle::Sleep });
 		for (uint32_t i = 0; i < VulkanDevice::FramesInFlight; i++)
-		{
 			m_FrameSubmissions[i].Presenter = this;
-			m_FrameSubmissions[i].Complete = loom::CreateCounter(0);
-		}
 	}
 
 	void WindowPresenter::Stop()
@@ -159,6 +156,19 @@ namespace hearth::rhi {
 				lastSubmittedValue = std::max(lastSubmittedValue, m_FrameLastValues[i].load());
 		}
 		m_SubmitThread = loom::kInvalidDedicated;
+		// The join ran every frame's submit task, so each counter is at zero.
+		for (FrameSubmission& submission : m_FrameSubmissions)
+		{
+			for (loom::CounterHandle* counter : { &submission.RecordDone, &submission.Complete })
+			{
+				if (*counter != loom::kInvalidCounter)
+				{
+					loom::WaitFor(*counter, loom::Help::BlockOnly);
+					loom::DestroyCounter(*counter);
+					*counter = loom::kInvalidCounter;
+				}
+			}
+		}
 
 		// The window's per-slot GPU state retires before the slot can go to a
 		// new window: the new owner's first pool reset waits only its own
@@ -290,14 +300,26 @@ namespace hearth::rhi {
 			if (client)
 				client->Publish(windowFrame);
 		}
-		loom::Signal(frame.Complete, -1); // one more frame in flight (0 -> 1)
+		// One more frame in flight. A count that reached zero cannot be
+		// raised again (its waits may have returned): that counter is done
+		// with, and the frame starts a new one.
+		if (frame.Complete == loom::kInvalidCounter || !loom::AddToCounter(frame.Complete))
+		{
+			if (frame.Complete != loom::kInvalidCounter)
+			{
+				// Zero, but the last signal may still be settling it.
+				loom::WaitFor(frame.Complete, loom::Help::BlockOnly);
+				loom::DestroyCounter(frame.Complete);
+			}
+			frame.Complete = loom::CreateCounter(1);
+		}
 #if defined(HEARTH_GPU_DEBUG)
 		loom::Submit(loom::TaskDesc{ .fn = &WindowPresenter::FrameSubmitTask,
 			.userData = &frame,
 			.affinity = loom::Affinity::Dedicated,
 			.thread = m_SubmitThread,
 			.nameId = m_InternName ? m_InternName("Frame Submit") : 0,
-			.window = (uint8_t)m_WindowSlotBase });
+			.profilerTag = (uint8_t)m_WindowSlotBase });
 #else
 		loom::Submit(loom::TaskDesc{ .fn = &WindowPresenter::FrameSubmitTask,
 			.userData = &frame,
@@ -546,7 +568,7 @@ namespace hearth::rhi {
 					// thread timeline shows the named passes.
 					const uint32_t nameId = m_InternName ? m_InternName(graph.GetCompiledPasses()[i].Name.c_str()) : 0;
 					loom::Submit(loom::TaskDesc{ .fn = &WindowPresenter::RecordPassTask, .userData = &m_RecordJobs[i], .signals = counter,
-						.nameId = nameId, .window = (uint8_t)m_WindowSlotBase });
+						.nameId = nameId, .profilerTag = (uint8_t)m_WindowSlotBase });
 #else
 					loom::Submit(loom::TaskDesc{ .fn = &WindowPresenter::RecordPassTask, .userData = &m_RecordJobs[i], .signals = counter });
 #endif

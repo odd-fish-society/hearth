@@ -222,7 +222,8 @@ namespace hearth::rhi {
 			// Raised by the enqueue, lowered after the record: the next
 			// frame on this slot waits it (the slot-free condition).
 			loom::CounterHandle RecordDone = loom::kInvalidCounter;
-			// Raised by the enqueue, lowered after the present.
+			// Raised by the enqueue, lowered after the present (a new counter
+			// once the count has reached zero).
 			loom::CounterHandle Complete = loom::kInvalidCounter;
 			// The previous frame's per-pass buffers, freed at the slot's next
 			// reset (the pool reset alone never recycles them).
