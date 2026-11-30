@@ -11,9 +11,11 @@
 #include "hamr/test.h"
 
 #include "shaders/rhi_selftest_compare.frag.h"
+#include "shaders/rhi_selftest_cube.frag.h"
 #include "shaders/rhi_selftest_fill.comp.h"
 #include "shaders/rhi_selftest_fullscreen.vert.h"
 
+#include <cstring>
 #include <span>
 #include <vector>
 
@@ -296,6 +298,149 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroySampler(greater);
 		device.DestroyBuffer(readback);
 		device.DestroyTexture(depth);
+		device.DestroyTexture(colour);
+	}
+
+	// An IEEE half from a float that one represents exactly.
+	static uint16_t ToHalf(float value)
+	{
+		uint32_t bits;
+		std::memcpy(&bits, &value, sizeof bits);
+		if (value == 0.0f)
+			return (uint16_t)((bits >> 16) & 0x8000u);
+		return (uint16_t)(((bits >> 16) & 0x8000u) | ((((bits >> 23) & 0xffu) - 127 + 15) << 10) | ((bits & 0x7fffffu) >> 13));
+	}
+
+	TEST_CASE("rhi gpu: a cube's faces upload one at a time, a view renders into one face's level, and cubes sample through the bindless set")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		constexpr uint32_t kSize = 4;
+
+		// An RGBA16F cube of two levels: +X is orange at level 0; +Y's level
+		// 1 is cleared to blue through a 2D view of it.
+		TextureDesc cubeDesc;
+		cubeDesc.Width = kSize;
+		cubeDesc.Height = kSize;
+		cubeDesc.MipLevels = 2;
+		cubeDesc.PixelFormat = Format::R16G16B16A16_SFLOAT;
+		cubeDesc.RenderTarget = true;
+		cubeDesc.Cube = true;
+		const TextureHandle cube = device.CreateTexture(cubeDesc, nullptr, 0, "cube");
+		const float faces[6][4] = { { 1.0f, 0.25f, 0.0f, 1.0f }, {}, {}, {}, {}, {} };
+		for (uint32_t face = 0; face < 6; face++)
+		{
+			std::vector<uint16_t> texels(kSize * kSize * 4);
+			for (uint32_t i = 0; i < kSize * kSize; i++)
+				for (uint32_t c = 0; c < 4; c++)
+					texels[i * 4 + c] = ToHalf(faces[face][c]);
+			device.SetTextureSubresource(cube, 0, face, texels.data(), texels.size() * sizeof(uint16_t));
+		}
+		const TextureHandle faceView = device.CreateTextureView(cube, { .BaseMip = 1, .MipCount = 1, .BaseLayer = 2, .LayerCount = 1 }, "+Y level 1");
+		const TextureHandle levelView = device.CreateTextureView(cube,
+			{ .BaseMip = 1, .MipCount = 1, .BaseLayer = 0, .LayerCount = 6, .Dimension = TextureDimension::Cube }, "level 1");
+		REQUIRE(IsValid(faceView));
+		REQUIRE(IsValid(levelView));
+		CHECK(device.GetTextureSize(faceView).width == kSize / 2);
+		CHECK(device.GetBindlessIndex(levelView) != 0u);
+
+		TextureDesc colourDesc;
+		colourDesc.Width = 3;
+		colourDesc.Height = 1;
+		colourDesc.PixelFormat = Format::R8G8B8A8_UNORM;
+		colourDesc.RenderTarget = true;
+		const TextureHandle colour = device.CreateTexture(colourDesc, nullptr, 0, "cube results");
+		BufferDesc bufferDesc;
+		bufferDesc.Size = 3 * 4;
+		bufferDesc.HostVisible = true;
+		bufferDesc.Usage = BufferUsage::TransferDst;
+		const BufferHandle readback = device.CreateBuffer(bufferDesc, "cube readback");
+		gpu.BeginFrame(1);
+		gpu.BeginFrame(2);
+
+		const ShaderHandle vertex = device.CreateShader(std::span<const uint32_t>(kRhiSelftestFullscreenSpirv), ShaderStage::Vertex, "rhi_selftest_fullscreen.vert");
+		const ShaderHandle fragment = device.CreateShader(std::span<const uint32_t>(kRhiSelftestCubeSpirv), ShaderStage::Fragment, "rhi_selftest_cube.frag");
+		PipelineStateDesc desc;
+		desc.VertexShader = vertex;
+		desc.FragmentShader = fragment;
+		desc.EnableBlend = false;
+		desc.ColorAttachmentFormats[0] = Format::R8G8B8A8_UNORM;
+		desc.ColorAttachmentCount = 1;
+		desc.PushConstantSize = 2 * sizeof(uint32_t);
+		desc.PushConstantStages = kPushStageFragment;
+		const PipelineHandle pipeline = device.CreatePipeline(desc, "cube");
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		// The cube starts sampled; its +Y level 1 is tracked through the
+		// view that writes it.
+		const rg::RGTexture faceTarget = graph.Import(faceView, TextureState::ShaderRead);
+		const rg::RGTexture cubeTexture = graph.Import(cube, TextureState::ShaderRead);
+		const rg::RGTexture colourTarget = graph.Import(colour, TextureState::Undefined);
+		const rg::RGBuffer readbackTarget = graph.ImportBuffer(readback, BufferState::Undefined);
+		auto& clear = graph.AddPass("Clear +Y level 1");
+		clear.Write(faceTarget, TextureState::RenderTarget);
+		clear.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.Colors[0] = faceView;
+			attachments.ColorCount = 1;
+			attachments.ClearValues[0][0] = 0.25f;
+			attachments.ClearValues[0][1] = 0.5f;
+			attachments.ClearValues[0][2] = 1.0f;
+			attachments.ClearValues[0][3] = 1.0f;
+			list.BeginRendering({ &attachments, 1 });
+			list.EndRendering();
+		});
+		auto& sample = graph.AddPass("Sample");
+		sample.Read(faceTarget, TextureState::ShaderRead);
+		sample.Read(cubeTexture, TextureState::ShaderRead);
+		sample.Write(colourTarget, TextureState::RenderTarget);
+		const uint32_t cubeIndex = device.GetBindlessIndex(cube);
+		const uint32_t levelIndex = device.GetBindlessIndex(levelView);
+		sample.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.Colors[0] = colour;
+			attachments.ColorCount = 1;
+			list.BeginRendering({ &attachments, 1 });
+			list.SetViewport(0.0f, 0.0f, 3.0f, 1.0f, 0.0f, 1.0f);
+			list.SetScissor(0, 0, 3, 1);
+			list.BindPipeline(pipeline);
+			list.BindGlobalSet();
+			const uint32_t push[2] = { cubeIndex, levelIndex };
+			list.PushConstants(kPushStageFragment, 0, push, sizeof push);
+			list.Draw(3, 1, 0, 0);
+			list.EndRendering();
+		});
+		auto& copy = graph.AddPass("Copy");
+		copy.Read(colourTarget, TextureState::TransferSrc);
+		copy.Write(readbackTarget, BufferState::TransferDst);
+		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(colour, readback, 3, 1); });
+		auto& host = graph.AddPass("Readback");
+		host.Write(readbackTarget, BufferState::HostRead);
+		graph.Compile();
+
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		const uint8_t* pixels = static_cast<const uint8_t*>(device.GetBufferMappedData(readback));
+		REQUIRE(pixels != nullptr);
+		const uint8_t want[3][3] = { { 255, 64, 0 }, { 64, 128, 255 }, { 64, 128, 255 } };
+		for (uint32_t x = 0; x < 3; x++)
+		{
+			CAPTURE(x);
+			CAPTURE((int)pixels[x * 4 + 0]);
+			CAPTURE((int)pixels[x * 4 + 1]);
+			CAPTURE((int)pixels[x * 4 + 2]);
+			for (uint32_t c = 0; c < 3; c++)
+				CHECK(std::abs((int)pixels[x * 4 + c] - (int)want[x][c]) <= 1);
+		}
+
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(vertex);
+		device.DestroyShader(fragment);
+		device.DestroyBuffer(readback);
+		device.DestroyTexture(faceView);
+		device.DestroyTexture(levelView);
+		device.DestroyTexture(cube);
 		device.DestroyTexture(colour);
 	}
 

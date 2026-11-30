@@ -44,8 +44,8 @@ namespace hearth::rhi::webgpu {
 		// Group 0's textures and samplers for the draws that follow.
 		struct BindTextures
 		{
-			TextureHandle Textures[8];
-			SamplerHandle Samplers[8];
+			TextureHandle Textures[16];
+			SamplerHandle Samplers[16];
 			uint32_t Count = 0;
 		};
 		// Group 0's read-only storage buffers for the draws that follow
@@ -101,7 +101,8 @@ namespace hearth::rhi::webgpu {
 		// list's state, they stay bound across pipelines and render passes
 		// until the next call.
 		void BindTextures(std::span<const TextureHandle> textures, std::span<const SamplerHandle> samplers);
-		static constexpr uint32_t kMaxBoundTextures = 8;
+		// WebGPU's default per-stage limit of sampled textures and samplers.
+		static constexpr uint32_t kMaxBoundTextures = 16;
 		// Group 0's read-only storage buffers for the draws that follow, the
 		// same way: buffer j is the pipeline's storage buffer j, made with
 		// BufferUsage::Storage; at most kMaxBoundStorageBuffers.

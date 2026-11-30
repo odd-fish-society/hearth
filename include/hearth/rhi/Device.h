@@ -49,6 +49,13 @@ namespace hearth::rhi {
 		Format   PixelFormat = Format::R8G8B8A8_UNORM;
 		bool     RenderTarget = false; // colour-attachment usage
 		bool     DepthTarget = false;  // depth-attachment usage
+		// A cube: six square layers, +X -X +Y -Y +Z -Z, sampled as one
+		// cube (colour formats only). A cube, and a render target with more
+		// than one mip, is created in the sampled state, its contents
+		// undefined until written (SetTextureSubresource, or a pass
+		// rendering into a view of it); its default view is the cube, or
+		// every mip.
+		bool     Cube = false;
 		SamplerKind Sampler = SamplerKind::Linear;
 
 		// The TransientTexturePool's key-hit comparison (a changed desc
@@ -57,9 +64,30 @@ namespace hearth::rhi {
 		{
 			return Width == other.Width && Height == other.Height && MipLevels == other.MipLevels &&
 				PixelFormat == other.PixelFormat && RenderTarget == other.RenderTarget &&
-				DepthTarget == other.DepthTarget && Sampler == other.Sampler;
+				DepthTarget == other.DepthTarget && Cube == other.Cube && Sampler == other.Sampler;
 		}
 		bool operator!=(const TextureDesc& other) const { return !(*this == other); }
+	};
+
+	// How a view samples: one 2D level range of one layer, or a cube (six
+	// layers).
+	enum class TextureDimension : uint8_t
+	{
+		Texture2D,
+		Cube,
+	};
+
+	// A part of a texture seen as a texture of its own (CreateTextureView):
+	// mips [BaseMip, BaseMip + MipCount) of layers [BaseLayer, BaseLayer +
+	// LayerCount). A colour attachment is one mip of one layer; a sampled
+	// cube is six layers.
+	struct TextureViewDesc
+	{
+		uint32_t BaseMip = 0;
+		uint32_t MipCount = 1;
+		uint32_t BaseLayer = 0;
+		uint32_t LayerCount = 1;
+		TextureDimension Dimension = TextureDimension::Texture2D;
 	};
 
 	struct SamplerDesc
@@ -171,6 +199,19 @@ namespace hearth::rhi {
 		virtual TextureHandle AdoptExternalImage(void* nativeImage) = 0;
 		virtual void DestroyTexture(TextureHandle handle) = 0;
 		virtual void SetTextureData(TextureHandle handle, const void* data, uint64_t size) = 0;
+		// One mip of one layer of a texture made with CreateTexture (a cube's
+		// face, a level of a mip chain): its texels in tight rows of the
+		// texture's format (TexelBytes). The bytes reach the texture before
+		// any work submitted after the call.
+		virtual void SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size) = 0;
+		// A view of part of a texture (TextureViewDesc), a texture handle of
+		// its own: an attachment, a sampled range, a bindless entry (on
+		// Vulkan). Its size is the texture's at BaseMip. The render graph
+		// tracks a view's subresources through the view's handle, apart from
+		// the texture's: a pass that writes through a view hands those
+		// subresources back through the same view. Destroy every view before
+		// its texture.
+		virtual TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) = 0;
 		virtual void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) = 0;
 		// The texture's slot in the global bindless set (the per-draw push).
 		virtual uint32_t GetBindlessIndex(TextureHandle handle) = 0;

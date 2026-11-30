@@ -367,6 +367,16 @@ namespace hearth::rhi {
 					depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
 					t.BaseMip, t.MipCount, t.BaseLayer, t.LayerCount
 				};
+				// A view's barrier covers the view's subresources (a
+				// barrier names a range relative to its texture, so one on a
+				// view's whole range is the view's own range).
+				VkImageSubresourceRange viewRange;
+				if (m_Device->GetTextureViewRange(t.Texture, viewRange))
+				{
+					const uint32_t mips = t.MipCount == kRemainingMipLevels ? viewRange.levelCount : std::min(t.MipCount, viewRange.levelCount);
+					const uint32_t layers = t.LayerCount == kRemainingArrayLayers ? viewRange.layerCount : std::min(t.LayerCount, viewRange.layerCount);
+					b.subresourceRange = { viewRange.aspectMask, viewRange.baseMipLevel + t.BaseMip, mips, viewRange.baseArrayLayer + t.BaseLayer, layers };
+				}
 				imageBarriers.push_back(b);
 			}
 			for (uint32_t i = 0; i < barrier.BufferCount; i++)
@@ -855,6 +865,13 @@ namespace hearth::rhi {
 		{
 			if (slot.Alive && slot.Object && slot.Object->IsWrapped() && slot.Object->Wrapped->GetView() != VK_NULL_HANDLE)
 				QueueTextureForDestruction(VK_NULL_HANDLE, VK_NULL_HANDLE, slot.Object->Wrapped->GetView(), VK_NULL_HANDLE, slot.Object->Wrapped->GetBindlessIndex());
+			// A view still alive at shutdown retires with its image (its
+			// count is released so the image's own retire goes ahead).
+			if (slot.Alive && slot.Object && slot.Object->View)
+			{
+				QueueTextureForDestruction(VK_NULL_HANDLE, VK_NULL_HANDLE, slot.Object->View->View, VK_NULL_HANDLE, slot.Object->View->BindlessIndex);
+				--slot.Object->View->Parent->ViewCount();
+			}
 		}
 		m_Swapchains.Clear();
 		m_CommandLists.Clear();
@@ -1678,7 +1695,15 @@ namespace hearth::rhi {
 		VulkanImage2D* texture = nullptr;
 		// The RENDER TARGET path - a colour or depth attachment in the
 		// requested format, sampled back by the passes that read it.
-		if (desc.RenderTarget || desc.DepthTarget)
+		if (desc.Cube || (desc.RenderTarget && desc.MipLevels > 1))
+		{
+			// The layered path: any colour format, created sampled, written
+			// a subresource at a time.
+			HEARTH_ASSERT(!desc.DepthTarget, "a cube or a mip-chained target is a colour texture");
+			HEARTH_ASSERT(!initialData, "a layered texture's levels are written with SetTextureSubresource");
+			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), desc.MipLevels, desc.Cube, desc.RenderTarget);
+		}
+		else if (desc.RenderTarget || desc.DepthTarget)
 		{
 			HEARTH_ASSERT(!(desc.RenderTarget && desc.DepthTarget), "a render target is colour or depth, not both");
 			HEARTH_ASSERT(!desc.DepthTarget || desc.PixelFormat == Format::D32_SFLOAT, "a depth target is D32_SFLOAT");
@@ -1791,9 +1816,84 @@ namespace hearth::rhi {
 		{
 			if (entry->IsWrapped() && entry->Wrapped->GetView() != VK_NULL_HANDLE)
 				QueueTextureForDestruction(VK_NULL_HANDLE, VK_NULL_HANDLE, entry->Wrapped->GetView(), VK_NULL_HANDLE, entry->Wrapped->GetBindlessIndex());
+			// A view retires its own image view and bindless entry; the
+			// image is its texture's.
+			if (entry->View)
+			{
+				QueueTextureForDestruction(VK_NULL_HANDLE, VK_NULL_HANDLE, entry->View->View, VK_NULL_HANDLE, entry->View->BindlessIndex);
+				--entry->View->Parent->ViewCount();
+			}
 		}
 		const bool textureReleased = m_Textures.Release(handle);
 		HEARTH_ASSERT(textureReleased, "destroying an invalid/stale RHI texture");
+	}
+
+	void VulkanRhiDevice::SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size)
+	{
+		VulkanTextureEntry* entry = m_Textures.Get(handle);
+		HEARTH_ASSERT(entry && entry->Owned, "SetTextureSubresource on a texture the device does not own (or a view)");
+		if (!entry || !entry->Owned)
+			return;
+		uint32_t texelBytes = 0;
+		switch (entry->Owned->GetFormat())
+		{
+		case VK_FORMAT_R8_UNORM: texelBytes = 1; break;
+		case VK_FORMAT_R8G8B8A8_UNORM:
+		case VK_FORMAT_R8G8B8A8_SRGB:
+		case VK_FORMAT_B8G8R8A8_UNORM:
+		case VK_FORMAT_B8G8R8A8_SRGB:
+		case VK_FORMAT_R16G16_UNORM:
+		case VK_FORMAT_R16G16_SFLOAT:
+		case VK_FORMAT_R32_SFLOAT: texelBytes = 4; break;
+		case VK_FORMAT_R16G16B16A16_SFLOAT:
+		case VK_FORMAT_R32G32_SFLOAT: texelBytes = 8; break;
+		case VK_FORMAT_R32G32B32A32_SFLOAT: texelBytes = 16; break;
+		default: break;
+		}
+		entry->Owned->UploadSubresource(mip, layer, data, size, texelBytes);
+	}
+
+	TextureHandle VulkanRhiDevice::CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName)
+	{
+		HEARTH_ASSERT(m_Initialized, "RHI texture view created before the device");
+		VulkanTextureEntry* parentEntry = m_Textures.Get(texture);
+		HEARTH_ASSERT(parentEntry && parentEntry->Owned, "a view is of a texture the device owns");
+		if (!parentEntry || !parentEntry->Owned)
+			return {};
+		VulkanImage2D& image = *parentEntry->Owned;
+		const bool cube = desc.Dimension == TextureDimension::Cube;
+		const bool inRange = desc.MipCount >= 1 && desc.BaseMip + desc.MipCount <= image.GetMipLevels() && desc.LayerCount >= 1
+			&& desc.BaseLayer + desc.LayerCount <= image.GetLayers() && (!cube || (image.IsCube() && desc.BaseLayer == 0 && desc.LayerCount == 6))
+			&& (cube || desc.LayerCount == 1);
+		HEARTH_ASSERT(inRange, "a view's mips and layers lie inside its texture (a cube view is all six faces, a 2D view one)");
+		if (!inRange)
+			return {};
+
+		auto view = std::make_unique<VulkanTextureView>();
+		view->Parent = &image;
+		view->Range = { image.IsDepth() ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, desc.BaseMip, desc.MipCount, desc.BaseLayer, desc.LayerCount };
+		view->Width = std::max(image.GetWidth() >> desc.BaseMip, 1u);
+		view->Height = std::max(image.GetHeight() >> desc.BaseMip, 1u);
+		VkImageViewCreateInfo viewInfo{};
+		viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+		viewInfo.image = image.GetImage();
+		viewInfo.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+		viewInfo.format = image.GetFormat();
+		viewInfo.subresourceRange = view->Range;
+		VulkanCheckResult(vkCreateImageView(m_Vulkan.GetDevice(), &viewInfo, nullptr, &view->View), "vkCreateImageView", __FILE__, __LINE__);
+		m_Vulkan.SetObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)view->View, debugName ? debugName : "Texture View");
+		// A cube view is sampled through the shaders' samplerCube alias of
+		// the bindless binding, a 2D one through sampler2D.
+		view->BindlessIndex = AllocateBindlessTextureIndex();
+		WriteTextureDescriptor(view->BindlessIndex, view->View, image.GetSampler(),
+			image.IsDepth() ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		++image.ViewCount();
+
+		TextureHandle handle = m_Textures.Acquire();
+		std::unique_ptr<VulkanTextureEntry> entry = std::make_unique<VulkanTextureEntry>();
+		entry->View = std::move(view);
+		m_Textures.Publish(handle, std::move(entry));
+		return handle;
 	}
 
 	void VulkanRhiDevice::SetTextureData(TextureHandle handle, const void* data, uint64_t size)
@@ -2358,6 +2458,8 @@ namespace hearth::rhi {
 				return entry->Owned->GetImage();
 			if (entry->Wrapped)
 				return entry->Wrapped->GetImage();
+			if (entry->View)
+				return entry->View->Parent->GetImage();
 		}
 		return VK_NULL_HANDLE;
 	}
@@ -2376,6 +2478,8 @@ namespace hearth::rhi {
 		{
 			if (entry->Owned)
 				return entry->Owned->GetImageView();
+			if (entry->View)
+				return entry->View->View;
 		}
 		return VK_NULL_HANDLE;
 	}
@@ -2387,8 +2491,21 @@ namespace hearth::rhi {
 		{
 			if (entry->Owned)
 				return { entry->Owned->GetWidth(), entry->Owned->GetHeight() };
+			if (entry->View)
+				return { entry->View->Width, entry->View->Height };
 		}
 		return { 1, 1 };
+	}
+
+	bool VulkanRhiDevice::GetTextureViewRange(TextureHandle handle, VkImageSubresourceRange& range) const
+	{
+		std::shared_lock lock(m_Textures.Mutex);
+		if (const VulkanTextureEntry* entry = m_Textures.GetNoLock(handle); entry && entry->View)
+		{
+			range = entry->View->Range;
+			return true;
+		}
+		return false;
 	}
 
 	VkPipeline VulkanRhiDevice::GetPipelineHandle(PipelineHandle handle) const

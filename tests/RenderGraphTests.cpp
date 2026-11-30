@@ -56,6 +56,8 @@ namespace hearth::rg_tests {
 		}
 		void DestroyTexture(rhi::TextureHandle) override {}
 		void SetTextureData(rhi::TextureHandle, const void*, uint64_t) override {}
+		void SetTextureSubresource(rhi::TextureHandle, uint32_t, uint32_t, const void*, uint64_t) override {}
+		rhi::TextureHandle CreateTextureView(rhi::TextureHandle, const rhi::TextureViewDesc&, const char*) override { return {}; }
 		void UpdateTextureBakedMips(rhi::TextureHandle, const std::vector<std::vector<uint8_t>>&) override {}
 		uint32_t GetBindlessIndex(rhi::TextureHandle) override { return 0; }
 

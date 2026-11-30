@@ -583,7 +583,9 @@ namespace hearth::rhi::webgpu {
 		textureDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc;
 		if (desc.RenderTarget || desc.DepthTarget)
 			textureDesc.usage |= WGPUTextureUsage_RenderAttachment;
-		textureDesc.size = { desc.Width, desc.Height, 1 };
+		HEARTH_ASSERT(!desc.Cube || (desc.Width == desc.Height && !desc.DepthTarget), "a cube is a square colour texture");
+		const uint32_t layers = desc.Cube ? 6u : 1u;
+		textureDesc.size = { desc.Width, desc.Height, layers };
 		textureDesc.format = format;
 		textureDesc.mipLevelCount = mips;
 		TextureEntry entry;
@@ -593,7 +595,19 @@ namespace hearth::rhi::webgpu {
 			HEARTH_LOG_ERROR(LogWebGpu, "texture '{}' was not created", debugName ? debugName : "");
 			return {};
 		}
-		entry.View = wgpuTextureCreateView(entry.Texture, nullptr);
+		if (desc.Cube)
+		{
+			WGPUTextureViewDescriptor viewDesc = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+			viewDesc.dimension = WGPUTextureViewDimension_Cube;
+			viewDesc.arrayLayerCount = 6;
+			entry.View = wgpuTextureCreateView(entry.Texture, &viewDesc);
+			entry.Dimension = TextureDimension::Cube;
+		}
+		else
+		{
+			entry.View = wgpuTextureCreateView(entry.Texture, nullptr);
+		}
+		entry.Layers = layers;
 		entry.Width = desc.Width;
 		entry.Height = desc.Height;
 		entry.MipLevels = mips;
@@ -700,8 +714,84 @@ namespace hearth::rhi::webgpu {
 		HEARTH_ASSERT(entry && !entry->Retiring, "destroying an invalid/stale RHI texture");
 		if (!entry || entry->Retiring)
 			return;
+		HEARTH_ASSERT(entry->ViewCount == 0, "a texture destroyed before its views");
 		entry->Retiring = true;
+		if (TextureEntry* parent = IsValid(entry->Parent) ? m_Textures.Get(entry->Parent) : nullptr)
+			--parent->ViewCount;
 		m_Retired.push_back({ Retired::Kind::Texture, handle, LastSubmittedValue() + 1 });
+	}
+
+	TextureHandle WebGpuDevice::CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName)
+	{
+		AssertDeviceThread("CreateTextureView");
+		TextureEntry* parent = m_Textures.Get(texture);
+		HEARTH_ASSERT(parent && parent->Owned && !parent->Retiring, "a view is of a live texture the device made");
+		if (!parent || !parent->Owned || parent->Retiring)
+			return {};
+		const bool cube = desc.Dimension == TextureDimension::Cube;
+		const bool inRange = desc.MipCount >= 1 && desc.BaseMip + desc.MipCount <= parent->MipLevels && desc.LayerCount >= 1
+			&& desc.BaseLayer + desc.LayerCount <= parent->Layers && (!cube || (parent->Layers == 6 && desc.BaseLayer == 0 && desc.LayerCount == 6))
+			&& (cube || desc.LayerCount == 1);
+		HEARTH_ASSERT(inRange, "a view's mips and layers lie inside its texture (a cube view is all six faces, a 2D view one)");
+		if (!inRange)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "texture view '{}' refused: mips {}+{}, layers {}+{} of a texture of {} mips and {} layers", debugName ? debugName : "",
+				desc.BaseMip, desc.MipCount, desc.BaseLayer, desc.LayerCount, parent->MipLevels, parent->Layers);
+			return {};
+		}
+		WGPUTextureViewDescriptor viewDesc = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+		viewDesc.label = Label(debugName);
+		viewDesc.dimension = cube ? WGPUTextureViewDimension_Cube : WGPUTextureViewDimension_2D;
+		viewDesc.baseMipLevel = desc.BaseMip;
+		viewDesc.mipLevelCount = desc.MipCount;
+		viewDesc.baseArrayLayer = desc.BaseLayer;
+		viewDesc.arrayLayerCount = desc.LayerCount;
+		TextureEntry entry;
+		entry.Texture = parent->Texture;
+		entry.View = wgpuTextureCreateView(parent->Texture, &viewDesc);
+		if (!entry.View)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "texture view '{}' was not created", debugName ? debugName : "");
+			return {};
+		}
+		entry.Width = std::max(parent->Width >> desc.BaseMip, 1u);
+		entry.Height = std::max(parent->Height >> desc.BaseMip, 1u);
+		entry.MipLevels = desc.MipCount;
+		entry.Layers = desc.LayerCount;
+		entry.PixelFormat = parent->PixelFormat;
+		entry.Dimension = desc.Dimension;
+		entry.Owned = false;
+		entry.BindlessIndex = AllocateBindlessIndex();
+		entry.Parent = texture;
+		++parent->ViewCount;
+		return m_Textures.Add<TextureHandle>(entry);
+	}
+
+	void WebGpuDevice::SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size)
+	{
+		AssertDeviceThread("SetTextureSubresource");
+		const TextureEntry* entry = m_Textures.Get(handle);
+		HEARTH_ASSERT(entry && entry->Owned, "SetTextureSubresource on a texture the device did not make (or a view)");
+		if (!entry || !entry->Owned)
+			return;
+		const uint32_t width = std::max(entry->Width >> mip, 1u);
+		const uint32_t height = std::max(entry->Height >> mip, 1u);
+		const uint32_t texelBytes = TexelBytes(entry->PixelFormat);
+		if (mip >= entry->MipLevels || layer >= entry->Layers || texelBytes == 0 || size != (uint64_t)width * height * texelBytes)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "SetTextureSubresource refused: mip {} layer {}, {} bytes (the level is {}x{} of {}-byte texels, {} mips, {} layers)",
+				mip, layer, size, width, height, texelBytes, entry->MipLevels, entry->Layers);
+			return;
+		}
+		WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+		destination.texture = entry->Texture;
+		destination.mipLevel = mip;
+		destination.origin = { 0, 0, layer };
+		WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+		layout.bytesPerRow = width * texelBytes;
+		layout.rowsPerImage = height;
+		const WGPUExtent3D extent{ width, height, 1 };
+		wgpuQueueWriteTexture(m_Queue, &destination, data, (size_t)size, &layout, &extent);
 	}
 
 	void WebGpuDevice::SetTextureData(TextureHandle handle, const void* data, uint64_t size)
@@ -856,9 +946,11 @@ namespace hearth::rhi::webgpu {
 
 	uint64_t WebGpuDevice::GroupLayout::Key() const
 	{
-		uint64_t key = (uint64_t)TextureCount | ((uint64_t)BufferCount << 4);
+		// 5 bits of pairs, 3 of buffers, then 3 bits a pair (2 the kind, 1 the
+		// dimension).
+		uint64_t key = (uint64_t)TextureCount | ((uint64_t)BufferCount << 5);
 		for (uint32_t i = 0; i < TextureCount; ++i)
-			key |= (uint64_t)Kinds[i] << (8 + 2 * i);
+			key |= ((uint64_t)Kinds[i] | ((uint64_t)Dimensions[i] << 2)) << (8 + 3 * i);
 		return key;
 	}
 
@@ -876,7 +968,7 @@ namespace hearth::rhi::webgpu {
 			texture = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
 			texture.binding = 2 * i;
 			texture.visibility = WGPUShaderStage_Fragment;
-			texture.texture.viewDimension = WGPUTextureViewDimension_2D;
+			texture.texture.viewDimension = layout.Dimensions[i] == TextureDimension::Cube ? WGPUTextureViewDimension_Cube : WGPUTextureViewDimension_2D;
 			WGPUBindGroupLayoutEntry& sampler = entries[2 * i + 1];
 			sampler = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
 			sampler.binding = 2 * i + 1;
@@ -1000,6 +1092,12 @@ namespace hearth::rhi::webgpu {
 					KindName(kind));
 				return nullptr;
 			}
+			if (texture->Dimension != layout.Dimensions[i])
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "a draw binds a {} texture at group 0 pair {}, a {} pair - skipped",
+					texture->Dimension == TextureDimension::Cube ? "cube" : "2D", i, layout.Dimensions[i] == TextureDimension::Cube ? "cube" : "2D");
+				return nullptr;
+			}
 			if (!samplerOk)
 			{
 				HEARTH_LOG_ERROR(LogWebGpu, "a draw binds a {}{} sampler at group 0 pair {}, a {} pair - skipped", sampler->Linear ? "linear" : "nearest",
@@ -1068,9 +1166,9 @@ namespace hearth::rhi::webgpu {
 
 	PipelineHandle WebGpuDevice::CreatePipeline(const PipelineStateDesc& desc, uint32_t textureCount, const char* debugName)
 	{
-		TextureBindingKind kinds[WebGpuCommandList::kMaxBoundTextures + 1] = {};
+		TextureBinding textures[WebGpuCommandList::kMaxBoundTextures + 1] = {};
 		const uint32_t count = std::min(textureCount, WebGpuCommandList::kMaxBoundTextures + 1);
-		return CreatePipeline(desc, BindingLayout{ std::span<const TextureBindingKind>(kinds, count), 0 }, debugName);
+		return CreatePipeline(desc, BindingLayout{ std::span<const TextureBinding>(textures, count), 0 }, debugName);
 	}
 
 	PipelineHandle WebGpuDevice::CreatePipeline(const PipelineStateDesc& desc, const BindingLayout& bindings, const char* debugName)
@@ -1086,7 +1184,10 @@ namespace hearth::rhi::webgpu {
 		group0.TextureCount = (uint32_t)bindings.Textures.size();
 		group0.BufferCount = bindings.StorageBuffers;
 		for (uint32_t i = 0; i < group0.TextureCount; ++i)
-			group0.Kinds[i] = bindings.Textures[i];
+		{
+			group0.Kinds[i] = bindings.Textures[i].Kind;
+			group0.Dimensions[i] = bindings.Textures[i].Dimension;
+		}
 		const char* name = debugName ? debugName : "";
 		const ShaderEntry* vertex = m_Shaders.Get(desc.VertexShader);
 		const ShaderEntry* fragment = m_Shaders.Get(desc.FragmentShader);

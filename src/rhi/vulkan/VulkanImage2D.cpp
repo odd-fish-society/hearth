@@ -68,12 +68,153 @@ namespace hearth::rhi {
 		AcquireBindlessSlot();
 	}
 
+	VulkanImage2D::VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, uint32_t mipCount, bool cube, bool renderTarget)
+		: m_RhiDevice(&rhiDevice)
+	{
+		HEARTH_ZONE_FUNCTION();
+		HEARTH_ASSERT(!cube || width == height, "a cube's faces are square");
+		m_Width = width;
+		m_Height = height;
+		m_MipLevels = std::max(mipCount, 1u);
+		m_Layers = cube ? 6 : 1;
+		m_Cube = cube;
+		m_Format = format;
+
+		VulkanDevice& device = *m_RhiDevice->GetVulkan();
+		VkFormatProperties formatProperties;
+		vkGetPhysicalDeviceFormatProperties(device.GetPhysicalDevice(), m_Format, &formatProperties);
+		HEARTH_ASSERT(formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
+			"a layered image's format cannot be linearly filtered on this GPU");
+		HEARTH_ASSERT(!renderTarget || (formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT),
+			"a layered render target's format is not a colour attachment format on this GPU");
+
+		VkImageCreateInfo imageCreateInfo{};
+		imageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+		imageCreateInfo.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+		imageCreateInfo.imageType = VK_IMAGE_TYPE_2D;
+		imageCreateInfo.format = m_Format;
+		imageCreateInfo.extent = { width, height, 1 };
+		imageCreateInfo.mipLevels = m_MipLevels;
+		imageCreateInfo.arrayLayers = m_Layers;
+		imageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+		imageCreateInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+		imageCreateInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+			| (renderTarget ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0);
+		imageCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+		imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		VmaAllocationCreateInfo allocCreateInfo{};
+		allocCreateInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+		VK_CHECK(vmaCreateImage(device.GetAllocator(), &imageCreateInfo, &allocCreateInfo, &m_Image, &m_Allocation, nullptr));
+		device.SetObjectName(VK_OBJECT_TYPE_IMAGE, (uint64_t)m_Image, cube ? "Cube Image" : "Layered Image");
+
+		VkImageViewCreateInfo viewCreateInfo{};
+		viewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+		viewCreateInfo.image = m_Image;
+		viewCreateInfo.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+		viewCreateInfo.format = m_Format;
+		viewCreateInfo.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, m_MipLevels, 0, m_Layers };
+		VK_CHECK(vkCreateImageView(device.GetDevice(), &viewCreateInfo, nullptr, &m_ImageView));
+		device.SetObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)m_ImageView, cube ? "Cube Image View" : "Layered Image View");
+
+		VkSamplerCreateInfo samplerCreateInfo{};
+		samplerCreateInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+		samplerCreateInfo.magFilter = VK_FILTER_LINEAR;
+		samplerCreateInfo.minFilter = VK_FILTER_LINEAR;
+		samplerCreateInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+		samplerCreateInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		samplerCreateInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		samplerCreateInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		samplerCreateInfo.compareOp = VK_COMPARE_OP_ALWAYS;
+		samplerCreateInfo.minLod = 0.0f;
+		samplerCreateInfo.maxLod = (float)m_MipLevels;
+		VK_CHECK(vkCreateSampler(device.GetDevice(), &samplerCreateInfo, nullptr, &m_Sampler));
+		AcquireBindlessSlot();
+
+		// Created in the sampled layout, so the bindless entry's promise
+		// holds from the start and every later write starts from it.
+		VkCommandBuffer cmd = device.BeginSingleTimeCommands();
+		VkImageMemoryBarrier2 toShaderRead{};
+		toShaderRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+		toShaderRead.srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+		toShaderRead.srcAccessMask = VK_ACCESS_2_NONE;
+		toShaderRead.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+		toShaderRead.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+		toShaderRead.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		toShaderRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		toShaderRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		toShaderRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		toShaderRead.image = m_Image;
+		toShaderRead.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, m_MipLevels, 0, m_Layers };
+		VkDependencyInfo dependency{};
+		dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		dependency.imageMemoryBarrierCount = 1;
+		dependency.pImageMemoryBarriers = &toShaderRead;
+		vkCmdPipelineBarrier2(cmd, &dependency);
+		device.EndSingleTimeCommands(cmd);
+		m_CurrentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	}
+
+	void VulkanImage2D::UploadSubresource(uint32_t mip, uint32_t layer, const void* data, uint64_t size, uint32_t texelBytes)
+	{
+		HEARTH_ZONE_FUNCTION();
+		HEARTH_ASSERT(mip < m_MipLevels && layer < m_Layers, "UploadSubresource: the mip or layer is out of range");
+		HEARTH_ASSERT(m_CurrentLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, "UploadSubresource: only a sampled image takes uploads");
+		const uint32_t width = std::max(m_Width >> mip, 1u);
+		const uint32_t height = std::max(m_Height >> mip, 1u);
+		HEARTH_ASSERT(texelBytes != 0 && size == (uint64_t)width * height * texelBytes, "UploadSubresource: the bytes are not the level's tight rows");
+		if (mip >= m_MipLevels || layer >= m_Layers || size != (uint64_t)width * height * texelBytes)
+			return;
+
+		VulkanDevice& device = *m_RhiDevice->GetVulkan();
+		VulkanBuffer staging;
+		staging.Init(device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, /*hostVisible*/ true, "Subresource Upload Staging Buffer");
+		staging.SetData(data, size);
+
+		VkCommandBuffer cmd = device.BeginSingleTimeCommands();
+		const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, layer, 1 };
+		auto transition = [&](VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
+			VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess) {
+			VkImageMemoryBarrier2 barrier{};
+			barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+			barrier.srcStageMask = srcStage;
+			barrier.srcAccessMask = srcAccess;
+			barrier.dstStageMask = dstStage;
+			barrier.dstAccessMask = dstAccess;
+			barrier.oldLayout = from;
+			barrier.newLayout = to;
+			barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			barrier.image = m_Image;
+			barrier.subresourceRange = range;
+			VkDependencyInfo dependency{};
+			dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+			dependency.imageMemoryBarrierCount = 1;
+			dependency.pImageMemoryBarriers = &barrier;
+			vkCmdPipelineBarrier2(cmd, &dependency);
+		};
+		// The previous frame's sampling finishes before the copy overwrites
+		// the level (one graphics queue).
+		transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+			VK_ACCESS_2_SHADER_READ_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+		VkBufferImageCopy copyRegion{};
+		copyRegion.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1 };
+		copyRegion.imageExtent = { width, height, 1 };
+		vkCmdCopyBufferToImage(cmd, staging.GetHandle(), m_Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
+		transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+			VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+		device.EndSingleTimeCommands(cmd);
+
+		if (!device.BatchRetireStaging(staging.GetHandle(), staging.GetAllocation()))
+			staging.Shutdown();
+	}
+
 	void VulkanImage2D::CreateImageRenderTarget(uint32_t width, uint32_t height, VkFormat format, bool depthTarget)
 	{
 		m_Width = width;
 		m_Height = height;
 		m_MipLevels = 1;
 		m_Format = format;
+		m_Depth = depthTarget;
 
 		VulkanDevice& device = *m_RhiDevice->GetVulkan();
 
@@ -135,6 +276,7 @@ namespace hearth::rhi {
 	VulkanImage2D::~VulkanImage2D()
 	{
 		HEARTH_ZONE_FUNCTION();
+		HEARTH_ASSERT(m_ViewCount == 0, "a texture destroyed before its views");
 
 		// Deferred destruction: an in-flight frame may still be
 		// sampling this texture through its bindless slot, so the Vk objects

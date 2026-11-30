@@ -113,19 +113,33 @@ namespace hearth::rhi {
 		VkImage Image = VK_NULL_HANDLE;
 	};
 
-	// One TextureHandle space: an entry is EITHER an owned VulkanImage2D
-	// or a wrapped external image (never both - two tables sharing the same
-	// handle type would alias {index, generation} and mis-resolve).
+	// A view of part of an owned image (CreateTextureView): its own image
+	// view and bindless entry (with the image's sampler), and the
+	// subresource range its barriers cover.
+	struct VulkanTextureView
+	{
+		VulkanImage2D* Parent = nullptr;
+		VkImageView View = VK_NULL_HANDLE;
+		uint32_t BindlessIndex = 0;
+		VkImageSubresourceRange Range{};
+		uint32_t Width = 1, Height = 1;
+	};
+
+	// One TextureHandle space: an entry is EXACTLY one of an owned
+	// VulkanImage2D, a wrapped external image or a view of an owned image
+	// (two tables sharing the same handle type would alias
+	// {index, generation} and mis-resolve).
 	struct VulkanTextureEntry
 	{
 		std::unique_ptr<VulkanImage2D> Owned;
 		std::unique_ptr<VulkanWrappedTexture> Wrapped;
+		std::unique_ptr<VulkanTextureView> View;
 
 		bool IsWrapped() const { return Wrapped != nullptr; }
 		uint32_t GetBindlessIndex() const
 		{
 			return Wrapped ? Wrapped->GetBindlessIndex()
-				: (Owned ? Owned->GetBindlessIndex() : 0);
+				: (Owned ? Owned->GetBindlessIndex() : (View ? View->BindlessIndex : 0));
 		}
 	};
 
@@ -262,6 +276,8 @@ namespace hearth::rhi {
 		TextureHandle AdoptExternalImage(void* nativeImage) override;
 		void DestroyTexture(TextureHandle handle) override;
 		void SetTextureData(TextureHandle handle, const void* data, uint64_t size) override;
+		void SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size) override;
+		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
 		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
 		uint32_t GetBindlessIndex(TextureHandle handle) override;
 
@@ -309,6 +325,9 @@ namespace hearth::rhi {
 		// (WriteTextureDescriptor); null for an invalid handle.
 		VkSampler GetSampler(SamplerHandle handle) const;
 		VkExtent2D GetTextureSize(TextureHandle handle) const;
+		// A view's subresource range (false for a texture that is not a
+		// view): what a barrier on the view's handle covers.
+		bool GetTextureViewRange(TextureHandle handle, VkImageSubresourceRange& range) const;
 		VkPipeline GetPipelineHandle(PipelineHandle handle) const;
 		VkPipelineLayout GetPipelineLayout(PipelineHandle handle) const;
 		VkPipelineBindPoint GetPipelineBindPoint(PipelineHandle handle) const;

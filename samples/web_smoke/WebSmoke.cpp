@@ -8,11 +8,14 @@
 // Before that, a depth-only pass draws a quad over the left half of a depth
 // texture; a third quad samples it through a comparison sampler and takes
 // its two colours from a storage buffer (the shadowed one where the depth
-// pass drew, the lit one elsewhere).
+// pass drew, the lit one elsewhere). And a cube: its six faces uploaded
+// one by one (RGBA16F), the second level of its +Y face cleared through a
+// 2D view, and a small quad sampling the cube's +X face at level 0 on its
+// left half and +Y at level 1 on its right.
 //
 // What it does is reported to the page for a test to check: `hearthSmoke`
 // holds the frame count, the last clear colour, the texture bind groups the
-// device has cached (three, however many frames), the input events seen and
+// device has cached (four, however many frames), the input events seen and
 // `expected`, the pixels to check (`clear` for the clear colour); setting
 // `hearthSmoke.paused = true` holds the clear colour, and
 // `hearthSmoke.readRequest = true` reads the next frame back through
@@ -34,7 +37,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -191,11 +196,66 @@ struct Varyings {
 }
 )";
 
+	// The cube through a cube pair: the left half reads +X at level 0, the
+	// right half +Y at level 1.
+	constexpr const char* kCubeShader = R"(
+struct Push {
+	color : vec4f,
+	offset : vec4f,
+}
+@group(1) @binding(0) var<storage, read> pc : Push;
+@group(0) @binding(0) var cube : texture_cube<f32>;
+@group(0) @binding(1) var cubeSampler : sampler;
+
+struct Varyings {
+	@builtin(position) position : vec4f,
+	@location(0) uv : vec2f,
+}
+
+@vertex fn vs(@location(0) position : vec2f, @location(1) uv : vec2f) -> Varyings {
+	var out : Varyings;
+	out.position = vec4f(position * pc.offset.zw + pc.offset.xy, 0.0, 1.0);
+	out.uv = uv;
+	return out;
+}
+
+@fragment fn fs(in : Varyings) -> @location(0) vec4f {
+	if (in.uv.x < 0.5) {
+		return textureSampleLevel(cube, cubeSampler, vec3f(1.0, 0.0, 0.0), 0.0);
+	}
+	return textureSampleLevel(cube, cubeSampler, vec3f(0.0, 1.0, 0.0), 1.0);
+}
+)";
+
 	struct Push
 	{
 		float Color[4];
 		float Offset[4];
 	};
+
+	// The cube quad, top right (x 256..304, y 10..40 of 320x200); its faces'
+	// colours at level 0, and what the clear writes into +Y's level 1.
+	constexpr Push kCubeQuad = { {}, { 0.75f, 0.75f, 0.15f, 0.15f } };
+	constexpr uint32_t kCubeSize = 4;
+	constexpr float kCubeFaces[6][4] = {
+		{ 1.0f, 0.25f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 1.0f },
+		{ 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 1.0f },
+	};
+	constexpr float kCubeClear[4] = { 0.25f, 0.5f, 1.0f, 1.0f };
+
+	// An IEEE half from a float that one represents exactly (the colours
+	// above).
+	uint16_t ToHalf(float value)
+	{
+		uint32_t bits;
+		std::memcpy(&bits, &value, sizeof bits);
+		const uint32_t sign = (bits >> 16) & 0x8000u;
+		const int32_t exponent = (int32_t)((bits >> 23) & 0xffu) - 127 + 15;
+		const uint32_t mantissa = bits & 0x7fffffu;
+		if (value == 0.0f)
+			return (uint16_t)sign;
+		return (uint16_t)(sign | ((uint32_t)exponent << 10) | (mantissa >> 13));
+	}
 
 	// The depth pass covers the left half of the depth texture at 0.25 (the
 	// rest stays cleared to 1); the compare quad, below the triangles,
@@ -304,6 +364,8 @@ struct Varyings {
 		const auto byte = [](float v) { return (int)std::lround(v * 255.0f); };
 		probes.push_back({ 120, 165, { byte(kCompareColours[1][0]), byte(kCompareColours[1][1]), byte(kCompareColours[1][2]) }, false });
 		probes.push_back({ 200, 165, { byte(kCompareColours[0][0]), byte(kCompareColours[0][1]), byte(kCompareColours[0][2]) }, false });
+		probes.push_back({ 266, 25, { byte(kCubeFaces[0][0]), byte(kCubeFaces[0][1]), byte(kCubeFaces[0][2]) }, false });
+		probes.push_back({ 294, 25, { byte(kCubeClear[0]), byte(kCubeClear[1]), byte(kCubeClear[2]) }, false });
 		return probes;
 	}
 
@@ -324,6 +386,9 @@ struct Varyings {
 		rhi::TextureHandle Depth;
 		rhi::SamplerHandle CompareSampler;
 		rhi::BufferHandle Colours;
+		rhi::PipelineHandle CubePipeline;
+		rhi::TextureHandle Cube;
+		rhi::TextureHandle CubeFaceView; // +Y, level 1
 		rhi::CommandListHandle List;
 		// The offscreen target, with ?offscreen.
 		rhi::TextureHandle Offscreen;
@@ -386,6 +451,15 @@ struct Varyings {
 		auto& webList = static_cast<webgpu::WebGpuCommandList&>(list);
 		list.Begin();
 
+		rhi::AttachmentDesc cubeFace;
+		cubeFace.Colors[0] = smoke.CubeFaceView;
+		cubeFace.ColorCount = 1;
+		cubeFace.LoadColor = true;
+		for (int c = 0; c < 4; ++c)
+			cubeFace.ClearValues[0][c] = kCubeClear[c];
+		list.BeginRendering({ &cubeFace, 1 });
+		list.EndRendering();
+
 		rhi::AttachmentDesc depthTarget;
 		depthTarget.ColorCount = 0;
 		depthTarget.Depth = smoke.Depth;
@@ -431,6 +505,10 @@ struct Varyings {
 		webList.BindTextures({ &smoke.Depth, 1 }, { &smoke.CompareSampler, 1 });
 		webList.BindStorageBuffers({ &smoke.Colours, 1 });
 		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kCompareQuad, sizeof kCompareQuad);
+		list.Draw(6);
+		list.BindPipeline(smoke.CubePipeline);
+		webList.BindTextures({ &smoke.Cube, 1 }, { &smoke.Sampler, 1 });
+		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kCubeQuad, sizeof kCubeQuad);
 		list.Draw(6);
 		list.EndRendering();
 		list.End();
@@ -559,7 +637,7 @@ struct Varyings {
 		rhi::PipelineStateDesc compare = textured;
 		compare.VertexShader = device.CreateShaderFromDesc(compareVertex);
 		compare.FragmentShader = device.CreateShaderFromDesc(compareFragment);
-		const webgpu::TextureBindingKind compareTextures[] = { webgpu::TextureBindingKind::Depth };
+		const webgpu::TextureBinding compareTextures[] = { { webgpu::TextureBindingKind::Depth } };
 		smoke.ComparePipeline = device.CreatePipeline(compare, webgpu::BindingLayout{ compareTextures, 1 }, "smoke_compare");
 
 		rhi::TextureDesc depthTexture;
@@ -572,6 +650,37 @@ struct Varyings {
 			"smoke.compareSampler");
 		smoke.Colours = device.CreateBuffer({ sizeof kCompareColours, false, rhi::BufferUsage::Storage }, "smoke.colours");
 		device.SetBufferData(smoke.Colours, kCompareColours, sizeof kCompareColours, 0);
+
+		rhi::ShaderDesc cubeVertex;
+		cubeVertex.Wgsl = kCubeShader;
+		cubeVertex.Stage = rhi::ShaderStage::Vertex;
+		cubeVertex.DebugName = "smoke_cube.vert";
+		rhi::ShaderDesc cubeFragment = cubeVertex;
+		cubeFragment.Stage = rhi::ShaderStage::Fragment;
+		cubeFragment.DebugName = "smoke_cube.frag";
+		rhi::PipelineStateDesc cubeDesc = textured;
+		cubeDesc.VertexShader = device.CreateShaderFromDesc(cubeVertex);
+		cubeDesc.FragmentShader = device.CreateShaderFromDesc(cubeFragment);
+		const webgpu::TextureBinding cubeTextures[] = { { webgpu::TextureBindingKind::Filterable, rhi::TextureDimension::Cube } };
+		smoke.CubePipeline = device.CreatePipeline(cubeDesc, webgpu::BindingLayout{ cubeTextures, 0 }, "smoke_cube");
+
+		rhi::TextureDesc cubeTexture;
+		cubeTexture.Width = kCubeSize;
+		cubeTexture.Height = kCubeSize;
+		cubeTexture.MipLevels = 2;
+		cubeTexture.PixelFormat = rhi::Format::R16G16B16A16_SFLOAT;
+		cubeTexture.RenderTarget = true;
+		cubeTexture.Cube = true;
+		smoke.Cube = device.CreateTexture(cubeTexture, nullptr, 0, "smoke.cube");
+		for (uint32_t face = 0; face < 6; ++face)
+		{
+			std::vector<uint16_t> texels(kCubeSize * kCubeSize * 4);
+			for (uint32_t i = 0; i < kCubeSize * kCubeSize; ++i)
+				for (uint32_t c = 0; c < 4; ++c)
+					texels[i * 4 + c] = ToHalf(kCubeFaces[face][c]);
+			device.SetTextureSubresource(smoke.Cube, 0, face, texels.data(), texels.size() * sizeof(uint16_t));
+		}
+		smoke.CubeFaceView = device.CreateTextureView(smoke.Cube, { .BaseMip = 1, .MipCount = 1, .BaseLayer = 2, .LayerCount = 1 }, "smoke.cube.+Y.1");
 
 		for (const Probe& p : Probes(320, 200))
 			smoke_report_expected((int)p.X, (int)p.Y, p.Rgb[0], p.Rgb[1], p.Rgb[2], p.Clear ? 1 : 0);

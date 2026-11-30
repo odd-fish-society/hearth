@@ -13,7 +13,9 @@ namespace hearth::rhi {
 	// A sampled 2D image in the global bindless set: always RGBA8 (the one
 	// four-channel format every conformant driver supports; three-channel
 	// formats are optional), with a full mip chain built by blits, or a
-	// baked chain uploaded level by level, or a render target of any format.
+	// baked chain uploaded level by level, or a render target of any format,
+	// or a layered image (a cube, or a colour target with a mip chain) of
+	// any colour format whose subresources are written one at a time.
 	// Its destruction is deferred through the device's retire queue, so an
 	// in-flight frame may still sample it.
 	class VulkanImage2D
@@ -32,6 +34,13 @@ namespace hearth::rhi {
 		// sampler for depth targets - depth must never be linearly
 		// filtered).
 		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, bool depthTarget);
+		// A layered image: `mipCount` levels of six cube faces (`cube`) or
+		// one layer, sampled (and a colour attachment with `renderTarget`).
+		// It is transitioned to SHADER_READ_ONLY at creation, so it can be
+		// sampled, uploaded to (UploadSubresource) or rendered into through
+		// a view at once; its contents are undefined until written. Its
+		// sampler is trilinear and clamped, over every level.
+		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, uint32_t mipCount, bool cube, bool renderTarget);
 		// Baked mip chain upload - every level
 		// already has correct pixel data; this only issues one
 		// buffer-to-image copy per level, no vkCmdBlitImage chain at all.
@@ -56,6 +65,20 @@ namespace hearth::rhi {
 		// back - the whole-image layout tracker stays true at every frame
 		// boundary.
 		void UploadMipLevel(uint32_t level, const std::vector<uint8_t>& pixels);
+		// One mip of one layer, in tight rows of `texelBytes` texels: that
+		// subresource SHADER_READ -> TRANSFER_DST, the copy, and back. The
+		// image must be sampled (not a plain render target, whose layouts
+		// the render graph owns).
+		void UploadSubresource(uint32_t mip, uint32_t layer, const void* data, uint64_t size, uint32_t texelBytes);
+
+		uint32_t GetMipLevels() const { return m_MipLevels; }
+		uint32_t GetLayers() const { return m_Layers; }
+		bool IsCube() const { return m_Cube; }
+		bool IsDepth() const { return m_Depth; }
+		VkFormat GetFormat() const { return m_Format; }
+		// The views made of it (VulkanRhiDevice::CreateTextureView), which
+		// must all be gone before it is.
+		uint32_t& ViewCount() { return m_ViewCount; }
 
 		VkImageView GetImageView() const { return m_ImageView; }
 		VkImage GetImage() const { return m_Image; }
@@ -89,6 +112,10 @@ namespace hearth::rhi {
 		VulkanRhiDevice* m_RhiDevice = nullptr;
 		uint32_t m_Width = 0, m_Height = 0;
 		uint32_t m_MipLevels = 1;
+		uint32_t m_Layers = 1;
+		bool m_Cube = false;
+		bool m_Depth = false;
+		uint32_t m_ViewCount = 0;
 		uint32_t m_BindlessIndex = 0;
 		uint32_t m_BindlessIndexSrgb = 0;
 		bool m_Srgb = false;

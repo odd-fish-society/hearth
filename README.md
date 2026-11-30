@@ -157,6 +157,16 @@ graph.Execute(device, list);
 - **One bindless set per frame slot.** Every texture and storage buffer
   has an index in it; a write reaches a slot's set when that slot next
   starts recording, so writing a live index is always safe.
+- **Cubes, mip chains and views.** `TextureDesc::Cube` makes six square
+  faces (+X -X +Y -Y +Z -Z) sampled as one cube; a cube, or a render
+  target with `MipLevels` > 1, starts in the sampled state.
+  `SetTextureSubresource` uploads one level of one face, and
+  `CreateTextureView` makes a texture of part of another - one face's
+  level to render into, or a cube of a mip range to sample - with its own
+  bindless index (a cube is sampled through `samplerCube`, aliasing the
+  bindless textures' binding). The render graph tracks a view apart from
+  its texture: a pass that writes through a view hands it back through the
+  same view.
 - **Nothing is destroyed while a frame may use it.** A destroyed object
   goes to the retire queue and is freed once its frame slot has been
   reset; a bindless index is reused only after every slot has seen it
@@ -211,8 +221,9 @@ while (running)
   texture of each frame as a render target. Core WebGPU has no bindless
   set, so a web-only renderer binds resources per draw instead: a pipeline
   made with `WebGpuDevice::CreatePipeline(desc, webgpu::BindingLayout, name)`
-  has texture/sampler pairs in group 0 (`@binding(2i)` the texture,
-  `@binding(2i + 1)` its sampler), each pair `Filterable`
+  has up to 16 texture/sampler pairs in group 0 (`@binding(2i)` the
+  texture, `@binding(2i + 1)` its sampler), each 2D or a cube and each
+  pair `Filterable`
   (`texture_2d<f32>` + `sampler`), `Unfilterable` (+ a non-filtering
   sampler, for 32-bit float formats) or `Depth` (`texture_depth_2d` +
   `sampler_comparison`, a shadow map), then read-only storage buffers;

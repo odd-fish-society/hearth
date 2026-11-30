@@ -77,6 +77,15 @@ namespace hearth::rhi::webgpu {
 		Depth,
 	};
 
+	// One texture pair of a pipeline's group 0: its kind, and whether the
+	// texture is sampled as a 2D texture or a cube (`texture_cube<f32>`,
+	// `texture_depth_cube`) - the bound texture or view must be one.
+	struct TextureBinding
+	{
+		TextureBindingKind Kind = TextureBindingKind::Filterable;
+		TextureDimension Dimension = TextureDimension::Texture2D;
+	};
+
 	// A pipeline's group 0: the texture pairs (texture i at binding 2i, its
 	// sampler at 2i + 1, visible to the fragment stage), then the read-only
 	// storage buffers (buffer j at binding 2 * Textures.size() + j, visible
@@ -86,11 +95,13 @@ namespace hearth::rhi::webgpu {
 	//     @group(0) @binding(1) var s0 : sampler;
 	//     @group(0) @binding(2) var t1 : texture_depth_2d;       // Depth
 	//     @group(0) @binding(3) var s1 : sampler_comparison;
-	//     @group(0) @binding(4) var<storage, read> b0 : Block;   // buffer 0
+	//     @group(0) @binding(4) var t2 : texture_cube<f32>;      // Filterable, Cube
+	//     @group(0) @binding(5) var s2 : sampler;
+	//     @group(0) @binding(6) var<storage, read> b0 : Block;   // buffer 0
 	struct BindingLayout
 	{
-		std::span<const TextureBindingKind> Textures; // at most WebGpuCommandList::kMaxBoundTextures
-		uint32_t StorageBuffers = 0;                  // at most WebGpuCommandList::kMaxBoundStorageBuffers
+		std::span<const TextureBinding> Textures; // at most WebGpuCommandList::kMaxBoundTextures
+		uint32_t StorageBuffers = 0;              // at most WebGpuCommandList::kMaxBoundStorageBuffers
 	};
 
 	class WebGpuDevice final : public Device
@@ -124,6 +135,9 @@ namespace hearth::rhi::webgpu {
 		TextureHandle AdoptExternalImage(void* nativeImage) override;
 		void DestroyTexture(TextureHandle handle) override;
 		void SetTextureData(TextureHandle handle, const void* data, uint64_t size) override;
+		// Through the queue (wgpuQueueWriteTexture), like SetTextureData.
+		void SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size) override;
+		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
 		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
 		uint32_t GetBindlessIndex(TextureHandle handle) override;
 
@@ -298,6 +312,7 @@ namespace hearth::rhi::webgpu {
 			uint32_t TextureCount = 0;
 			uint32_t BufferCount = 0;
 			TextureBindingKind Kinds[WebGpuCommandList::kMaxBoundTextures] = {};
+			TextureDimension Dimensions[WebGpuCommandList::kMaxBoundTextures] = {};
 			bool Empty() const { return TextureCount == 0 && BufferCount == 0; }
 			// Names the layout among the cached ones.
 			uint64_t Key() const;
@@ -307,10 +322,17 @@ namespace hearth::rhi::webgpu {
 			WGPUTexture Texture = nullptr;
 			WGPUTextureView View = nullptr;
 			uint32_t Width = 0, Height = 0, MipLevels = 1;
+			uint32_t Layers = 1;
 			Format PixelFormat = Format::Undefined;
+			// How the view samples (a cube texture's default view is the
+			// cube).
+			TextureDimension Dimension = TextureDimension::Texture2D;
 			uint32_t BindlessIndex = ~0u;
 			bool Owned = false; // the device made the texture (else only the view is ours)
 			bool Retiring = false;
+			// A view's texture (CreateTextureView), and a texture's live views.
+			TextureHandle Parent;
+			uint32_t ViewCount = 0;
 		};
 		struct ShaderEntry
 		{
