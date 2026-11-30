@@ -208,12 +208,13 @@ namespace hearth::rhi::webgpu {
 		// directly (null for an invalid handle).
 		WGPUTexture GetTexture(TextureHandle handle) const;
 		WGPUTextureView GetTextureView(TextureHandle handle) const;
-		// Reads level 0 of a texture back, after the work submitted so far:
-		// `done` gets the pixels in tightly packed rows (the texture's own
-		// format), or ok = false. The read is asynchronous - `done` runs on
-		// the device's thread once the browser has the bytes, after this
-		// call has returned to it. What a test or a capture reads a frame
-		// with.
+		// Reads level 0 of a texture's first layer back - or, for a 2D view
+		// (CreateTextureView), the view's level of its layer: one face of a
+		// cube - after the work submitted so far: `done` gets the pixels in
+		// tightly packed rows (the texture's own format), or ok = false. The
+		// read is asynchronous - `done` runs on the device's thread once the
+		// browser has the bytes, after this call has returned to it. What a
+		// test or a capture reads a frame with; a cube view is refused.
 		using ReadCallback = std::function<void(bool ok, std::vector<uint8_t> pixels, uint32_t width, uint32_t height)>;
 		void ReadTextureAsync(TextureHandle handle, ReadCallback done);
 
@@ -330,8 +331,10 @@ namespace hearth::rhi::webgpu {
 			uint32_t BindlessIndex = ~0u;
 			bool Owned = false; // the device made the texture (else only the view is ours)
 			bool Retiring = false;
-			// A view's texture (CreateTextureView), and a texture's live views.
+			// A view's texture (CreateTextureView), its first level and layer,
+			// and a texture's live views.
 			TextureHandle Parent;
+			uint32_t BaseMip = 0, BaseLayer = 0;
 			uint32_t ViewCount = 0;
 		};
 		struct ShaderEntry

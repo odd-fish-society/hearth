@@ -760,6 +760,8 @@ namespace hearth::rhi::webgpu {
 		entry.Layers = desc.LayerCount;
 		entry.PixelFormat = parent->PixelFormat;
 		entry.Dimension = desc.Dimension;
+		entry.BaseMip = desc.BaseMip;
+		entry.BaseLayer = desc.BaseLayer;
 		entry.Owned = false;
 		entry.BindlessIndex = AllocateBindlessIndex();
 		entry.Parent = texture;
@@ -1847,9 +1849,9 @@ namespace hearth::rhi::webgpu {
 		AssertDeviceThread("ReadTextureAsync");
 		const TextureEntry* entry = m_Textures.Get(handle);
 		const uint32_t bpp = entry ? BytesPerPixel(entry->PixelFormat) : 0;
-		if (!entry || !entry->Texture || bpp == 0)
+		if (!entry || !entry->Texture || bpp == 0 || (IsValid(entry->Parent) && entry->Dimension == TextureDimension::Cube))
 		{
-			HEARTH_LOG_ERROR(LogWebGpu, "ReadTextureAsync of an invalid texture, or one of an unknown format");
+			HEARTH_LOG_ERROR(LogWebGpu, "ReadTextureAsync of an invalid texture, one of an unknown format, or a cube view");
 			done(false, {}, 0, 0);
 			return;
 		}
@@ -1871,6 +1873,8 @@ namespace hearth::rhi::webgpu {
 		WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(m_Device, nullptr);
 		WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
 		from.texture = entry->Texture;
+		from.mipLevel = entry->BaseMip;
+		from.origin = { 0, 0, entry->BaseLayer };
 		WGPUTexelCopyBufferInfo to = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
 		to.buffer = read->Buffer;
 		to.layout.bytesPerRow = read->AlignedRow;

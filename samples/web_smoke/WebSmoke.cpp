@@ -11,7 +11,8 @@
 // pass drew, the lit one elsewhere). And a cube: its six faces uploaded
 // one by one (RGBA16F), the second level of its +Y face cleared through a
 // 2D view, and a small quad sampling the cube's +X face at level 0 on its
-// left half and +Y at level 1 on its right.
+// left half and +Y at level 1 on its right; a read-back of the +X face
+// through a 2D view reports its first texel (`faceRead`).
 //
 // What it does is reported to the page for a test to check: `hearthSmoke`
 // holds the frame count, the last clear colour, the texture bind groups the
@@ -90,6 +91,12 @@ EM_JS(void, smoke_report_probe, (int x, int y, int r, int g, int b, int a, int w
 
 EM_JS(void, smoke_report_read_done, (int ok, int width, int height), {
 	globalThis.hearthSmoke.read = { ok: ok != 0, width: width, height: height };
+});
+
+// The cube's +X face read back through a 2D view of it: its first texel
+// (half floats) and whether that is the uploaded colour.
+EM_JS(void, smoke_report_face_read, (int ok, int r, int g, int b, int a, int match), {
+	globalThis.hearthSmoke.faceRead = { ok: ok != 0, texel: [r, g, b, a], match: match != 0 };
 });
 
 EM_JS(int, smoke_offscreen, (), {
@@ -389,6 +396,7 @@ struct Varyings {
 		rhi::PipelineHandle CubePipeline;
 		rhi::TextureHandle Cube;
 		rhi::TextureHandle CubeFaceView; // +Y, level 1
+		rhi::TextureHandle CubeXView;    // +X, level 0 (read back)
 		rhi::CommandListHandle List;
 		// The offscreen target, with ?offscreen.
 		rhi::TextureHandle Offscreen;
@@ -516,6 +524,16 @@ struct Varyings {
 		smoke.Device->Submit(smoke.Device->GetQueue(rhi::QueueKind::Graphics), lists, {}, {});
 		if (smoke_take_read_request())
 		{
+			smoke.Device->ReadTextureAsync(smoke.CubeXView, [](bool ok, std::vector<uint8_t> texels, uint32_t width, uint32_t) {
+				uint16_t texel[4] = {};
+				const bool read = ok && width == kCubeSize && texels.size() >= sizeof texel;
+				if (read)
+					std::memcpy(texel, texels.data(), sizeof texel);
+				bool match = read;
+				for (uint32_t c = 0; c < 4; ++c)
+					match = match && texel[c] == ToHalf(kCubeFaces[0][c]);
+				smoke_report_face_read(read ? 1 : 0, texel[0], texel[1], texel[2], texel[3], match ? 1 : 0);
+			});
 			const int clear[3] = { (int)std::lround(smoke.Clear[0] * 255), (int)std::lround(smoke.Clear[1] * 255), (int)std::lround(smoke.Clear[2] * 255) };
 			const bool bgra = smoke.Device->GetTexture(frameTarget) && wgpuTextureGetFormat(smoke.Device->GetTexture(frameTarget)) == WGPUTextureFormat_BGRA8Unorm;
 			smoke.Device->ReadTextureAsync(frameTarget, [clear, bgra](bool ok, std::vector<uint8_t> pixels, uint32_t width, uint32_t height) {
@@ -681,6 +699,7 @@ struct Varyings {
 			device.SetTextureSubresource(smoke.Cube, 0, face, texels.data(), texels.size() * sizeof(uint16_t));
 		}
 		smoke.CubeFaceView = device.CreateTextureView(smoke.Cube, { .BaseMip = 1, .MipCount = 1, .BaseLayer = 2, .LayerCount = 1 }, "smoke.cube.+Y.1");
+		smoke.CubeXView = device.CreateTextureView(smoke.Cube, { .BaseMip = 0, .MipCount = 1, .BaseLayer = 0, .LayerCount = 1 }, "smoke.cube.+X.0");
 
 		for (const Probe& p : Probes(320, 200))
 			smoke_report_expected((int)p.X, (int)p.Y, p.Rgb[0], p.Rgb[1], p.Rgb[2], p.Clear ? 1 : 0);
