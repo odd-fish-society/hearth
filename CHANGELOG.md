@@ -4,6 +4,38 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.10.0
+
+Cube textures, mip-chained render targets and texture views, on both
+devices - what image-based lighting needs. A WebGPU caller of
+`webgpu::BindingLayout` changes its texture array (below); nothing else
+changes for existing callers.
+
+- `TextureDesc::Cube` makes six square faces (+X -X +Y -Y +Z -Z) sampled as
+  one cube (colour formats). A cube, and a render target with `MipLevels`
+  > 1, is created in the sampled state, its contents undefined until
+  written; its default view is the cube, or every mip (on Vulkan, a
+  trilinear clamped sampler over every level).
+- `Device::SetTextureSubresource(texture, mip, layer, data, size)` uploads
+  one level of one layer in tight rows of the format (`rhi::TexelBytes`);
+  on Vulkan only that subresource changes layout.
+- `Device::CreateTextureView(texture, TextureViewDesc, name)` makes a texture
+  handle of a mip range and a layer range of a texture, 2D or a cube: one
+  face's level to render into, a cube of a mip range to sample. On Vulkan
+  it has its own bindless entry (a cube through the shaders' `samplerCube`
+  alias of the bindless binding) and a barrier on it covers its range; the
+  render graph tracks a view apart from its texture. Destroy every view
+  before its texture (asserted).
+- WebGPU: `webgpu::BindingLayout::Textures` is a span of `TextureBinding
+  { Kind, Dimension }` (was `TextureBindingKind`): wrap each kind -
+  `{ TextureBindingKind::Depth }` - and give a cube pair
+  `TextureDimension::Cube` (`texture_cube<f32>`, `texture_depth_cube`). A
+  bound texture's dimension must match its pair. Group 0 takes up to 16
+  pairs (WebGPU's default per-stage limit; was 8).
+- Tests: the GPU suite uploads a cube's faces, clears one face's level
+  through a view and samples the cube and a cube view of that level; the
+  web smoke sample does the same through a cube pair.
+
 ## 0.9.0
 
 Shadow maps on both devices: comparison samplers, and on WebGPU, depth
