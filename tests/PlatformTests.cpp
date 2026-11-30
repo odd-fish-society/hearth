@@ -38,6 +38,8 @@ TEST_CASE("backend: names parse and print")
 	CHECK(ParseBackend("native") == Backend::Any);
 	CHECK(ParseBackend("any") == Backend::Any);
 	CHECK(ParseBackend("null") == Backend::Null);
+	CHECK(ParseBackend("web") == Backend::Web);
+	CHECK(std::string(BackendName(Backend::Web)) == "Web");
 	CHECK_FALSE(ParseBackend("amiga").has_value());
 	CHECK(std::string(BackendName(Backend::Wayland)) == "Wayland");
 }

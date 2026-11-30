@@ -18,15 +18,22 @@
 //   hearth_app       declare hearth::app (it needs stb)
 //   null_platform    GLFW with its null platform only: no X11 or Wayland
 //                    libraries, and no display to run the platform cases
+//
+// The web platform (`config.platform == "web"`, built with Emscripten) is
+// wasm64 with threads, in every TU and at the link, and has no sanitizer.
+// HEARTH_PLATFORM_WEB is public there: the platform's and the GPU layer's
+// headers declare the browser's backends under it.
 
 let conf = config.config
 let features = config.features
+let web = config.platform == "web"
 
 let debug = conf == "dev" || string.sub(conf, 1, 4) == "dev-"
 let shipping = !debug && conf != "release"
 
 let sanitize: { string } =
-    (conf == "dev-asan" && { "-fsanitize=address", "-fno-omit-frame-pointer" })
+    (web && {})
+    || (conf == "dev-asan" && { "-fsanitize=address", "-fno-omit-frame-pointer" })
     || (conf == "dev-tsan" && { "-fsanitize=thread" })
     || (conf == "dev-ubsan" && { "-fsanitize=undefined", "-fno-sanitize-recover=undefined" })
     || (conf == "dev-asan-ubsan" && { "-fsanitize=address", "-fsanitize=undefined", "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer" })
@@ -35,6 +42,10 @@ let sanitize: { string } =
 let flags: { string } = {}
 for (_, f in ipairs(sanitize)) {
     table.insert(flags, f)
+}
+if (web) {
+    table.insert(flags, "-sMEMORY64")
+    table.insert(flags, "-pthread")
 }
 table.insert(flags, "-Wall")
 table.insert(flags, "-Wextra")
@@ -48,7 +59,8 @@ if (features.werror == "1") {
 }
 
 let link_flags: { string } =
-    (conf == "dev-asan" && { "-fsanitize=address" })
+    (web && { "-sMEMORY64", "-pthread" })
+    || (conf == "dev-asan" && { "-fsanitize=address" })
     || (conf == "dev-tsan" && { "-fsanitize=thread" })
     || (conf == "dev-ubsan" && { "-fsanitize=undefined" })
     || (conf == "dev-asan-ubsan" && { "-fsanitize=address", "-fsanitize=undefined" })
@@ -66,6 +78,9 @@ if (!shipping && features.no_zones != "1") {
 if (!shipping && features.no_gpu_debug != "1") {
     table.insert(core_defines, "HEARTH_GPU_DEBUG")
 }
+if (web) {
+    table.insert(core_defines, "HEARTH_PLATFORM_WEB")
+}
 
 return {
     flags = flags,
@@ -77,4 +92,5 @@ return {
     headless = features.headless == "1",
     app = features.hearth_app == "1" && features.headless != "1",
     null_platform = features.null_platform == "1",
+    web = web,
 }

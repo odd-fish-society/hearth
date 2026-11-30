@@ -38,6 +38,7 @@ namespace hearth::platform {
 			case Backend::Win32: return GLFW_PLATFORM_WIN32;
 			case Backend::Cocoa: return GLFW_PLATFORM_COCOA;
 			case Backend::Null: return GLFW_PLATFORM_NULL;
+			case Backend::Web: return GLFW_ANY_PLATFORM;
 			}
 			return GLFW_ANY_PLATFORM;
 		}
@@ -65,6 +66,7 @@ namespace hearth::platform {
 		if (lower == "win32") return Backend::Win32;
 		if (lower == "cocoa") return Backend::Cocoa;
 		if (lower == "null") return Backend::Null;
+		if (lower == "web") return Backend::Web;
 		if (lower == "native" || lower == "any") return Backend::Any;
 		return std::nullopt;
 	}
@@ -79,6 +81,7 @@ namespace hearth::platform {
 		case Backend::Win32: return "Win32";
 		case Backend::Cocoa: return "Cocoa";
 		case Backend::Null: return "Null";
+		case Backend::Web: return "Web";
 		}
 		return "?";
 	}
@@ -98,6 +101,8 @@ namespace hearth::platform {
 		glfwSetErrorCallback(ErrorCallback);
 
 		glfwInitHint(GLFW_PLATFORM, GlfwPlatformOf(desc.Requested));
+		if (desc.Requested == Backend::Web)
+			HEARTH_LOG_WARN(LogPlatform, "the Web platform exists only in a web build - using the GLFW platform default");
 		if (!glfwInit())
 		{
 			if (desc.Requested == Backend::Any || desc.Requested == Backend::Null)

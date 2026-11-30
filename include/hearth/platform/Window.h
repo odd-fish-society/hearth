@@ -75,16 +75,26 @@ namespace hearth::platform {
 		// The cursor's shape over this window (nullopt: the default arrow).
 		void SetCursorShape(std::optional<CursorShape> shape);
 
+#if defined(HEARTH_PLATFORM_WEB)
+		// The canvas this window is, as a CSS selector: what a WebGPU
+		// surface is made from. A web build has one window, on the page's
+		// `#canvas`.
+		static constexpr const char* kCanvasSelector = "#canvas";
+		const char* CanvasSelector() const { return kCanvasSelector; }
+#else
 		// A Vulkan surface for this window. Returns the VkResult.
 		int CreateVulkanSurface(VkInstance instance, const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface) const;
+#endif
 
 		// The program's own pointer for this window (Hearth never reads it).
 		void SetUserData(void* data) { m_UserData = data; }
 		void* UserData() const { return m_UserData; }
 
 	private:
+		friend class Platform;
+		friend struct WindowCallbacks;
 		Platform& m_Platform;
-		void* m_Handle = nullptr; // the window system's window
+		void* m_Handle = nullptr; // the window system's window (on the web, the canvas's state)
 		void* m_Cursor = nullptr; // the shape's cursor, while one is set
 		std::optional<CursorShape> m_CursorShape;
 		std::string m_Title;

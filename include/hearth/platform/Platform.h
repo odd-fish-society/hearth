@@ -14,6 +14,10 @@
 #include <string_view>
 #include <vector>
 
+// HEARTH_PLATFORM_WEB (public, set by the build for the web platform) puts
+// the platform on the browser: one canvas, no Vulkan.
+
+#if !defined(HEARTH_PLATFORM_WEB)
 // Vulkan's handle types, declared the way vulkan_core.h declares them, so a
 // program that uses the surface helpers needs no Vulkan header from here
 // (and one that includes Vulkan's own headers sees the same types).
@@ -26,16 +30,17 @@ typedef struct VkSurfaceKHR_T* VkSurfaceKHR;
 typedef uint64_t VkSurfaceKHR;
 #endif
 struct VkAllocationCallbacks;
+#endif
 
 namespace hearth::platform {
 
 	// The window system the platform runs on. Any lets the platform choose;
 	// Null has no windows on screen and no events from the OS (offscreen and
-	// headless runs, and tests).
-	enum class Backend : uint8_t { Any, X11, Wayland, Win32, Cocoa, Null };
+	// headless runs, and tests). Web is the browser (a web build's only one).
+	enum class Backend : uint8_t { Any, X11, Wayland, Win32, Cocoa, Null, Web };
 
-	// "x11", "wayland", "win32", "cocoa", "null", "native"/"any"; nullopt for
-	// anything else.
+	// "x11", "wayland", "win32", "cocoa", "null", "web", "native"/"any";
+	// nullopt for anything else.
 	std::optional<Backend> ParseBackend(std::string_view name);
 	const char* BackendName(Backend backend);
 
@@ -102,12 +107,14 @@ namespace hearth::platform {
 		std::string GetClipboard() const;
 		void SetClipboard(const std::string& text);
 
+#if !defined(HEARTH_PLATFORM_WEB)
 		// The Vulkan instance extensions a surface on this window system
 		// needs (empty on Null, or when Vulkan is unavailable).
 		std::vector<const char*> VulkanInstanceExtensions() const;
 		// Whether a queue family of `device` can present to this window
 		// system's surfaces.
 		bool VulkanPresentationSupport(VkInstance instance, VkPhysicalDevice device, uint32_t queueFamily) const;
+#endif
 
 		// The live windows, for a check at shutdown.
 		size_t WindowCount() const { return m_WindowCount; }
@@ -120,6 +127,13 @@ namespace hearth::platform {
 		Backend m_Backend;
 		std::vector<Event> m_Events;
 		size_t m_WindowCount = 0;
+#if defined(HEARTH_PLATFORM_WEB)
+		// The browser keeps no window list, so the platform does: the one
+		// canvas's window, whose size Pump watches.
+		Window* m_WebWindow = nullptr;
+		double m_WebStartMs = 0.0;
+		mutable bool m_WebClipboardLogged = false;
+#endif
 	};
 
 } // namespace hearth::platform

@@ -121,6 +121,13 @@ for (bool running = true; running;)
   fallback when the machine cannot provide it.
 - **Capabilities** say what the window system allows: Wayland, for one,
   lets no program place its windows or read their positions.
+- **On the web** (a build for Kiln's `web` platform, which defines
+  `HEARTH_PLATFORM_WEB`) the platform is the browser, through Emscripten's
+  html5 API: one window, the page's `#canvas` (`Window::CanvasSelector()`),
+  its CSS size the window's size and the device pixel ratio its content
+  scale; keys by their DOM `code`, the mouse, the wheel, focus, pointer lock
+  for `CursorMode::Disabled`, CSS cursors and standard-mapping gamepads. The
+  clipboard is empty there, and the Vulkan surface helpers do not exist.
 
 ## The GPU layer
 

@@ -3,7 +3,8 @@
 //                  macros, and the frame loop (hearth/Loop.h)
 //   platform       windows, events, input, the clipboard, gamepads and
 //                  Vulkan surfaces, on GLFW (the only Hearth code that
-//                  includes it)
+//                  includes it); on the web platform, the page's canvas
+//                  through Emscripten's html5 API instead
 //   rhi            the GPU layer: the RHI interface, the render graph and
 //                  the Vulkan device
 //   app            the loop's owner for a program that is not an engine
@@ -30,9 +31,9 @@ module "core" {
 
 if (!flags.headless) {
     module "platform" {
-        sources = glob("../../src/platform/*.cpp"),
+        sources = flags.web && glob("../../src/platform/web/*.cpp") || glob("../../src/platform/*.cpp"),
         public_includes = {},
-        deps = {
+        deps = flags.web && { public = { "hearth/core" } } || {
             public = { "hearth/core" },
             private = { "glfw/glfw", "vulkan_headers/vulkan_headers" },
         },
