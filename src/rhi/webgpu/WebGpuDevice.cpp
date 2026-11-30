@@ -208,22 +208,17 @@ namespace hearth::rhi::webgpu {
 		std::atomic<uint64_t> Completed{ 0 };
 		std::mutex Mutex;
 		std::condition_variable Done;
-		// Fence buffers between uses (device thread only).
-		std::vector<WGPUBuffer> Fences;
-		bool DeviceAlive = true;
-		bool FenceFailureLogged = false;
-	};
 
-	namespace {
-
-		struct FenceWait
+		void Complete(uint64_t value)
 		{
-			std::shared_ptr<void> Keep;
-			WGPUBuffer Fence = nullptr;
-			uint64_t Value = 0;
-		};
-
-	} // namespace
+			{
+				std::lock_guard lock(Mutex);
+				if (value > Completed.load(std::memory_order_relaxed))
+					Completed.store(value, std::memory_order_release);
+			}
+			Done.notify_all();
+		}
+	};
 
 	// A Submit's replay state: Vulkan's command-buffer state (the bound
 	// pipeline, buffers, viewport and push block persist across render
@@ -263,6 +258,7 @@ namespace hearth::rhi::webgpu {
 			WGPUInstance Instance = nullptr;
 			WGPUSurface Surface = nullptr;
 			WGPUAdapter Adapter = nullptr;
+			std::shared_ptr<void> Timeline;
 		};
 
 		void FailRequest(DeviceRequest* request, std::string_view why)
@@ -286,18 +282,11 @@ namespace hearth::rhi::webgpu {
 			HEARTH_LOG_ERROR(LogWebGpu, "WebGPU {} error: {}", kind, View(message));
 		}
 
-		void OnDeviceLost(WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message, void*, void*)
-		{
-			// Destroyed is the device's own end; anything else is the GPU's.
-			if (reason == WGPUDeviceLostReason_Destroyed || reason == WGPUDeviceLostReason_CallbackCancelled)
-				return;
-			HEARTH_LOG_ERROR(LogWebGpu, "the WebGPU device was lost ({}): {}", (int)reason, View(message));
-		}
-
 	} // namespace
 
 	void RequestDevice(const char* canvasSelector, DeviceCallback done)
 	{
+		using Timeline = WebGpuDevice::Timeline;
 		auto* request = new DeviceRequest();
 		request->Done = std::move(done);
 		request->Instance = wgpuCreateInstance(nullptr);
@@ -339,8 +328,19 @@ namespace hearth::rhi::webgpu {
 			WGPUDeviceDescriptor deviceDesc = WGPU_DEVICE_DESCRIPTOR_INIT;
 			deviceDesc.label = Label("Hearth WebGPU device");
 			deviceDesc.uncapturedErrorCallbackInfo.callback = OnUncapturedError;
+			// A lost device never reports its work done: the loss ends every
+			// wait on the timeline, which the device takes over.
+			auto* lostTimeline = new std::shared_ptr<Timeline>(std::make_shared<Timeline>());
+			request->Timeline = *lostTimeline;
 			deviceDesc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
-			deviceDesc.deviceLostCallbackInfo.callback = OnDeviceLost;
+			deviceDesc.deviceLostCallbackInfo.userdata1 = lostTimeline;
+			deviceDesc.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message, void* userdata, void*) {
+				std::unique_ptr<std::shared_ptr<Timeline>> timeline(static_cast<std::shared_ptr<Timeline>*>(userdata));
+				(*timeline)->Complete((*timeline)->Submitted.load(std::memory_order_acquire));
+				// Destroyed is the device's own end; anything else is the GPU's.
+				if (reason != WGPUDeviceLostReason_Destroyed && reason != WGPUDeviceLostReason_CallbackCancelled)
+					HEARTH_LOG_ERROR(LogWebGpu, "the WebGPU device was lost ({}): {}", (int)reason, View(message));
+			};
 			WGPURequestDeviceCallbackInfo deviceInfo = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
 			deviceInfo.mode = WGPUCallbackMode_AllowSpontaneous;
 			deviceInfo.userdata1 = request;
@@ -351,7 +351,8 @@ namespace hearth::rhi::webgpu {
 					FailRequest(request, std::string("the adapter gave no device: ") + std::string(View(message)));
 					return;
 				}
-				std::unique_ptr<WebGpuDevice> created(new WebGpuDevice(request->Instance, request->Adapter, device, request->Surface, std::move(request->Selector)));
+				std::unique_ptr<WebGpuDevice> created(new WebGpuDevice(request->Instance, request->Adapter, device, request->Surface, std::move(request->Selector),
+					std::static_pointer_cast<Timeline>(request->Timeline)));
 				DeviceCallback done = std::move(request->Done);
 				delete request;
 				done(std::move(created));
@@ -361,9 +362,10 @@ namespace hearth::rhi::webgpu {
 		wgpuInstanceRequestAdapter(request->Instance, &options, adapterInfo);
 	}
 
-	WebGpuDevice::WebGpuDevice(WGPUInstance instance, WGPUAdapter adapter, WGPUDevice device, WGPUSurface surface, std::string canvasSelector)
+	WebGpuDevice::WebGpuDevice(WGPUInstance instance, WGPUAdapter adapter, WGPUDevice device, WGPUSurface surface, std::string canvasSelector,
+		std::shared_ptr<Timeline> timeline)
 		: m_Instance(instance), m_Adapter(adapter), m_Device(device), m_Surface(surface), m_CanvasSelector(std::move(canvasSelector)), m_Thread(std::this_thread::get_id()),
-		  m_Timeline(std::make_shared<Timeline>())
+		  m_Timeline(std::move(timeline))
 	{
 		m_Queue = wgpuDeviceGetQueue(m_Device);
 		m_Limits = WGPU_LIMITS_INIT;
@@ -427,10 +429,6 @@ namespace hearth::rhi::webgpu {
 			wgpuBufferDestroy(m_PushBuffer);
 			wgpuBufferRelease(m_PushBuffer);
 		}
-		m_Timeline->DeviceAlive = false;
-		for (WGPUBuffer fence : m_Timeline->Fences)
-			wgpuBufferRelease(fence);
-		m_Timeline->Fences.clear();
 		wgpuBindGroupRelease(m_EmptyGroup);
 		wgpuBindGroupLayoutRelease(m_EmptyLayout);
 		wgpuQueueRelease(m_Queue);
@@ -1391,58 +1389,20 @@ namespace hearth::rhi::webgpu {
 		wgpuCommandBufferRelease(commands);
 
 		m_Timeline->Submitted.store(value, std::memory_order_release);
-		// Completion is a map of a small buffer, which the queue orders after
-		// everything submitted before it. The queue's own work-done promise
-		// is not used: Chromium (156, SwiftShader) rejects it after any
-		// submit, which emdawnwebgpu does not expect.
-		WGPUBuffer fence = nullptr;
-		if (!m_Timeline->Fences.empty())
-		{
-			fence = m_Timeline->Fences.back();
-			m_Timeline->Fences.pop_back();
-		}
-		else
-		{
-			WGPUBufferDescriptor fenceDesc = WGPU_BUFFER_DESCRIPTOR_INIT;
-			fenceDesc.label = Label("Hearth timeline fence");
-			fenceDesc.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
-			fenceDesc.size = 4;
-			fence = wgpuDeviceCreateBuffer(m_Device, &fenceDesc);
-		}
-		WGPUBufferMapCallbackInfo mapInfo = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
-		mapInfo.mode = WGPUCallbackMode_AllowSpontaneous;
-		mapInfo.userdata1 = new FenceWait{ m_Timeline, fence, value };
-		mapInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView message, void* userdata, void*) {
-			std::unique_ptr<FenceWait> wait(static_cast<FenceWait*>(userdata));
-			Timeline& timeline = *static_cast<Timeline*>(wait->Keep.get());
-			// A fence that fails still ends its wait: the work was submitted,
-			// and a browser that loses its completions (headless Chromium
-			// after a canvas presents) would otherwise hold every retired
-			// object and every WaitIdle forever.
-			if (status != WGPUMapAsyncStatus_Success && timeline.DeviceAlive && !timeline.FenceFailureLogged)
-			{
-				timeline.FenceFailureLogged = true;
-				HEARTH_LOG_WARN(LogWebGpu, "the browser failed a timeline fence (value {}, status {}: {}); failed fences count as complete",
-					wait->Value, (int)status, View(message));
-			}
-			if (status == WGPUMapAsyncStatus_Success)
-				wgpuBufferUnmap(wait->Fence);
-			if (timeline.DeviceAlive && status == WGPUMapAsyncStatus_Success)
-			{
-				timeline.Fences.push_back(wait->Fence);
-			}
-			else
-			{
-				wgpuBufferRelease(wait->Fence);
-			}
-			{
-				std::lock_guard lock(timeline.Mutex);
-				if (wait->Value > timeline.Completed.load(std::memory_order_relaxed))
-					timeline.Completed.store(wait->Value, std::memory_order_release);
-			}
-			timeline.Done.notify_all();
+		WGPUQueueWorkDoneCallbackInfo doneInfo = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+		doneInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+		doneInfo.userdata1 = new std::shared_ptr<Timeline>(m_Timeline);
+		doneInfo.userdata2 = reinterpret_cast<void*>(static_cast<uintptr_t>(value));
+		doneInfo.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView message, void* userdata1, void* userdata2) {
+			std::unique_ptr<std::shared_ptr<Timeline>> timeline(static_cast<std::shared_ptr<Timeline>*>(userdata1));
+			const uint64_t done = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(userdata2));
+			// A cancelled or failed wait still ends: its work will never be
+			// reported.
+			if (status != WGPUQueueWorkDoneStatus_Success && status != WGPUQueueWorkDoneStatus_CallbackCancelled)
+				HEARTH_LOG_WARN(LogWebGpu, "the queue's work for value {} ended with status {}: {}", done, (int)status, View(message));
+			(*timeline)->Complete(done);
 		};
-		wgpuBufferMapAsync(fence, WGPUMapMode_Read, 0, 4, mapInfo);
+		wgpuQueueOnSubmittedWorkDone(m_Queue, doneInfo);
 		return value;
 	}
 

@@ -27,9 +27,10 @@
 // is), labels, timestamps and dynamic depth bias.
 //
 // The timeline: each Submit signals the next value, and a value completes
-// when the queue has finished the work submitted up to it (a callback from
-// the browser's event loop). A wait for a value already submitted is the queue's own order (a
-// no-op); a wait for one never submitted is an error. WaitIdle never blocks
+// when the queue reports its work done (wgpuQueueOnSubmittedWorkDone, a
+// callback from the browser's event loop) or the device is lost. A wait for
+// a value already submitted is the queue's own order (a no-op); a wait for
+// one never submitted is an error. WaitIdle never blocks
 // the device's thread - nothing completes until that thread returns to the
 // browser - so there it returns at once; on another thread it blocks until
 // the last submitted value completes.
@@ -166,7 +167,8 @@ namespace hearth::rhi::webgpu {
 		struct Timeline;
 		struct Replay;
 
-		WebGpuDevice(WGPUInstance instance, WGPUAdapter adapter, WGPUDevice device, WGPUSurface surface, std::string canvasSelector);
+		WebGpuDevice(WGPUInstance instance, WGPUAdapter adapter, WGPUDevice device, WGPUSurface surface, std::string canvasSelector,
+			std::shared_ptr<Timeline> timeline);
 
 		// A generation-checked table of one kind of object. Handles are
 		// never reused until the slot is freed.
