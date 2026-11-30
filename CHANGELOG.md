@@ -4,6 +4,16 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.10.1
+
+A fix: existing callers don't need to change.
+
+- WebGPU: `ReadTextureAsync` of a 2D view reads the view's level of its
+  layer - one face of a cube, one level of a chain. It copied level 0 of
+  the texture's first layer whatever the handle named. A cube view is
+  refused (logged). The web smoke sample reads its cube's +X face back
+  through a view and reports whether the texel is the uploaded one.
+
 ## 0.10.0
 
 Cube textures, mip-chained render targets and texture views, on both
