@@ -67,6 +67,12 @@ namespace hearth::rhi {
 		bool Linear = true;
 		bool Repeat = true;
 		bool Anisotropy = false;
+		// A comparison sampler: a sample compares the reference value with
+		// the texel (`Compare(reference, texel)`, 1 when it holds, else 0)
+		// instead of returning it - a shadow map's depth test. Linear
+		// filtering averages the neighbouring texels' results.
+		bool CompareEnable = false;
+		CompareOp Compare = CompareOp::Less;
 	};
 
 	struct PipelineStateDesc

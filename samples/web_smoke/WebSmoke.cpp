@@ -5,10 +5,14 @@
 // and two textured quads through group 0's per-draw textures: an sRGB
 // texture with a box-filtered mip chain, magnified (its four quadrants),
 // and a UNORM one whose levels differ, drawn at 8x8 pixels (its level 3).
+// Before that, a depth-only pass draws a quad over the left half of a depth
+// texture; a third quad samples it through a comparison sampler and takes
+// its two colours from a storage buffer (the shadowed one where the depth
+// pass drew, the lit one elsewhere).
 //
 // What it does is reported to the page for a test to check: `hearthSmoke`
 // holds the frame count, the last clear colour, the texture bind groups the
-// device has cached (two, however many frames), the input events seen and
+// device has cached (three, however many frames), the input events seen and
 // `expected`, the pixels to check (`clear` for the clear colour); setting
 // `hearthSmoke.paused = true` holds the clear colour, and
 // `hearthSmoke.readRequest = true` reads the next frame back through
@@ -139,11 +143,67 @@ struct Varyings {
 }
 )";
 
+	// A depth-only pass: the quad at depth color.x.
+	constexpr const char* kDepthShader = R"(
+struct Push {
+	color : vec4f,
+	offset : vec4f,
+}
+@group(1) @binding(0) var<storage, read> pc : Push;
+
+@vertex fn vs(@location(0) position : vec2f) -> @builtin(position) vec4f {
+	return vec4f(position * pc.offset.zw + pc.offset.xy, pc.color.x, 1.0);
+}
+)";
+
+	// The depth texture through a comparison sampler (LESS against the
+	// reference color.x) and the colours from a storage buffer: group 0 is
+	// a Depth pair, then one storage buffer.
+	constexpr const char* kCompareShader = R"(
+struct Push {
+	color : vec4f,
+	offset : vec4f,
+}
+struct Colours {
+	lit : vec4f,
+	shadowed : vec4f,
+}
+@group(1) @binding(0) var<storage, read> pc : Push;
+@group(0) @binding(0) var depthTexture : texture_depth_2d;
+@group(0) @binding(1) var compareSampler : sampler_comparison;
+@group(0) @binding(2) var<storage, read> colours : Colours;
+
+struct Varyings {
+	@builtin(position) position : vec4f,
+	@location(0) uv : vec2f,
+}
+
+@vertex fn vs(@location(0) position : vec2f, @location(1) uv : vec2f) -> Varyings {
+	var out : Varyings;
+	out.position = vec4f(position * pc.offset.zw + pc.offset.xy, 0.0, 1.0);
+	out.uv = uv;
+	return out;
+}
+
+@fragment fn fs(in : Varyings) -> @location(0) vec4f {
+	let lit = textureSampleCompareLevel(depthTexture, compareSampler, in.uv, pc.color.x);
+	return mix(colours.shadowed, colours.lit, lit);
+}
+)";
+
 	struct Push
 	{
 		float Color[4];
 		float Offset[4];
 	};
+
+	// The depth pass covers the left half of the depth texture at 0.25 (the
+	// rest stays cleared to 1); the compare quad, below the triangles,
+	// compares 0.5 with it.
+	constexpr Push kDepthQuad = { { 0.25f, 0.0f, 0.0f, 0.0f }, { -0.5f, 0.0f, 0.5f, 1.0f } };
+	constexpr Push kCompareQuad = { { 0.5f, 0.0f, 0.0f, 0.0f }, { 0.0f, -0.65f, 0.5f, 0.2f } };
+	constexpr float kCompareColours[2][4] = { { 0.2f, 0.8f, 0.3f, 1.0f }, { 0.6f, 0.1f, 0.5f, 1.0f } }; // lit, shadowed
+	constexpr uint32_t kDepthSize = 64;
 
 	// The two triangles: colour, and where their centre lands in clip space.
 	constexpr Push kTriangles[2] = {
@@ -239,6 +299,11 @@ struct Varyings {
 			probes.push_back({ quadrantX[q % 2], quadrantY[q / 2],
 				{ SrgbToLinearByte(kQuadrants[q][0]), SrgbToLinearByte(kQuadrants[q][1]), SrgbToLinearByte(kQuadrants[q][2]) }, false });
 		probes.push_back({ 240, 50, { kLevelColours[2][0], kLevelColours[2][1], kLevelColours[2][2] }, false });
+		// The compare quad spans x 80..240, y 145..185: shadowed on its left
+		// half, lit on its right.
+		const auto byte = [](float v) { return (int)std::lround(v * 255.0f); };
+		probes.push_back({ 120, 165, { byte(kCompareColours[1][0]), byte(kCompareColours[1][1]), byte(kCompareColours[1][2]) }, false });
+		probes.push_back({ 200, 165, { byte(kCompareColours[0][0]), byte(kCompareColours[0][1]), byte(kCompareColours[0][2]) }, false });
 		return probes;
 	}
 
@@ -254,6 +319,11 @@ struct Varyings {
 		rhi::BufferHandle Quad;
 		rhi::TextureHandle Textures[2];
 		rhi::SamplerHandle Sampler;
+		rhi::PipelineHandle DepthPipeline;
+		rhi::PipelineHandle ComparePipeline;
+		rhi::TextureHandle Depth;
+		rhi::SamplerHandle CompareSampler;
+		rhi::BufferHandle Colours;
 		rhi::CommandListHandle List;
 		// The offscreen target, with ?offscreen.
 		rhi::TextureHandle Offscreen;
@@ -313,7 +383,22 @@ struct Varyings {
 		smoke.Width = offscreen ? smoke.Width : smoke.Presenter->Width();
 		smoke.Height = offscreen ? smoke.Height : smoke.Presenter->Height();
 		rhi::CommandList& list = *smoke.Device->GetCommandList(smoke.List);
+		auto& webList = static_cast<webgpu::WebGpuCommandList&>(list);
 		list.Begin();
+
+		rhi::AttachmentDesc depthTarget;
+		depthTarget.ColorCount = 0;
+		depthTarget.Depth = smoke.Depth;
+		depthTarget.LoadDepth = true;
+		list.BeginRendering({ &depthTarget, 1 });
+		list.SetViewport(0.0f, (float)kDepthSize, (float)kDepthSize, -(float)kDepthSize);
+		list.SetScissor(0, 0, kDepthSize, kDepthSize);
+		list.BindPipeline(smoke.DepthPipeline);
+		list.BindVertexBuffer(smoke.Quad);
+		list.PushConstants(rhi::kPushStageVertex, 0, &kDepthQuad, sizeof kDepthQuad);
+		list.Draw(6);
+		list.EndRendering();
+
 		rhi::AttachmentDesc target;
 		target.Colors[0] = frameTarget;
 		target.ColorCount = 1;
@@ -338,10 +423,15 @@ struct Varyings {
 		list.BindVertexBuffer(smoke.Quad);
 		for (uint32_t i = 0; i < 2; ++i)
 		{
-			static_cast<webgpu::WebGpuCommandList&>(list).BindTextures({ &smoke.Textures[i], 1 }, { &smoke.Sampler, 1 });
+			webList.BindTextures({ &smoke.Textures[i], 1 }, { &smoke.Sampler, 1 });
 			list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kQuads[i], sizeof kQuads[i]);
 			list.Draw(6);
 		}
+		list.BindPipeline(smoke.ComparePipeline);
+		webList.BindTextures({ &smoke.Depth, 1 }, { &smoke.CompareSampler, 1 });
+		webList.BindStorageBuffers({ &smoke.Colours, 1 });
+		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kCompareQuad, sizeof kCompareQuad);
+		list.Draw(6);
 		list.EndRendering();
 		list.End();
 		const rhi::CommandListHandle lists[] = { smoke.List };
@@ -439,6 +529,49 @@ struct Varyings {
 		smoke.Textures[0] = device.CreateTextureFromBakedMips(kTextureSize, kTextureSize, QuadrantChain(), rhi::Format::R8G8B8A8_SRGB, "smoke.quadrants");
 		smoke.Textures[1] = device.CreateTextureFromBakedMips(kTextureSize, kTextureSize, LevelChain(), rhi::Format::R8G8B8A8_UNORM, "smoke.levels");
 		smoke.Sampler = device.CreateSampler({ .Linear = true, .Repeat = true }, "smoke.sampler");
+
+		rhi::ShaderDesc depthVertex;
+		depthVertex.Wgsl = kDepthShader;
+		depthVertex.Stage = rhi::ShaderStage::Vertex;
+		depthVertex.DebugName = "smoke_depth.vert";
+		const rhi::PipelineStateDesc::Attribute depthAttributes[] = { { 0, rhi::Format::R32G32_SFLOAT, 0 } };
+		rhi::PipelineStateDesc depthDesc;
+		depthDesc.VertexShader = device.CreateShaderFromDesc(depthVertex);
+		depthDesc.VertexStride = 4 * sizeof(float);
+		depthDesc.VertexAttributes = depthAttributes;
+		depthDesc.EnableBlend = false;
+		depthDesc.ColorAttachmentCount = 0;
+		depthDesc.DepthTestEnable = true;
+		depthDesc.DepthWriteEnable = true;
+		depthDesc.DepthCompareOp = rhi::CompareOp::Less;
+		depthDesc.DepthAttachmentFormat = rhi::Format::D32_SFLOAT;
+		depthDesc.PushConstantSize = sizeof(Push);
+		depthDesc.PushConstantStages = rhi::kPushStageVertex;
+		smoke.DepthPipeline = device.CreatePipeline(depthDesc, "smoke_depth");
+
+		rhi::ShaderDesc compareVertex;
+		compareVertex.Wgsl = kCompareShader;
+		compareVertex.Stage = rhi::ShaderStage::Vertex;
+		compareVertex.DebugName = "smoke_compare.vert";
+		rhi::ShaderDesc compareFragment = compareVertex;
+		compareFragment.Stage = rhi::ShaderStage::Fragment;
+		compareFragment.DebugName = "smoke_compare.frag";
+		rhi::PipelineStateDesc compare = textured;
+		compare.VertexShader = device.CreateShaderFromDesc(compareVertex);
+		compare.FragmentShader = device.CreateShaderFromDesc(compareFragment);
+		const webgpu::TextureBindingKind compareTextures[] = { webgpu::TextureBindingKind::Depth };
+		smoke.ComparePipeline = device.CreatePipeline(compare, webgpu::BindingLayout{ compareTextures, 1 }, "smoke_compare");
+
+		rhi::TextureDesc depthTexture;
+		depthTexture.Width = kDepthSize;
+		depthTexture.Height = kDepthSize;
+		depthTexture.PixelFormat = rhi::Format::D32_SFLOAT;
+		depthTexture.DepthTarget = true;
+		smoke.Depth = device.CreateTexture(depthTexture, nullptr, 0, "smoke.depth");
+		smoke.CompareSampler = device.CreateSampler({ .Linear = false, .Repeat = false, .CompareEnable = true, .Compare = rhi::CompareOp::Less },
+			"smoke.compareSampler");
+		smoke.Colours = device.CreateBuffer({ sizeof kCompareColours, false, rhi::BufferUsage::Storage }, "smoke.colours");
+		device.SetBufferData(smoke.Colours, kCompareColours, sizeof kCompareColours, 0);
 
 		for (const Probe& p : Probes(320, 200))
 			smoke_report_expected((int)p.X, (int)p.Y, p.Rgb[0], p.Rgb[1], p.Rgb[2], p.Clear ? 1 : 0);

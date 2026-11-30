@@ -10,7 +10,9 @@
 
 #include "hamr/test.h"
 
+#include "shaders/rhi_selftest_compare.frag.h"
 #include "shaders/rhi_selftest_fill.comp.h"
+#include "shaders/rhi_selftest_fullscreen.vert.h"
 
 #include <span>
 #include <vector>
@@ -177,6 +179,124 @@ namespace hearth::rhi_gpu_tests {
 			device.DrainRetireQueue();
 		}
 		CHECK_FALSE(device.IsBindlessIndexLive(index));
+	}
+
+	TEST_CASE("rhi gpu: a comparison sampler compares a reference with a depth texel by its own operator")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		constexpr uint32_t kSize = 4;
+
+		// A depth target cleared to 1, read through a LESS and a GREATER
+		// comparison sampler against 0.5: 0.5 < 1 holds, 0.5 > 1 does not.
+		TextureDesc depthDesc;
+		depthDesc.Width = kSize;
+		depthDesc.Height = kSize;
+		depthDesc.PixelFormat = Format::D32_SFLOAT;
+		depthDesc.DepthTarget = true;
+		const TextureHandle depth = device.CreateTexture(depthDesc, nullptr, 0, "compare depth");
+		TextureDesc colourDesc;
+		colourDesc.Width = kSize;
+		colourDesc.Height = kSize;
+		colourDesc.PixelFormat = Format::R8G8B8A8_UNORM;
+		colourDesc.RenderTarget = true;
+		const TextureHandle colour = device.CreateTexture(colourDesc, nullptr, 0, "compare results");
+
+		const SamplerHandle less = device.CreateSampler({ .Linear = false, .Repeat = false, .CompareEnable = true, .Compare = CompareOp::Less }, "less");
+		const SamplerHandle greater = device.CreateSampler({ .Linear = false, .Repeat = false, .CompareEnable = true, .Compare = CompareOp::Greater }, "greater");
+		REQUIRE(device.GetSampler(less) != VK_NULL_HANDLE);
+		REQUIRE(device.GetSampler(greater) != VK_NULL_HANDLE);
+		const uint32_t lessIndex = device.AllocateBindlessTextureIndex();
+		const uint32_t greaterIndex = device.AllocateBindlessTextureIndex();
+		device.WriteTextureDescriptor(lessIndex, device.GetTextureView(depth), device.GetSampler(less), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		device.WriteTextureDescriptor(greaterIndex, device.GetTextureView(depth), device.GetSampler(greater), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		gpu.BeginFrame(1);
+		gpu.BeginFrame(2);
+
+		const ShaderHandle vertex = device.CreateShader(std::span<const uint32_t>(kRhiSelftestFullscreenSpirv), ShaderStage::Vertex, "rhi_selftest_fullscreen.vert");
+		const ShaderHandle fragment = device.CreateShader(std::span<const uint32_t>(kRhiSelftestCompareSpirv), ShaderStage::Fragment, "rhi_selftest_compare.frag");
+		PipelineStateDesc desc;
+		desc.VertexShader = vertex;
+		desc.FragmentShader = fragment;
+		desc.EnableBlend = false;
+		desc.ColorAttachmentFormats[0] = Format::R8G8B8A8_UNORM;
+		desc.ColorAttachmentCount = 1;
+		struct Push
+		{
+			uint32_t FirstIndex;
+			uint32_t SecondIndex;
+			float Reference;
+		};
+		desc.PushConstantSize = sizeof(Push);
+		desc.PushConstantStages = kPushStageFragment;
+		const PipelineHandle pipeline = device.CreatePipeline(desc, "compare");
+
+		BufferDesc bufferDesc;
+		bufferDesc.Size = kSize * kSize * 4;
+		bufferDesc.HostVisible = true;
+		bufferDesc.Usage = BufferUsage::TransferDst;
+		const BufferHandle readback = device.CreateBuffer(bufferDesc, "compare readback");
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGTexture depthTarget = graph.Import(depth, TextureState::Undefined);
+		const rg::RGTexture colourTarget = graph.Import(colour, TextureState::Undefined);
+		const rg::RGBuffer readbackTarget = graph.ImportBuffer(readback, BufferState::Undefined);
+		auto& clear = graph.AddPass("Clear depth");
+		clear.Write(depthTarget, TextureState::DepthWrite);
+		clear.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.ColorCount = 0;
+			attachments.Depth = depth;
+			attachments.LoadDepth = true;
+			list.BeginRendering({ &attachments, 1 });
+			list.EndRendering();
+		});
+		auto& compare = graph.AddPass("Compare");
+		compare.Read(depthTarget, TextureState::DepthShaderRead);
+		compare.Write(colourTarget, TextureState::RenderTarget);
+		compare.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.Colors[0] = colour;
+			attachments.ColorCount = 1;
+			list.BeginRendering({ &attachments, 1 });
+			list.SetViewport(0.0f, 0.0f, (float)kSize, (float)kSize, 0.0f, 1.0f);
+			list.SetScissor(0, 0, kSize, kSize);
+			list.BindPipeline(pipeline);
+			list.BindGlobalSet();
+			const Push push{ lessIndex, greaterIndex, 0.5f };
+			list.PushConstants(kPushStageFragment, 0, &push, sizeof push);
+			list.Draw(3, 1, 0, 0);
+			list.EndRendering();
+		});
+		auto& copy = graph.AddPass("Copy");
+		copy.Read(colourTarget, TextureState::TransferSrc);
+		copy.Write(readbackTarget, BufferState::TransferDst);
+		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(colour, readback, kSize, kSize); });
+		auto& host = graph.AddPass("Readback");
+		host.Write(readbackTarget, BufferState::HostRead);
+		graph.Compile();
+
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		const uint8_t* pixels = static_cast<const uint8_t*>(device.GetBufferMappedData(readback));
+		REQUIRE(pixels != nullptr);
+		uint32_t wrong = 0;
+		for (uint32_t i = 0; i < kSize * kSize; i++)
+			if (pixels[i * 4 + 0] != 255 || pixels[i * 4 + 1] != 0)
+				wrong++;
+		CAPTURE(pixels[0]);
+		CAPTURE(pixels[1]);
+		CHECK(wrong == 0u);
+
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(vertex);
+		device.DestroyShader(fragment);
+		device.DestroySampler(less);
+		device.DestroySampler(greater);
+		device.DestroyBuffer(readback);
+		device.DestroyTexture(depth);
+		device.DestroyTexture(colour);
 	}
 
 } // namespace hearth::rhi_gpu_tests

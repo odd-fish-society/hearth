@@ -305,6 +305,9 @@ namespace hearth::rhi {
 		VkBuffer GetBufferHandle(BufferHandle handle) const;
 		VkImage GetTextureImage(TextureHandle handle) const;
 		VkImageView GetTextureView(TextureHandle handle) const;
+		// A sampler's Vulkan object, to write into a descriptor with a view
+		// (WriteTextureDescriptor); null for an invalid handle.
+		VkSampler GetSampler(SamplerHandle handle) const;
 		VkExtent2D GetTextureSize(TextureHandle handle) const;
 		VkPipeline GetPipelineHandle(PipelineHandle handle) const;
 		VkPipelineLayout GetPipelineLayout(PipelineHandle handle) const;

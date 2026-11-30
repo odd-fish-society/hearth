@@ -241,6 +241,7 @@ namespace hearth::rhi::webgpu {
 		// What the open pass has been given.
 		bool PipelineSet = false, VertexSet = false, IndexSet = false, PushSet = false;
 		cmd::BindTextures Textures;
+		cmd::BindStorageBuffers Buffers;
 		WGPUBindGroup Group0 = nullptr; // what the open pass has at group 0
 
 		uint8_t Push[WebGpuCommandList::kMaxPushConstantBytes] = {};
@@ -402,7 +403,7 @@ namespace hearth::rhi::webgpu {
 	{
 		for (auto& [key, group] : m_TextureGroups)
 			wgpuBindGroupRelease(group);
-		for (WGPUBindGroupLayout layout : m_TextureLayouts)
+		for (auto& [key, layout] : m_GroupLayouts)
 			if (layout)
 				wgpuBindGroupLayoutRelease(layout);
 		m_Buffers.ForEach([](BufferEntry& entry) {
@@ -418,7 +419,7 @@ namespace hearth::rhi::webgpu {
 				wgpuTextureRelease(entry.Texture);
 			}
 		});
-		m_Samplers.ForEach([](WGPUSampler& sampler) { wgpuSamplerRelease(sampler); });
+		m_Samplers.ForEach([](SamplerEntry& entry) { wgpuSamplerRelease(entry.Sampler); });
 		m_Shaders.ForEach([](ShaderEntry& entry) { wgpuShaderModuleRelease(entry.Module); });
 		m_Pipelines.ForEach([](PipelineEntry& entry) {
 			if (entry.Render)
@@ -475,6 +476,7 @@ namespace hearth::rhi::webgpu {
 		BufferEntry entry;
 		entry.Buffer = wgpuDeviceCreateBuffer(m_Device, &bufferDesc);
 		entry.Size = desc.Size;
+		entry.Storage = HasUsage(desc.Usage, BufferUsage::Storage);
 		if (!entry.Buffer)
 		{
 			HEARTH_LOG_ERROR(LogWebGpu, "buffer '{}' ({} bytes) was not created", debugName ? debugName : "", desc.Size);
@@ -763,18 +765,23 @@ namespace hearth::rhi::webgpu {
 		samplerDesc.mipmapFilter = desc.Linear ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest;
 		// WebGPU filters anisotropically only with every filter linear.
 		samplerDesc.maxAnisotropy = desc.Anisotropy && desc.Linear ? 16 : 1;
-		WGPUSampler sampler = wgpuDeviceCreateSampler(m_Device, &samplerDesc);
-		return sampler ? m_Samplers.Add<SamplerHandle>(sampler) : SamplerHandle{};
+		if (desc.CompareEnable)
+			samplerDesc.compare = ToWgpu(desc.Compare);
+		SamplerEntry entry;
+		entry.Sampler = wgpuDeviceCreateSampler(m_Device, &samplerDesc);
+		entry.Linear = desc.Linear;
+		entry.Compare = desc.CompareEnable;
+		return entry.Sampler ? m_Samplers.Add<SamplerHandle>(entry) : SamplerHandle{};
 	}
 
 	void WebGpuDevice::DestroySampler(SamplerHandle handle)
 	{
 		AssertDeviceThread("DestroySampler");
-		if (WGPUSampler* sampler = m_Samplers.Get(handle))
+		if (SamplerEntry* sampler = m_Samplers.Get(handle))
 		{
 			// The browser keeps a sampler alive while submitted work uses it.
-			ForgetTextureGroups(*sampler);
-			wgpuSamplerRelease(*sampler);
+			ForgetTextureGroups(sampler->Sampler);
+			wgpuSamplerRelease(sampler->Sampler);
 			m_Samplers.Free(handle);
 		}
 	}
@@ -847,83 +854,194 @@ namespace hearth::rhi::webgpu {
 		return CreatePipeline(desc, 0, debugName);
 	}
 
-	WGPUBindGroupLayout WebGpuDevice::TextureLayout(uint32_t textureCount)
+	uint64_t WebGpuDevice::GroupLayout::Key() const
 	{
-		if (textureCount == 0)
+		uint64_t key = (uint64_t)TextureCount | ((uint64_t)BufferCount << 4);
+		for (uint32_t i = 0; i < TextureCount; ++i)
+			key |= (uint64_t)Kinds[i] << (8 + 2 * i);
+		return key;
+	}
+
+	WGPUBindGroupLayout WebGpuDevice::Group0Layout(const GroupLayout& layout)
+	{
+		if (layout.Empty())
 			return m_EmptyLayout;
-		WGPUBindGroupLayout& layout = m_TextureLayouts[textureCount];
-		if (layout)
-			return layout;
-		WGPUBindGroupLayoutEntry entries[2 * WebGpuCommandList::kMaxBoundTextures];
-		for (uint32_t i = 0; i < textureCount; ++i)
+		WGPUBindGroupLayout& cached = m_GroupLayouts[layout.Key()];
+		if (cached)
+			return cached;
+		WGPUBindGroupLayoutEntry entries[2 * WebGpuCommandList::kMaxBoundTextures + WebGpuCommandList::kMaxBoundStorageBuffers];
+		for (uint32_t i = 0; i < layout.TextureCount; ++i)
 		{
 			WGPUBindGroupLayoutEntry& texture = entries[2 * i];
 			texture = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
 			texture.binding = 2 * i;
 			texture.visibility = WGPUShaderStage_Fragment;
-			texture.texture.sampleType = WGPUTextureSampleType_Float;
 			texture.texture.viewDimension = WGPUTextureViewDimension_2D;
 			WGPUBindGroupLayoutEntry& sampler = entries[2 * i + 1];
 			sampler = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
 			sampler.binding = 2 * i + 1;
 			sampler.visibility = WGPUShaderStage_Fragment;
-			sampler.sampler.type = WGPUSamplerBindingType_Filtering;
+			switch (layout.Kinds[i])
+			{
+			case TextureBindingKind::Filterable:
+				texture.texture.sampleType = WGPUTextureSampleType_Float;
+				sampler.sampler.type = WGPUSamplerBindingType_Filtering;
+				break;
+			case TextureBindingKind::Unfilterable:
+				texture.texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+				sampler.sampler.type = WGPUSamplerBindingType_NonFiltering;
+				break;
+			case TextureBindingKind::Depth:
+				texture.texture.sampleType = WGPUTextureSampleType_Depth;
+				sampler.sampler.type = WGPUSamplerBindingType_Comparison;
+				break;
+			}
+		}
+		for (uint32_t j = 0; j < layout.BufferCount; ++j)
+		{
+			WGPUBindGroupLayoutEntry& buffer = entries[2 * layout.TextureCount + j];
+			buffer = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+			buffer.binding = 2 * layout.TextureCount + j;
+			buffer.visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+			buffer.buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
 		}
 		WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-		layoutDesc.label = Label("Hearth group 0 textures");
-		layoutDesc.entryCount = 2 * textureCount;
+		layoutDesc.label = Label("Hearth group 0");
+		layoutDesc.entryCount = 2 * layout.TextureCount + layout.BufferCount;
 		layoutDesc.entries = entries;
-		layout = wgpuDeviceCreateBindGroupLayout(m_Device, &layoutDesc);
-		return layout;
+		cached = wgpuDeviceCreateBindGroupLayout(m_Device, &layoutDesc);
+		return cached;
 	}
 
-	WGPUBindGroup WebGpuDevice::TextureGroup(uint32_t textureCount, const cmd::BindTextures& bound)
-	{
-		if (bound.Count < textureCount)
+	namespace {
+
+		bool IsDepthFormat(Format format)
 		{
-			HEARTH_LOG_ERROR(LogWebGpu, "a draw whose pipeline samples {} textures has {} bound - skipped", textureCount, bound.Count);
+			return format == Format::D32_SFLOAT;
+		}
+
+		// The colour formats core WebGPU cannot filter.
+		bool IsUnfilterableFormat(Format format)
+		{
+			switch (format)
+			{
+			case Format::R32_SFLOAT:
+			case Format::R32G32_SFLOAT:
+			case Format::R32G32B32A32_SFLOAT:
+				return true;
+			default:
+				return false;
+			}
+		}
+
+		const char* KindName(TextureBindingKind kind)
+		{
+			switch (kind)
+			{
+			case TextureBindingKind::Filterable: return "filterable";
+			case TextureBindingKind::Unfilterable: return "unfilterable";
+			case TextureBindingKind::Depth: return "depth";
+			}
+			return "?";
+		}
+
+	} // namespace
+
+	WGPUBindGroup WebGpuDevice::MakeGroup0(const GroupLayout& layout, const cmd::BindTextures& textures, const cmd::BindStorageBuffers& buffers)
+	{
+		if (textures.Count < layout.TextureCount)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "a draw whose pipeline samples {} textures has {} bound - skipped", layout.TextureCount, textures.Count);
 			return nullptr;
 		}
-		const WGPUBindGroupLayout layout = TextureLayout(textureCount);
-		std::vector<const void*> key;
-		key.reserve(1 + 2 * textureCount);
-		key.push_back(layout);
-		WGPUBindGroupEntry entries[2 * WebGpuCommandList::kMaxBoundTextures];
-		for (uint32_t i = 0; i < textureCount; ++i)
+		if (buffers.Count < layout.BufferCount)
 		{
-			const TextureEntry* texture = m_Textures.Get(bound.Textures[i]);
-			const WGPUSampler* sampler = m_Samplers.Get(bound.Samplers[i]);
+			HEARTH_LOG_ERROR(LogWebGpu, "a draw whose pipeline reads {} storage buffers has {} bound - skipped", layout.BufferCount, buffers.Count);
+			return nullptr;
+		}
+		const WGPUBindGroupLayout groupLayout = Group0Layout(layout);
+		std::vector<const void*> key;
+		key.reserve(1 + 2 * layout.TextureCount + layout.BufferCount);
+		key.push_back(groupLayout);
+		WGPUBindGroupEntry entries[2 * WebGpuCommandList::kMaxBoundTextures + WebGpuCommandList::kMaxBoundStorageBuffers];
+		for (uint32_t i = 0; i < layout.TextureCount; ++i)
+		{
+			const TextureEntry* texture = m_Textures.Get(textures.Textures[i]);
+			const SamplerEntry* sampler = m_Samplers.Get(textures.Samplers[i]);
 			if (!texture || !texture->View || !sampler)
 			{
 				HEARTH_LOG_ERROR(LogWebGpu, "a draw binds a {} at group 0 pair {} that is not live - skipped", !sampler ? "sampler" : "texture", i);
 				return nullptr;
 			}
-			switch (texture->PixelFormat)
+			// What each kind of pair accepts: its texture formats, and a
+			// sampler that compares exactly for a depth pair and never
+			// filters for an unfilterable one.
+			const TextureBindingKind kind = layout.Kinds[i];
+			const bool depth = IsDepthFormat(texture->PixelFormat);
+			bool formatOk = false, samplerOk = false;
+			switch (kind)
 			{
-			case Format::D32_SFLOAT:
-			case Format::R32_SFLOAT:
-			case Format::R32G32_SFLOAT:
-			case Format::R32G32B32A32_SFLOAT:
-				HEARTH_LOG_ERROR(LogWebGpu, "a draw binds a texture of format {} at group 0 pair {}: not filterable on WebGPU - skipped", (uint32_t)texture->PixelFormat, i);
-				return nullptr;
-			default:
+			case TextureBindingKind::Filterable:
+				formatOk = !depth && !IsUnfilterableFormat(texture->PixelFormat);
+				samplerOk = !sampler->Compare;
+				break;
+			case TextureBindingKind::Unfilterable:
+				formatOk = !depth;
+				samplerOk = !sampler->Compare && !sampler->Linear;
+				break;
+			case TextureBindingKind::Depth:
+				formatOk = depth;
+				samplerOk = sampler->Compare;
 				break;
 			}
+			if (!formatOk)
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "a draw binds a texture of format {} at group 0 pair {}, a {} pair - skipped", (uint32_t)texture->PixelFormat, i,
+					KindName(kind));
+				return nullptr;
+			}
+			if (!samplerOk)
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "a draw binds a {}{} sampler at group 0 pair {}, a {} pair - skipped", sampler->Linear ? "linear" : "nearest",
+					sampler->Compare ? " comparison" : "", i, KindName(kind));
+				return nullptr;
+			}
 			key.push_back(texture->View);
-			key.push_back(*sampler);
+			key.push_back(sampler->Sampler);
 			entries[2 * i] = WGPU_BIND_GROUP_ENTRY_INIT;
 			entries[2 * i].binding = 2 * i;
 			entries[2 * i].textureView = texture->View;
 			entries[2 * i + 1] = WGPU_BIND_GROUP_ENTRY_INIT;
 			entries[2 * i + 1].binding = 2 * i + 1;
-			entries[2 * i + 1].sampler = *sampler;
+			entries[2 * i + 1].sampler = sampler->Sampler;
+		}
+		for (uint32_t j = 0; j < layout.BufferCount; ++j)
+		{
+			const BufferEntry* buffer = m_Buffers.Get(buffers.Buffers[j]);
+			if (!buffer || buffer->Retiring)
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "a draw binds a storage buffer {} that is not live - skipped", j);
+				return nullptr;
+			}
+			if (!buffer->Storage)
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "a draw binds storage buffer {} made without BufferUsage::Storage - skipped", j);
+				return nullptr;
+			}
+			key.push_back(buffer->Buffer);
+			WGPUBindGroupEntry& entry = entries[2 * layout.TextureCount + j];
+			entry = WGPU_BIND_GROUP_ENTRY_INIT;
+			entry.binding = 2 * layout.TextureCount + j;
+			entry.buffer = buffer->Buffer;
+			entry.offset = 0;
+			entry.size = (buffer->Size + 3) & ~3ull;
 		}
 		auto it = m_TextureGroups.find(key);
 		if (it != m_TextureGroups.end())
 			return it->second;
 		WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-		groupDesc.layout = layout;
-		groupDesc.entryCount = 2 * textureCount;
+		groupDesc.layout = groupLayout;
+		groupDesc.entryCount = 2 * layout.TextureCount + layout.BufferCount;
 		groupDesc.entries = entries;
 		WGPUBindGroup group = wgpuDeviceCreateBindGroup(m_Device, &groupDesc);
 		m_TextureGroups.emplace(std::move(key), group);
@@ -950,12 +1068,25 @@ namespace hearth::rhi::webgpu {
 
 	PipelineHandle WebGpuDevice::CreatePipeline(const PipelineStateDesc& desc, uint32_t textureCount, const char* debugName)
 	{
+		TextureBindingKind kinds[WebGpuCommandList::kMaxBoundTextures + 1] = {};
+		const uint32_t count = std::min(textureCount, WebGpuCommandList::kMaxBoundTextures + 1);
+		return CreatePipeline(desc, BindingLayout{ std::span<const TextureBindingKind>(kinds, count), 0 }, debugName);
+	}
+
+	PipelineHandle WebGpuDevice::CreatePipeline(const PipelineStateDesc& desc, const BindingLayout& bindings, const char* debugName)
+	{
 		AssertDeviceThread("CreatePipeline");
-		if (textureCount > WebGpuCommandList::kMaxBoundTextures)
+		if (bindings.Textures.size() > WebGpuCommandList::kMaxBoundTextures || bindings.StorageBuffers > WebGpuCommandList::kMaxBoundStorageBuffers)
 		{
-			HEARTH_LOG_ERROR(LogWebGpu, "pipeline '{}' refused: {} textures (at most {})", debugName ? debugName : "", textureCount, WebGpuCommandList::kMaxBoundTextures);
+			HEARTH_LOG_ERROR(LogWebGpu, "pipeline '{}' refused: {} textures and {} storage buffers (at most {} and {})", debugName ? debugName : "",
+				bindings.Textures.size(), bindings.StorageBuffers, WebGpuCommandList::kMaxBoundTextures, WebGpuCommandList::kMaxBoundStorageBuffers);
 			return {};
 		}
+		GroupLayout group0;
+		group0.TextureCount = (uint32_t)bindings.Textures.size();
+		group0.BufferCount = bindings.StorageBuffers;
+		for (uint32_t i = 0; i < group0.TextureCount; ++i)
+			group0.Kinds[i] = bindings.Textures[i];
 		const char* name = debugName ? debugName : "";
 		const ShaderEntry* vertex = m_Shaders.Get(desc.VertexShader);
 		const ShaderEntry* fragment = m_Shaders.Get(desc.FragmentShader);
@@ -992,7 +1123,7 @@ namespace hearth::rhi::webgpu {
 
 		WGPURenderPipelineDescriptor pipelineDesc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
 		pipelineDesc.label = Label(debugName);
-		pipelineDesc.layout = MakePipelineLayout(false, desc.PushConstantSize, TextureLayout(textureCount));
+		pipelineDesc.layout = MakePipelineLayout(false, desc.PushConstantSize, Group0Layout(group0));
 		pipelineDesc.vertex.module = vertex->Module;
 		pipelineDesc.vertex.bufferCount = attributes.empty() ? 0 : 1;
 		pipelineDesc.vertex.buffers = &vertexLayout;
@@ -1050,7 +1181,7 @@ namespace hearth::rhi::webgpu {
 		PipelineEntry entry;
 		entry.Render = wgpuDeviceCreateRenderPipeline(m_Device, &pipelineDesc);
 		entry.PushConstantSize = desc.PushConstantSize;
-		entry.TextureCount = textureCount;
+		entry.Group0 = group0;
 		wgpuPipelineLayoutRelease(pipelineDesc.layout);
 		if (!entry.Render)
 		{
@@ -1219,9 +1350,9 @@ namespace hearth::rhi::webgpu {
 				r.IndexSet = true;
 			}
 			WGPUBindGroup group0 = m_EmptyGroup;
-			if (pipeline->TextureCount > 0)
+			if (!pipeline->Group0.Empty())
 			{
-				group0 = TextureGroup(pipeline->TextureCount, r.Textures);
+				group0 = MakeGroup0(pipeline->Group0, r.Textures, r.Buffers);
 				if (!group0)
 					return false;
 			}
@@ -1376,6 +1507,10 @@ namespace hearth::rhi::webgpu {
 			else if (const auto* c = std::get_if<cmd::BindTextures>(&command))
 			{
 				r.Textures = *c;
+			}
+			else if (const auto* c = std::get_if<cmd::BindStorageBuffers>(&command))
+			{
+				r.Buffers = *c;
 			}
 			else if (const auto* c = std::get_if<cmd::BindVertexBuffer>(&command))
 			{
@@ -1572,6 +1707,7 @@ namespace hearth::rhi::webgpu {
 			{
 				if (BufferEntry* entry = m_Buffers.Get(retired.Which))
 				{
+					ForgetTextureGroups(entry->Buffer);
 					wgpuBufferDestroy(entry->Buffer);
 					wgpuBufferRelease(entry->Buffer);
 					m_Buffers.Free(retired.Which);

@@ -209,12 +209,19 @@ while (running)
   `CreateShaderFromDesc`), with push constants as a storage buffer at
   `@group(1) @binding(0)`; a `webgpu::CanvasPresenter` hands out the canvas's
   texture of each frame as a render target. Core WebGPU has no bindless
-  set, so a web-only renderer samples textures per draw instead: a pipeline
-  made with `WebGpuDevice::CreatePipeline(desc, textureCount, name)` has
-  that many texture/sampler pairs in group 0 (`@binding(2i)` the
-  `texture_2d<f32>`, `@binding(2i + 1)` its sampler), bound by
-  `WebGpuCommandList::BindTextures`, each distinct set one cached bind
-  group. Bindless indices are handed out but nothing samples through them, and the
+  set, so a web-only renderer binds resources per draw instead: a pipeline
+  made with `WebGpuDevice::CreatePipeline(desc, webgpu::BindingLayout, name)`
+  has texture/sampler pairs in group 0 (`@binding(2i)` the texture,
+  `@binding(2i + 1)` its sampler), each pair `Filterable`
+  (`texture_2d<f32>` + `sampler`), `Unfilterable` (+ a non-filtering
+  sampler, for 32-bit float formats) or `Depth` (`texture_depth_2d` +
+  `sampler_comparison`, a shadow map), then read-only storage buffers;
+  they are bound by `WebGpuCommandList::BindTextures` and
+  `BindStorageBuffers`, checked against the layout, and each distinct set
+  is one cached bind group (`CreatePipeline(desc, textureCount, name)` is
+  the all-`Filterable` form). A comparison sampler is
+  `SamplerDesc::CompareEnable` with its `Compare` operator, on both
+  devices. Bindless indices are handed out but nothing samples through them, and the
   device says so once in the log, as it does for every other call it cannot
   honour (shader reload, labels, timestamps, dynamic depth bias, SPIR-V).
 

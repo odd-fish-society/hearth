@@ -101,6 +101,18 @@ namespace hearth::rhi::webgpu {
 		m_Commands.emplace_back(bind);
 	}
 
+	void WebGpuCommandList::BindStorageBuffers(std::span<const BufferHandle> buffers)
+	{
+		static_assert(sizeof(cmd::BindStorageBuffers::Buffers) / sizeof(BufferHandle) == kMaxBoundStorageBuffers);
+		cmd::BindStorageBuffers bind;
+		bind.Count = (uint32_t)std::min<size_t>(buffers.size(), kMaxBoundStorageBuffers);
+		if (buffers.size() > kMaxBoundStorageBuffers)
+			HEARTH_LOG_ERROR(LogWebGpu, "BindStorageBuffers: {} buffers (at most {}): {} bound", buffers.size(), kMaxBoundStorageBuffers, bind.Count);
+		for (uint32_t i = 0; i < bind.Count; ++i)
+			bind.Buffers[i] = buffers[i];
+		m_Commands.emplace_back(bind);
+	}
+
 	void WebGpuCommandList::BindVertexBuffer(BufferHandle buffer, uint64_t offset) { m_Commands.emplace_back(cmd::BindVertexBuffer{ buffer, offset }); }
 	void WebGpuCommandList::BindIndexBuffer(BufferHandle buffer, uint64_t offset) { m_Commands.emplace_back(cmd::BindIndexBuffer{ buffer, offset }); }
 

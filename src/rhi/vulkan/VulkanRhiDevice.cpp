@@ -233,6 +233,8 @@ namespace hearth::rhi {
 		info.maxAnisotropy = info.anisotropyEnable ? 16.0f : 1.0f;
 		info.minLod = 0.0f;
 		info.maxLod = VK_LOD_CLAMP_NONE;
+		info.compareEnable = desc.CompareEnable ? VK_TRUE : VK_FALSE;
+		info.compareOp = desc.CompareEnable ? ToVkCompareOp(desc.Compare) : VK_COMPARE_OP_ALWAYS;
 
 		VulkanCheckResult(vkCreateSampler(device.GetDevice(), &info, nullptr, &m_Sampler), "vkCreateSampler", __FILE__, __LINE__);
 		if (!debugName.empty())
@@ -282,6 +284,7 @@ namespace hearth::rhi {
 		VkRenderingAttachmentInfo depthAttachment{};
 		bool hasDepth = false;
 		VkExtent2D renderArea{};
+		VkExtent2D depthExtent{};
 
 		for (const AttachmentDesc& attachment : attachments)
 		{
@@ -315,13 +318,16 @@ namespace hearth::rhi {
 				depthAttachment.loadOp = attachment.LoadDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
 				depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 				depthAttachment.clearValue.depthStencil = { 1.0f, 0 };
+				depthExtent = m_Device->GetTextureSize(attachment.Depth);
 			}
 		}
 		renderingInfo.colorAttachmentCount = colourCount;
 		renderingInfo.pColorAttachments = colourAttachments;
 		renderingInfo.pDepthAttachment = hasDepth ? &depthAttachment : nullptr;
-		// The render area comes from the first colour attachment's size.
-		renderingInfo.renderArea.extent = renderArea;
+		// The render area is the first colour attachment's size, or the depth
+		// attachment's for a depth-only pass (a shadow map's).
+		renderingInfo.renderArea.extent = renderArea.width != 0 ? renderArea : depthExtent;
+		renderingInfo.layerCount = 1;
 		vkCmdBeginRendering(m_CommandBuffer, &renderingInfo);
 	}
 
@@ -2354,6 +2360,13 @@ namespace hearth::rhi {
 				return entry->Wrapped->GetImage();
 		}
 		return VK_NULL_HANDLE;
+	}
+
+	VkSampler VulkanRhiDevice::GetSampler(SamplerHandle handle) const
+	{
+		std::shared_lock lock(m_Samplers.Mutex);
+		const VulkanSampler* sampler = m_Samplers.GetNoLock(handle);
+		return sampler ? sampler->GetHandle() : VK_NULL_HANDLE;
 	}
 
 	VkImageView VulkanRhiDevice::GetTextureView(TextureHandle handle) const

@@ -48,10 +48,17 @@ namespace hearth::rhi::webgpu {
 			SamplerHandle Samplers[8];
 			uint32_t Count = 0;
 		};
+		// Group 0's read-only storage buffers for the draws that follow
+		// (whole buffers).
+		struct BindStorageBuffers
+		{
+			BufferHandle Buffers[4];
+			uint32_t Count = 0;
+		};
 
 		using Command = std::variant<BeginRendering, EndRendering, SetViewport, SetScissor, BindPipeline, PushConstants,
 			BindVertexBuffer, BindIndexBuffer, Draw, DrawIndexed, Dispatch, CopyBufferToBuffer, CopyBufferToTexture, CopyTextureToBuffer,
-			BindTextures>;
+			BindTextures, BindStorageBuffers>;
 
 	} // namespace cmd
 
@@ -86,14 +93,20 @@ namespace hearth::rhi::webgpu {
 		// change, bound at group 1 with a dynamic offset.
 		void PushConstants(uint32_t stages, uint32_t offset, const void* data, uint32_t size) override;
 		// The textures and samplers of group 0 for the draws that follow
-		// (WebGPU only: a pipeline made with a texture count, see
+		// (WebGPU only: a pipeline made with a binding layout, see
 		// WebGpuDevice::CreatePipeline). Texture i pairs with sampler i;
 		// at most kMaxBoundTextures, and as many as the pipeline declares
-		// (extra pairs are ignored, too few skip the draw with an error).
-		// Like the rest of a list's state, they stay bound across pipelines
-		// and render passes until the next call.
+		// (extra pairs are ignored, too few - or one that does not suit its
+		// pair's kind - skip the draw with an error). Like the rest of a
+		// list's state, they stay bound across pipelines and render passes
+		// until the next call.
 		void BindTextures(std::span<const TextureHandle> textures, std::span<const SamplerHandle> samplers);
 		static constexpr uint32_t kMaxBoundTextures = 8;
+		// Group 0's read-only storage buffers for the draws that follow, the
+		// same way: buffer j is the pipeline's storage buffer j, made with
+		// BufferUsage::Storage; at most kMaxBoundStorageBuffers.
+		void BindStorageBuffers(std::span<const BufferHandle> buffers);
+		static constexpr uint32_t kMaxBoundStorageBuffers = 4;
 
 		void BindVertexBuffer(BufferHandle buffer, uint64_t offset) override;
 		// 32-bit indices, as on Vulkan.
