@@ -294,6 +294,17 @@ with `add_subdirectory` and links `hearth::core`, `hearth::platform`,
 `hearth::rhi` or `hearth::app` (plus `hearth::default_host` if it has no
 host of its own).
 
+For the web (Kiln's `web` platform, Emscripten, wasm64 with threads), the
+workspace that includes Hearth's provides an `emdawnwebgpu` plugin (Dawn's
+webgpu.h for Emscripten); `hearth_web_smoke` (`samples/web_smoke`) is the
+web build's smoke test, a canvas cleared to a moving colour with two
+triangles drawn through WGSL, built through such a workspace
+(`kiln build hearth_web_smoke:web-release`) or directly with
+`samples/web_smoke/build.sh <out-dir> <emdawnwebgpu_pkg> [em++]`. Served
+cross-origin isolated, `index.html?offscreen` draws into a texture instead
+of the canvas, and the page's `hearthSmoke` object reports the frames, a
+read-back of the pixels and the input events it saw.
+
 The GPU suite runs on any Vulkan 1.3 device; CI uses Mesa's lavapipe. The
 full suite, side by side and in every configuration, runs through
 [hamr](https://github.com/odd-fish-society/hamr): `hamr run` (`--tier

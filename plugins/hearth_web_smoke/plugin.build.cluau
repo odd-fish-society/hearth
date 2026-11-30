@@ -1,0 +1,23 @@
+// hearth_web_smoke: the web build's smoke test (samples/web_smoke): the
+// canvas window, the WebGPU device and a frame loop the browser drives. Web
+// only, on the workspace's `emdawnwebgpu` plugin, which Hearth's own
+// workspace does not have: it builds in a workspace that includes Hearth's
+// and provides one (or with samples/web_smoke/build.sh).
+
+const flags = require "build/flags"
+
+plugin "hearth_web_smoke" {
+    enabled_by_default = false,
+    supported_platforms = { "web" },
+    public_deps = { "hearth", "loom", "emdawnwebgpu" },
+}
+
+module "smoke" {
+    sources = { "../../samples/web_smoke/WebSmoke.cpp" },
+    deps = {
+        private = { "hearth/core", "hearth/platform", "hearth/rhi", "hearth/default_host", "emdawnwebgpu/emdawnwebgpu" },
+    },
+    flags = flags.flags,
+    public_link_flags = { "-sALLOW_MEMORY_GROWTH=1" },
+    cpp_std = "c++20",
+}

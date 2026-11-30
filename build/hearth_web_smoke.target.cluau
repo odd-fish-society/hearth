@@ -1,0 +1,5 @@
+target "hearth_web_smoke" {
+    platforms = { "web" },
+    enable_plugins = { "hearth_web_smoke", "hearth", "loom", "emdawnwebgpu" },
+    link = { "hearth_web_smoke/smoke" },
+}
