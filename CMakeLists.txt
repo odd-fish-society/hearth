@@ -130,8 +130,11 @@ hearth_source_of(volk https://github.com/zeux/volk.git ${HEARTH_VOLK_TAG} HEARTH
 hearth_source_of(vma https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git ${HEARTH_VMA_TAG} HEARTH_VMA_DIR HEARTH_VMA_SOURCE)
 hearth_source_of(blake3 https://github.com/BLAKE3-team/BLAKE3.git ${HEARTH_BLAKE3_TAG} HEARTH_BLAKE3_DIR HEARTH_BLAKE3_SOURCE)
 hearth_source_of(spirv_cross https://github.com/KhronosGroup/SPIRV-Cross.git ${HEARTH_SPIRV_CROSS_TAG} HEARTH_SPIRV_CROSS_DIR HEARTH_SPIRV_CROSS_SOURCE)
-# loom builds with its own CMake; a host that has it keeps its own.
+# loom builds with its own CMake; a host that has it keeps its own. It
+# builds with Hearth's sanitizer: a thread sanitizer sees its futex waits
+# only in instrumented code.
 if(NOT TARGET loom)
+    set(LOOM_SANITIZE "${HEARTH_SANITIZE}" CACHE STRING "Build with a sanitizer (thread, address or undefined)" FORCE)
     if(HEARTH_LOOM_DIR)
         add_subdirectory(${HEARTH_LOOM_DIR} ${CMAKE_BINARY_DIR}/loom EXCLUDE_FROM_ALL)
     else()

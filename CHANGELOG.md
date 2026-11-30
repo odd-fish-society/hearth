@@ -19,6 +19,9 @@ callers of 0.9.0); Hearth's own API is unchanged.
   reached zero is replaced by a new one. `Stop` destroys each slot's
   counters once the submit thread has finished, so a window that closes
   no longer leaves two counters live in the pool.
+- loom builds with the sanitizer Hearth builds with, in Kiln and CMake: a
+  thread sanitizer sees loom 0.21's futex waits only in instrumented code,
+  and reported races on data its waits order.
 
 ## 0.6.0
 

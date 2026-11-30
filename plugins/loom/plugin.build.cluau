@@ -1,4 +1,6 @@
-// loom, from the `loom` dependency.
+// loom, from the `loom` dependency, built with Hearth's sanitizer.
+
+const flags = require "build/flags"
 
 plugin "loom" {
     enabled_by_default = false,
@@ -7,5 +9,7 @@ plugin "loom" {
 module "loom" {
     sources = glob("dep:loom/src/*.cpp"),
     public_includes = { "dep:loom/include" },
+    flags = flags.sanitize,
+    public_link_flags = flags.link_flags,
     cpp_std = "c++20",
 }

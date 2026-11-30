@@ -69,6 +69,9 @@ if (!shipping && features.no_gpu_debug != "1") {
 
 return {
     flags = flags,
+    // The sanitizer alone, for loom: its waits are futexes and atomics that
+    // a thread sanitizer sees only in instrumented code.
+    sanitize = sanitize,
     link_flags = link_flags,
     core_defines = core_defines,
     headless = features.headless == "1",
