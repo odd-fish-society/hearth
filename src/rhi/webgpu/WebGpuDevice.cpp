@@ -6,6 +6,7 @@
 #include "hearth/Log.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <string_view>
@@ -239,6 +240,8 @@ namespace hearth::rhi::webgpu {
 
 		// What the open pass has been given.
 		bool PipelineSet = false, VertexSet = false, IndexSet = false, PushSet = false;
+		cmd::BindTextures Textures;
+		WGPUBindGroup Group0 = nullptr; // what the open pass has at group 0
 
 		uint8_t Push[WebGpuCommandList::kMaxPushConstantBytes] = {};
 		bool PushChanged = true;
@@ -397,6 +400,11 @@ namespace hearth::rhi::webgpu {
 
 	WebGpuDevice::~WebGpuDevice()
 	{
+		for (auto& [key, group] : m_TextureGroups)
+			wgpuBindGroupRelease(group);
+		for (WGPUBindGroupLayout layout : m_TextureLayouts)
+			if (layout)
+				wgpuBindGroupLayoutRelease(layout);
 		m_Buffers.ForEach([](BufferEntry& entry) {
 			wgpuBufferDestroy(entry.Buffer);
 			wgpuBufferRelease(entry.Buffer);
@@ -618,8 +626,22 @@ namespace hearth::rhi::webgpu {
 	TextureHandle WebGpuDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
 		const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName)
 	{
+		return CreateTextureFromBakedMips(width, height, mipLevels, Format::R8G8B8A8_UNORM, debugName);
+	}
+
+	TextureHandle WebGpuDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
+		const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName)
+	{
 		AssertDeviceThread("CreateTextureFromBakedMips");
+		const uint32_t fullChain = (uint32_t)std::bit_width(std::max(width, height));
+		if (mipLevels.size() > fullChain)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "texture '{}': {} levels for a {}x{} texture (a full chain is {}) - not created",
+				debugName ? debugName : "", mipLevels.size(), width, height, fullChain);
+			return {};
+		}
 		TextureDesc desc;
+		desc.PixelFormat = format;
 		desc.Width = width;
 		desc.Height = height;
 		desc.MipLevels = (uint32_t)std::max<size_t>(mipLevels.size(), 1);
@@ -659,6 +681,7 @@ namespace hearth::rhi::webgpu {
 		HEARTH_ASSERT(entry && !entry->Owned, "retargeting a texture the device owns");
 		if (!entry || entry->Owned)
 			return;
+		ForgetTextureGroups(entry->View);
 		if (entry->View)
 			wgpuTextureViewRelease(entry->View);
 		entry->Texture = texture;
@@ -750,6 +773,7 @@ namespace hearth::rhi::webgpu {
 		if (WGPUSampler* sampler = m_Samplers.Get(handle))
 		{
 			// The browser keeps a sampler alive while submitted work uses it.
+			ForgetTextureGroups(*sampler);
 			wgpuSamplerRelease(*sampler);
 			m_Samplers.Free(handle);
 		}
@@ -809,9 +833,9 @@ namespace hearth::rhi::webgpu {
 		LogOnce(s_InvalidateNotice, "InvalidatePipelines (pipelines are not cached by source)");
 	}
 
-	WGPUPipelineLayout WebGpuDevice::MakePipelineLayout(bool compute, uint32_t pushConstantSize)
+	WGPUPipelineLayout WebGpuDevice::MakePipelineLayout(bool compute, uint32_t pushConstantSize, WGPUBindGroupLayout group0)
 	{
-		WGPUBindGroupLayout layouts[2] = { m_EmptyLayout, m_PushLayout[compute ? 1 : 0] };
+		WGPUBindGroupLayout layouts[2] = { group0, m_PushLayout[compute ? 1 : 0] };
 		WGPUPipelineLayoutDescriptor layoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
 		layoutDesc.bindGroupLayoutCount = pushConstantSize > 0 ? 2 : 1;
 		layoutDesc.bindGroupLayouts = layouts;
@@ -820,7 +844,118 @@ namespace hearth::rhi::webgpu {
 
 	PipelineHandle WebGpuDevice::CreatePipeline(const PipelineStateDesc& desc, const char* debugName)
 	{
+		return CreatePipeline(desc, 0, debugName);
+	}
+
+	WGPUBindGroupLayout WebGpuDevice::TextureLayout(uint32_t textureCount)
+	{
+		if (textureCount == 0)
+			return m_EmptyLayout;
+		WGPUBindGroupLayout& layout = m_TextureLayouts[textureCount];
+		if (layout)
+			return layout;
+		WGPUBindGroupLayoutEntry entries[2 * WebGpuCommandList::kMaxBoundTextures];
+		for (uint32_t i = 0; i < textureCount; ++i)
+		{
+			WGPUBindGroupLayoutEntry& texture = entries[2 * i];
+			texture = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+			texture.binding = 2 * i;
+			texture.visibility = WGPUShaderStage_Fragment;
+			texture.texture.sampleType = WGPUTextureSampleType_Float;
+			texture.texture.viewDimension = WGPUTextureViewDimension_2D;
+			WGPUBindGroupLayoutEntry& sampler = entries[2 * i + 1];
+			sampler = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+			sampler.binding = 2 * i + 1;
+			sampler.visibility = WGPUShaderStage_Fragment;
+			sampler.sampler.type = WGPUSamplerBindingType_Filtering;
+		}
+		WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+		layoutDesc.label = Label("Hearth group 0 textures");
+		layoutDesc.entryCount = 2 * textureCount;
+		layoutDesc.entries = entries;
+		layout = wgpuDeviceCreateBindGroupLayout(m_Device, &layoutDesc);
+		return layout;
+	}
+
+	WGPUBindGroup WebGpuDevice::TextureGroup(uint32_t textureCount, const cmd::BindTextures& bound)
+	{
+		if (bound.Count < textureCount)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "a draw whose pipeline samples {} textures has {} bound - skipped", textureCount, bound.Count);
+			return nullptr;
+		}
+		const WGPUBindGroupLayout layout = TextureLayout(textureCount);
+		std::vector<const void*> key;
+		key.reserve(1 + 2 * textureCount);
+		key.push_back(layout);
+		WGPUBindGroupEntry entries[2 * WebGpuCommandList::kMaxBoundTextures];
+		for (uint32_t i = 0; i < textureCount; ++i)
+		{
+			const TextureEntry* texture = m_Textures.Get(bound.Textures[i]);
+			const WGPUSampler* sampler = m_Samplers.Get(bound.Samplers[i]);
+			if (!texture || !texture->View || !sampler)
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "a draw binds a {} at group 0 pair {} that is not live - skipped", !sampler ? "sampler" : "texture", i);
+				return nullptr;
+			}
+			switch (texture->PixelFormat)
+			{
+			case Format::D32_SFLOAT:
+			case Format::R32_SFLOAT:
+			case Format::R32G32_SFLOAT:
+			case Format::R32G32B32A32_SFLOAT:
+				HEARTH_LOG_ERROR(LogWebGpu, "a draw binds a texture of format {} at group 0 pair {}: not filterable on WebGPU - skipped", (uint32_t)texture->PixelFormat, i);
+				return nullptr;
+			default:
+				break;
+			}
+			key.push_back(texture->View);
+			key.push_back(*sampler);
+			entries[2 * i] = WGPU_BIND_GROUP_ENTRY_INIT;
+			entries[2 * i].binding = 2 * i;
+			entries[2 * i].textureView = texture->View;
+			entries[2 * i + 1] = WGPU_BIND_GROUP_ENTRY_INIT;
+			entries[2 * i + 1].binding = 2 * i + 1;
+			entries[2 * i + 1].sampler = *sampler;
+		}
+		auto it = m_TextureGroups.find(key);
+		if (it != m_TextureGroups.end())
+			return it->second;
+		WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+		groupDesc.layout = layout;
+		groupDesc.entryCount = 2 * textureCount;
+		groupDesc.entries = entries;
+		WGPUBindGroup group = wgpuDeviceCreateBindGroup(m_Device, &groupDesc);
+		m_TextureGroups.emplace(std::move(key), group);
+		return group;
+	}
+
+	void WebGpuDevice::ForgetTextureGroups(const void* object)
+	{
+		if (!object)
+			return;
+		for (auto it = m_TextureGroups.begin(); it != m_TextureGroups.end();)
+		{
+			if (std::find(it->first.begin() + 1, it->first.end(), object) != it->first.end())
+			{
+				wgpuBindGroupRelease(it->second);
+				it = m_TextureGroups.erase(it);
+			}
+			else
+			{
+				++it;
+			}
+		}
+	}
+
+	PipelineHandle WebGpuDevice::CreatePipeline(const PipelineStateDesc& desc, uint32_t textureCount, const char* debugName)
+	{
 		AssertDeviceThread("CreatePipeline");
+		if (textureCount > WebGpuCommandList::kMaxBoundTextures)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "pipeline '{}' refused: {} textures (at most {})", debugName ? debugName : "", textureCount, WebGpuCommandList::kMaxBoundTextures);
+			return {};
+		}
 		const char* name = debugName ? debugName : "";
 		const ShaderEntry* vertex = m_Shaders.Get(desc.VertexShader);
 		const ShaderEntry* fragment = m_Shaders.Get(desc.FragmentShader);
@@ -857,7 +992,7 @@ namespace hearth::rhi::webgpu {
 
 		WGPURenderPipelineDescriptor pipelineDesc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
 		pipelineDesc.label = Label(debugName);
-		pipelineDesc.layout = MakePipelineLayout(false, desc.PushConstantSize);
+		pipelineDesc.layout = MakePipelineLayout(false, desc.PushConstantSize, TextureLayout(textureCount));
 		pipelineDesc.vertex.module = vertex->Module;
 		pipelineDesc.vertex.bufferCount = attributes.empty() ? 0 : 1;
 		pipelineDesc.vertex.buffers = &vertexLayout;
@@ -915,6 +1050,7 @@ namespace hearth::rhi::webgpu {
 		PipelineEntry entry;
 		entry.Render = wgpuDeviceCreateRenderPipeline(m_Device, &pipelineDesc);
 		entry.PushConstantSize = desc.PushConstantSize;
+		entry.TextureCount = textureCount;
 		wgpuPipelineLayoutRelease(pipelineDesc.layout);
 		if (!entry.Render)
 		{
@@ -935,7 +1071,7 @@ namespace hearth::rhi::webgpu {
 		}
 		WGPUComputePipelineDescriptor pipelineDesc = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
 		pipelineDesc.label = Label(debugName);
-		pipelineDesc.layout = MakePipelineLayout(true, desc.PushConstantSize);
+		pipelineDesc.layout = MakePipelineLayout(true, desc.PushConstantSize, m_EmptyLayout);
 		pipelineDesc.compute.module = shader->Module;
 		PipelineEntry entry;
 		entry.Compute = wgpuDeviceCreateComputePipeline(m_Device, &pipelineDesc);
@@ -1082,6 +1218,18 @@ namespace hearth::rhi::webgpu {
 				wgpuRenderPassEncoderSetIndexBuffer(r.RenderPass, ib->Buffer, WGPUIndexFormat_Uint32, r.IndexOffset, WGPU_WHOLE_SIZE);
 				r.IndexSet = true;
 			}
+			WGPUBindGroup group0 = m_EmptyGroup;
+			if (pipeline->TextureCount > 0)
+			{
+				group0 = TextureGroup(pipeline->TextureCount, r.Textures);
+				if (!group0)
+					return false;
+			}
+			if (group0 != r.Group0)
+			{
+				wgpuRenderPassEncoderSetBindGroup(r.RenderPass, 0, group0, 0, nullptr);
+				r.Group0 = group0;
+			}
 			if (pushOffset(*pipeline))
 			{
 				wgpuRenderPassEncoderSetBindGroup(r.RenderPass, 1, m_PushGroup[0], 1, &r.PushOffset);
@@ -1163,6 +1311,7 @@ namespace hearth::rhi::webgpu {
 				r.RenderPass = wgpuCommandEncoderBeginRenderPass(r.Encoder, &passDesc);
 				r.PipelineSet = r.VertexSet = r.IndexSet = r.PushSet = false;
 				wgpuRenderPassEncoderSetBindGroup(r.RenderPass, 0, m_EmptyGroup, 0, nullptr);
+				r.Group0 = m_EmptyGroup;
 				if (r.HasViewport)
 				{
 					const cmd::SetViewport& v = r.Viewport;
@@ -1223,6 +1372,10 @@ namespace hearth::rhi::webgpu {
 			{
 				std::memcpy(r.Push + c->Offset, bytes.data() + c->DataOffset, c->Size);
 				r.PushChanged = true;
+			}
+			else if (const auto* c = std::get_if<cmd::BindTextures>(&command))
+			{
+				r.Textures = *c;
 			}
 			else if (const auto* c = std::get_if<cmd::BindVertexBuffer>(&command))
 			{
@@ -1426,6 +1579,7 @@ namespace hearth::rhi::webgpu {
 			}
 			else if (TextureEntry* entry = m_Textures.Get(retired.Which))
 			{
+				ForgetTextureGroups(entry->View);
 				if (entry->View)
 					wgpuTextureViewRelease(entry->View);
 				if (entry->Owned && entry->Texture)

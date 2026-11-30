@@ -209,7 +209,12 @@ while (running)
   `CreateShaderFromDesc`), with push constants as a storage buffer at
   `@group(1) @binding(0)`; a `webgpu::CanvasPresenter` hands out the canvas's
   texture of each frame as a render target. Core WebGPU has no bindless
-  set: indices are handed out but nothing samples through them, and the
+  set, so a web-only renderer samples textures per draw instead: a pipeline
+  made with `WebGpuDevice::CreatePipeline(desc, textureCount, name)` has
+  that many texture/sampler pairs in group 0 (`@binding(2i)` the
+  `texture_2d<f32>`, `@binding(2i + 1)` its sampler), bound by
+  `WebGpuCommandList::BindTextures`, each distinct set one cached bind
+  group. Bindless indices are handed out but nothing samples through them, and the
   device says so once in the log, as it does for every other call it cannot
   honour (shader reload, labels, timestamps, dynamic depth bias, SPIR-V).
 

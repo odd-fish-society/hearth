@@ -44,6 +44,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -81,6 +82,11 @@ namespace hearth::rhi::webgpu {
 		TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) override;
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
 			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName) override;
+		// The same in `format` (RGBA8 UNORM or sRGB, BGRA8 likewise): one
+		// level per entry, as many as given (a full chain is
+		// floor(log2(max(width, height))) + 1 levels).
+		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
+			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName);
 		// `nativeImage` is a WGPUTexture the caller owns.
 		TextureHandle CreateTextureFromNativeImage(void* nativeImage, uint32_t width, uint32_t height, Format format) override;
 		// `nativeImage` is a WGPUTexture the caller owns; the handle has a
@@ -106,6 +112,17 @@ namespace hearth::rhi::webgpu {
 		// Vulkan); group 0 is an empty set (the bindless set's place) and
 		// group 1 the push constants when PushConstantSize > 0.
 		PipelineHandle CreatePipeline(const PipelineStateDesc& desc, const char* debugName) override;
+		// The same with `textureCount` sampled textures in group 0 (WebGPU
+		// only; 0 is the plain form), bound per draw with
+		// WebGpuCommandList::BindTextures. A shader declares them as pairs:
+		//
+		//     @group(0) @binding(2 * i)     var t<i> : texture_2d<f32>;
+		//     @group(0) @binding(2 * i + 1) var s<i> : sampler;
+		//
+		// visible to the fragment stage, the texture float and filterable
+		// (8-bit and half-float formats; not depth or 32-bit float), the
+		// sampler filtering. At most WebGpuCommandList::kMaxBoundTextures.
+		PipelineHandle CreatePipeline(const PipelineStateDesc& desc, uint32_t textureCount, const char* debugName);
 		PipelineHandle CreateComputePipeline(const ComputePipelineDesc& desc, const char* debugName) override;
 		void DestroyPipeline(PipelineHandle handle) override;
 
@@ -143,6 +160,8 @@ namespace hearth::rhi::webgpu {
 		WGPUSurface GetCanvasSurface() const { return m_Surface; }
 		const std::string& CanvasSelector() const { return m_CanvasSelector; }
 		const WGPULimits& Limits() const { return m_Limits; }
+		// The group-0 texture bind groups cached (one per distinct set bound).
+		size_t CachedTextureGroups() const { return m_TextureGroups.size(); }
 
 		// The texture's WebGPU objects, for code that works with them
 		// directly (null for an invalid handle).
@@ -260,6 +279,7 @@ namespace hearth::rhi::webgpu {
 			WGPURenderPipeline Render = nullptr;
 			WGPUComputePipeline Compute = nullptr;
 			uint32_t PushConstantSize = 0;
+			uint32_t TextureCount = 0;
 		};
 		// A destroyed object, freed once the queue has finished the work
 		// submitted after it was destroyed.
@@ -275,9 +295,17 @@ namespace hearth::rhi::webgpu {
 		uint32_t AllocateBindlessIndex();
 		void WriteTextureLevels(WGPUTexture texture, Format format, uint32_t width, uint32_t height,
 			const std::vector<std::vector<uint8_t>>& levels);
-		WGPUPipelineLayout MakePipelineLayout(bool compute, uint32_t pushConstantSize);
+		WGPUPipelineLayout MakePipelineLayout(bool compute, uint32_t pushConstantSize, WGPUBindGroupLayout group0);
 		void EnsurePushCapacity(uint64_t bytes);
 		void ReplayList(Replay& replay, const WebGpuCommandList& list);
+		WGPUBindGroupLayout TextureLayout(uint32_t textureCount);
+		// Group 0 for a pipeline's textures: one bind group per distinct
+		// (layout, views, samplers), reused by every draw and frame that
+		// binds the same set; null (logged) when one is not live or not
+		// sampleable.
+		WGPUBindGroup TextureGroup(uint32_t textureCount, const cmd::BindTextures& bound);
+		// Drops the cached groups naming a view or sampler about to go.
+		void ForgetTextureGroups(const void* object);
 
 		WGPUInstance m_Instance = nullptr;
 		WGPUAdapter m_Adapter = nullptr;
@@ -303,6 +331,10 @@ namespace hearth::rhi::webgpu {
 		// Group 0 (empty, the bindless set's place) and the push-constant
 		// group 1 (graphics and compute visibility), over one storage
 		// buffer written per Submit.
+		// Group 0's layouts by texture count (index 0 unused), and the cached
+		// texture groups keyed by layout, then each pair's view and sampler.
+		WGPUBindGroupLayout m_TextureLayouts[WebGpuCommandList::kMaxBoundTextures + 1] = {};
+		std::map<std::vector<const void*>, WGPUBindGroup> m_TextureGroups;
 		WGPUBindGroupLayout m_EmptyLayout = nullptr;
 		WGPUBindGroup m_EmptyGroup = nullptr;
 		WGPUBindGroupLayout m_PushLayout[2] = {};

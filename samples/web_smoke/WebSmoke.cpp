@@ -1,14 +1,19 @@
 // The web build's smoke test: the platform's canvas window, the WebGPU
 // device, and frames driven by the browser through Loop::RunFrame. Each
-// frame clears the canvas to a colour that changes with time and draws two
-// triangles from one vertex buffer, coloured and placed by push constants.
+// frame clears the canvas to a colour that changes with time, draws two
+// triangles from one vertex buffer, coloured and placed by push constants,
+// and two textured quads through group 0's per-draw textures: an sRGB
+// texture with a box-filtered mip chain, magnified (its four quadrants),
+// and a UNORM one whose levels differ, drawn at 8x8 pixels (its level 3).
 //
 // What it does is reported to the page for a test to check: `hearthSmoke`
-// holds the frame count, the last clear colour, the triangles' colours and
-// the input events seen; setting `hearthSmoke.paused = true` holds the clear
-// colour, and `hearthSmoke.readRequest = true` reads the next frame back
-// through WebGpuDevice::ReadTextureAsync into `hearthSmoke.probes` (pixels
-// at the corners, the centre and the triangles' centres).
+// holds the frame count, the last clear colour, the texture bind groups the
+// device has cached (two, however many frames), the input events seen and
+// `expected`, the pixels to check (`clear` for the clear colour); setting
+// `hearthSmoke.paused = true` holds the clear colour, and
+// `hearthSmoke.readRequest = true` reads the next frame back through
+// WebGpuDevice::ReadTextureAsync into `hearthSmoke.probes` (each with what
+// it got and what it wants).
 //
 // With `?offscreen` in the page's URL the frames draw into a texture of the
 // device's instead of the canvas (headless browsers whose canvas does not
@@ -23,6 +28,7 @@
 
 #include <emscripten/emscripten.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -32,18 +38,19 @@
 HEARTH_LOG_CATEGORY(LogSmoke)
 
 EM_JS(void, smoke_init, (), {
-	globalThis.hearthSmoke = { frames: 0, clear: [0, 0, 0], triangles: [], events: [], paused: false, ready: false };
+	globalThis.hearthSmoke = { frames: 0, clear: [0, 0, 0], expected: [], events: [], paused: false, ready: false };
 });
 
-EM_JS(void, smoke_report_frame, (int frames, float r, float g, float b), {
+EM_JS(void, smoke_report_frame, (int frames, float r, float g, float b, int textureGroups), {
 	const s = globalThis.hearthSmoke;
 	s.frames = frames;
+	s.textureGroups = textureGroups;
 	s.clear = [r, g, b];
 	s.ready = true;
 });
 
-EM_JS(void, smoke_report_triangle, (float r, float g, float b, float x), {
-	globalThis.hearthSmoke.triangles.push({ color: [r, g, b], ndcX: x });
+EM_JS(void, smoke_report_expected, (int x, int y, int r, int g, int b, int clear), {
+	globalThis.hearthSmoke.expected.push({ x: x, y: y, rgb: clear ? "clear" : [r, g, b] });
 });
 
 // A pointer reaches JS as a BigInt in wasm64: Number() takes either.
@@ -64,10 +71,12 @@ EM_JS(int, smoke_take_read_request, (), {
 	return 1;
 });
 
-EM_JS(void, smoke_report_probe, (int x, int y, int r, int g, int b, int a, float clearR, float clearG, float clearB), {
+EM_JS(void, smoke_report_probe, (int x, int y, int r, int g, int b, int a, int wantR, int wantG, int wantB), {
 	const s = globalThis.hearthSmoke;
 	s.probes = s.probes || [];
-	s.probes.push({ x: x, y: y, rgba: [r, g, b, a], clear: [clearR, clearG, clearB] });
+	const want = [wantR, wantG, wantB];
+	const ok = [r, g, b].every((v, i) => Math.abs(v - want[i]) <= 2);
+	s.probes.push({ x: x, y: y, rgba: [r, g, b, a], want: want, ok: ok });
 });
 
 EM_JS(void, smoke_report_read_done, (int ok, int width, int height), {
@@ -101,6 +110,35 @@ struct Push {
 }
 )";
 
+	// Group 0's one texture and sampler, as WebGpuDevice::CreatePipeline
+	// lays them out (texture 2i, sampler 2i + 1). The push block places
+	// the unit quad: offset.xy its centre, offset.zw its half size.
+	constexpr const char* kTexturedShader = R"(
+struct Push {
+	color : vec4f,
+	offset : vec4f,
+}
+@group(1) @binding(0) var<storage, read> pc : Push;
+@group(0) @binding(0) var tex : texture_2d<f32>;
+@group(0) @binding(1) var samp : sampler;
+
+struct Varyings {
+	@builtin(position) position : vec4f,
+	@location(0) uv : vec2f,
+}
+
+@vertex fn vs(@location(0) position : vec2f, @location(1) uv : vec2f) -> Varyings {
+	var out : Varyings;
+	out.position = vec4f(position * pc.offset.zw + pc.offset.xy, 0.0, 1.0);
+	out.uv = uv;
+	return out;
+}
+
+@fragment fn fs(in : Varyings) -> @location(0) vec4f {
+	return textureSample(tex, samp, in.uv);
+}
+)";
+
 	struct Push
 	{
 		float Color[4];
@@ -113,6 +151,97 @@ struct Push {
 		{ { 0.0f, 0.25f, 1.0f, 1.0f }, { 0.5f, 0.0f, 0.0f, 0.0f } },
 	};
 
+	// The quads: the sRGB texture magnified over 128x80 pixels, and the
+	// UNORM one at 8x8 (of a 320x200 target).
+	constexpr Push kQuads[2] = {
+		{ {}, { -0.5f, 0.5f, 0.4f, 0.4f } },
+		{ {}, { 0.5f, 0.5f, 4.0f / 160.0f, 4.0f / 100.0f } },
+	};
+
+	constexpr uint32_t kTextureSize = 64;
+	constexpr uint8_t kQuadrants[4][3] = { { 200, 40, 40 }, { 40, 200, 40 }, { 40, 40, 200 }, { 230, 230, 230 } };
+	constexpr uint8_t kLevelColours[3][3] = { { 255, 0, 0 }, { 0, 255, 0 }, { 60, 90, 220 } };
+
+	using Level = std::vector<uint8_t>;
+
+	// The engine's textures: RGBA8 with a 2x2 box-filtered chain down to 1x1.
+	std::vector<Level> QuadrantChain()
+	{
+		std::vector<Level> levels(1, Level(kTextureSize * kTextureSize * 4));
+		for (uint32_t y = 0; y < kTextureSize; ++y)
+			for (uint32_t x = 0; x < kTextureSize; ++x)
+			{
+				const uint8_t* c = kQuadrants[(y >= kTextureSize / 2 ? 2 : 0) + (x >= kTextureSize / 2 ? 1 : 0)];
+				uint8_t* px = &levels[0][(y * kTextureSize + x) * 4];
+				px[0] = c[0], px[1] = c[1], px[2] = c[2], px[3] = 255;
+			}
+		for (uint32_t size = kTextureSize / 2; size >= 1; size /= 2)
+		{
+			const Level& above = levels.back();
+			Level level(size * size * 4);
+			for (uint32_t y = 0; y < size; ++y)
+				for (uint32_t x = 0; x < size; ++x)
+					for (uint32_t c = 0; c < 4; ++c)
+					{
+						const uint32_t s = size * 2;
+						const uint32_t sum = above[((2 * y) * s + 2 * x) * 4 + c] + above[((2 * y) * s + 2 * x + 1) * 4 + c]
+							+ above[((2 * y + 1) * s + 2 * x) * 4 + c] + above[((2 * y + 1) * s + 2 * x + 1) * 4 + c];
+						level[(y * size + x) * 4 + c] = (uint8_t)((sum + 2) / 4);
+					}
+			levels.push_back(std::move(level));
+		}
+		return levels;
+	}
+
+	// Every level one colour (level 2 and below the same), so a draw shows
+	// which level it sampled.
+	std::vector<Level> LevelChain()
+	{
+		std::vector<Level> levels;
+		for (uint32_t size = kTextureSize, index = 0; size >= 1; size /= 2, ++index)
+		{
+			const uint8_t* c = kLevelColours[std::min(index, 2u)];
+			Level level(size * size * 4);
+			for (uint32_t i = 0; i < size * size; ++i)
+				level[i * 4 + 0] = c[0], level[i * 4 + 1] = c[1], level[i * 4 + 2] = c[2], level[i * 4 + 3] = 255;
+			levels.push_back(std::move(level));
+		}
+		return levels;
+	}
+
+	int SrgbToLinearByte(uint8_t value)
+	{
+		const double c = value / 255.0;
+		return (int)std::lround((c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4)) * 255.0);
+	}
+
+	struct Probe
+	{
+		uint32_t X, Y;
+		int Rgb[3];
+		bool Clear;
+	};
+
+	// What a 320x200 frame shows: the clear colour away from everything,
+	// the triangles' colours, the sRGB quadrants decoded to linear, and
+	// level 3 of the level-coloured texture.
+	std::vector<Probe> Probes(uint32_t width, uint32_t height)
+	{
+		std::vector<Probe> probes = {
+			{ 2, 2, {}, true }, { width - 3, 2, {}, true }, { 2, height - 3, {}, true }, { width - 3, height - 3, {}, true },
+			{ width / 2, height / 2, {}, true },
+		};
+		for (const Push& triangle : kTriangles)
+			probes.push_back({ (uint32_t)std::lround((triangle.Offset[0] + 1.0) / 2.0 * width), height / 2,
+				{ (int)std::lround(triangle.Color[0] * 255), (int)std::lround(triangle.Color[1] * 255), (int)std::lround(triangle.Color[2] * 255) }, false });
+		const uint32_t quadrantX[2] = { 48, 112 }, quadrantY[2] = { 30, 70 };
+		for (uint32_t q = 0; q < 4; ++q)
+			probes.push_back({ quadrantX[q % 2], quadrantY[q / 2],
+				{ SrgbToLinearByte(kQuadrants[q][0]), SrgbToLinearByte(kQuadrants[q][1]), SrgbToLinearByte(kQuadrants[q][2]) }, false });
+		probes.push_back({ 240, 50, { kLevelColours[2][0], kLevelColours[2][1], kLevelColours[2][2] }, false });
+		return probes;
+	}
+
 	struct Smoke
 	{
 		std::unique_ptr<platform::Platform> Platform;
@@ -121,6 +250,10 @@ struct Push {
 		std::unique_ptr<webgpu::CanvasPresenter> Presenter;
 		rhi::PipelineHandle Pipeline;
 		rhi::BufferHandle Vertices;
+		rhi::PipelineHandle TexturedPipeline;
+		rhi::BufferHandle Quad;
+		rhi::TextureHandle Textures[2];
+		rhi::SamplerHandle Sampler;
 		rhi::CommandListHandle List;
 		// The offscreen target, with ?offscreen.
 		rhi::TextureHandle Offscreen;
@@ -201,25 +334,30 @@ struct Push {
 			list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &triangle, sizeof triangle);
 			list.Draw(3);
 		}
+		list.BindPipeline(smoke.TexturedPipeline);
+		list.BindVertexBuffer(smoke.Quad);
+		for (uint32_t i = 0; i < 2; ++i)
+		{
+			static_cast<webgpu::WebGpuCommandList&>(list).BindTextures({ &smoke.Textures[i], 1 }, { &smoke.Sampler, 1 });
+			list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kQuads[i], sizeof kQuads[i]);
+			list.Draw(6);
+		}
 		list.EndRendering();
 		list.End();
 		const rhi::CommandListHandle lists[] = { smoke.List };
 		smoke.Device->Submit(smoke.Device->GetQueue(rhi::QueueKind::Graphics), lists, {}, {});
 		if (smoke_take_read_request())
 		{
-			const float clear[3] = { smoke.Clear[0], smoke.Clear[1], smoke.Clear[2] };
+			const int clear[3] = { (int)std::lround(smoke.Clear[0] * 255), (int)std::lround(smoke.Clear[1] * 255), (int)std::lround(smoke.Clear[2] * 255) };
 			const bool bgra = smoke.Device->GetTexture(frameTarget) && wgpuTextureGetFormat(smoke.Device->GetTexture(frameTarget)) == WGPUTextureFormat_BGRA8Unorm;
 			smoke.Device->ReadTextureAsync(frameTarget, [clear, bgra](bool ok, std::vector<uint8_t> pixels, uint32_t width, uint32_t height) {
 				if (ok)
 				{
-					const uint32_t probes[][2] = {
-						{ 2, 2 }, { width - 3, 2 }, { 2, height - 3 }, { width - 3, height - 3 }, { width / 2, height / 2 },
-						{ width / 4, height / 2 }, { width * 3 / 4, height / 2 },
-					};
-					for (const auto& p : probes)
+					for (const Probe& p : Probes(width, height))
 					{
-						const uint8_t* px = pixels.data() + ((size_t)p[1] * width + p[0]) * 4;
-						smoke_report_probe((int)p[0], (int)p[1], bgra ? px[2] : px[0], px[1], bgra ? px[0] : px[2], px[3], clear[0], clear[1], clear[2]);
+						const uint8_t* px = pixels.data() + ((size_t)p.Y * width + p.X) * 4;
+						const int* want = p.Clear ? clear : p.Rgb;
+						smoke_report_probe((int)p.X, (int)p.Y, bgra ? px[2] : px[0], px[1], bgra ? px[0] : px[2], px[3], want[0], want[1], want[2]);
 					}
 				}
 				smoke_report_read_done(ok ? 1 : 0, (int)width, (int)height);
@@ -227,7 +365,7 @@ struct Push {
 		}
 		if (!offscreen)
 			smoke.Presenter->EndFrame();
-		smoke_report_frame(++smoke.Drawn, smoke.Clear[0], smoke.Clear[1], smoke.Clear[2]);
+		smoke_report_frame(++smoke.Drawn, smoke.Clear[0], smoke.Clear[1], smoke.Clear[2], (int)smoke.Device->CachedTextureGroups());
 	}
 
 	void Start(Smoke& smoke)
@@ -272,8 +410,38 @@ struct Push {
 		device.SetBufferData(smoke.Vertices, vertices, sizeof vertices, 0);
 		smoke.List = device.CreateCommandList(device.GetQueue(rhi::QueueKind::Graphics), 0);
 
-		for (const Push& triangle : kTriangles)
-			smoke_report_triangle(triangle.Color[0], triangle.Color[1], triangle.Color[2], triangle.Offset[0]);
+		rhi::ShaderDesc texturedVertex;
+		texturedVertex.Wgsl = kTexturedShader;
+		texturedVertex.Stage = rhi::ShaderStage::Vertex;
+		texturedVertex.DebugName = "smoke_textured.vert";
+		rhi::ShaderDesc texturedFragment = texturedVertex;
+		texturedFragment.Stage = rhi::ShaderStage::Fragment;
+		texturedFragment.DebugName = "smoke_textured.frag";
+		const rhi::PipelineStateDesc::Attribute quadAttributes[] = {
+			{ 0, rhi::Format::R32G32_SFLOAT, 0 },
+			{ 1, rhi::Format::R32G32_SFLOAT, 2 * sizeof(float) },
+		};
+		rhi::PipelineStateDesc textured = desc;
+		textured.VertexShader = device.CreateShaderFromDesc(texturedVertex);
+		textured.FragmentShader = device.CreateShaderFromDesc(texturedFragment);
+		textured.VertexStride = 4 * sizeof(float);
+		textured.VertexAttributes = quadAttributes;
+		smoke.TexturedPipeline = device.CreatePipeline(textured, 1, "smoke_textured");
+
+		// Two triangles; the top of the quad (clip-space y = 1) is the
+		// texture's first row.
+		const float quad[] = {
+			-1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, -1.0f, -1.0f, 0.0f, 1.0f,
+			-1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, -1.0f, 1.0f, 1.0f,
+		};
+		smoke.Quad = device.CreateBuffer({ sizeof quad, false, rhi::BufferUsage::Vertex }, "smoke.quad");
+		device.SetBufferData(smoke.Quad, quad, sizeof quad, 0);
+		smoke.Textures[0] = device.CreateTextureFromBakedMips(kTextureSize, kTextureSize, QuadrantChain(), rhi::Format::R8G8B8A8_SRGB, "smoke.quadrants");
+		smoke.Textures[1] = device.CreateTextureFromBakedMips(kTextureSize, kTextureSize, LevelChain(), rhi::Format::R8G8B8A8_UNORM, "smoke.levels");
+		smoke.Sampler = device.CreateSampler({ .Linear = true, .Repeat = true }, "smoke.sampler");
+
+		for (const Probe& p : Probes(320, 200))
+			smoke_report_expected((int)p.X, (int)p.Y, p.Rgb[0], p.Rgb[1], p.Rgb[2], p.Clear ? 1 : 0);
 
 		smoke.Frames.Add(Phase::Pump, 100, "smoke.pump", [&smoke](const Frame&) { Pump(smoke); });
 		smoke.Frames.Add(Phase::Present, 100, "smoke.present", [&smoke](const Frame& frame) { Present(smoke, frame); });

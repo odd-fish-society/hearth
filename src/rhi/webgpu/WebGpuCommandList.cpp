@@ -5,6 +5,7 @@
 #include "hearth/Assert.h"
 #include "hearth/Log.h"
 
+#include <algorithm>
 #include <cstring>
 #include <mutex>
 
@@ -82,6 +83,22 @@ namespace hearth::rhi::webgpu {
 		const uint32_t at = (uint32_t)m_Bytes.size();
 		m_Bytes.insert(m_Bytes.end(), static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
 		m_Commands.emplace_back(cmd::PushConstants{ offset, size, at });
+	}
+
+	void WebGpuCommandList::BindTextures(std::span<const TextureHandle> textures, std::span<const SamplerHandle> samplers)
+	{
+		static_assert(sizeof(cmd::BindTextures::Textures) / sizeof(TextureHandle) == kMaxBoundTextures);
+		cmd::BindTextures bind;
+		bind.Count = (uint32_t)std::min<size_t>(std::min(textures.size(), samplers.size()), kMaxBoundTextures);
+		if (textures.size() != samplers.size() || textures.size() > kMaxBoundTextures)
+			HEARTH_LOG_ERROR(LogWebGpu, "BindTextures: {} textures and {} samplers (pairs, at most {}): {} pairs bound",
+				textures.size(), samplers.size(), kMaxBoundTextures, bind.Count);
+		for (uint32_t i = 0; i < bind.Count; ++i)
+		{
+			bind.Textures[i] = textures[i];
+			bind.Samplers[i] = samplers[i];
+		}
+		m_Commands.emplace_back(bind);
 	}
 
 	void WebGpuCommandList::BindVertexBuffer(BufferHandle buffer, uint64_t offset) { m_Commands.emplace_back(cmd::BindVertexBuffer{ buffer, offset }); }
