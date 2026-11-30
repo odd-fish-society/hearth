@@ -200,6 +200,18 @@ while (running)
 - **Developer tools** (validation layers, object names, debug labels, GPU
   timestamps for the program's profiler and frame debugger) build with
   `HEARTH_GPU_DEBUG` (`-DHEARTH_GPU_DEBUG=OFF` leaves them out).
+- **On the web** the device is WebGPU (`hearth/rhi/webgpu/`, over Dawn's
+  webgpu.h for Emscripten), a second tier beside Vulkan. A program asks for
+  it and returns to the browser, which hands it over on the same thread:
+  `webgpu::RequestDevice("#canvas", [](std::unique_ptr<webgpu::WebGpuDevice> device) { ... })`.
+  Command lists record into CPU streams on any thread and `Submit` replays
+  them on the device's thread; shaders are WGSL (`ShaderDesc::Wgsl`, through
+  `CreateShaderFromDesc`), with push constants as a storage buffer at
+  `@group(1) @binding(0)`; a `webgpu::CanvasPresenter` hands out the canvas's
+  texture of each frame as a render target. Core WebGPU has no bindless
+  set: indices are handed out but nothing samples through them, and the
+  device says so once in the log, as it does for every other call it cannot
+  honour (shader reload, labels, timestamps, dynamic depth bias, SPIR-V).
 
 ## The app
 

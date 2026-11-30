@@ -1,0 +1,315 @@
+#pragma once
+
+// The WebGPU device (a web build's GPU layer), over webgpu.h.
+//
+// WebGPU objects belong to the JS thread that made them, and the adapter and
+// device arrive asynchronously, once that thread has returned to the
+// browser's event loop. So a program asks for its device and returns:
+//
+//     int main()
+//     {
+//         hearth::rhi::webgpu::RequestDevice("#canvas", [](std::unique_ptr<hearth::rhi::webgpu::WebGpuDevice> device) {
+//             if (!device)
+//                 return; // the reason is logged
+//             StartFrames(std::move(device)); // emscripten_set_main_loop(...)
+//         });
+//         return 0; // the runtime stays alive (-sEXIT_RUNTIME=0, the default)
+//     }
+//
+// The thread that asked is the device's thread: every create, destroy and
+// Submit runs there. Command lists record on any thread (into a CPU stream
+// the Submit replays).
+//
+// What WebGPU cannot do the device says once in the log rather than
+// pretending: bindless (indices are handed out, BindGlobalSet does nothing,
+// nothing can sample a texture through it), shader reload, SPIR-V shaders
+// (CreateShaderFromDesc with WGSL is the way), swapchains (CanvasPresenter
+// is), labels, timestamps and dynamic depth bias.
+//
+// The timeline: each Submit signals the next value, and a value completes
+// when the queue has finished the work submitted up to it (a callback from
+// the browser's event loop). A wait for a value already submitted is the queue's own order (a
+// no-op); a wait for one never submitted is an error. WaitIdle never blocks
+// the device's thread - nothing completes until that thread returns to the
+// browser - so there it returns at once; on another thread it blocks until
+// the last submitted value completes.
+
+#include "hearth/rhi/Device.h"
+#include "hearth/rhi/webgpu/WebGpuCommandList.h"
+
+#include <webgpu/webgpu.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace hearth::rhi::webgpu {
+
+	class WebGpuDevice;
+
+	using DeviceCallback = std::function<void(std::unique_ptr<WebGpuDevice> device)>;
+
+	// Asks the browser for an adapter and a device, and for a surface on the
+	// canvas `canvasSelector` (a CSS selector, "#canvas"; null for none),
+	// then calls `done` on this thread with the device - or null, with the
+	// reason logged. Returns at once.
+	void RequestDevice(const char* canvasSelector, DeviceCallback done);
+
+	class WebGpuDevice final : public Device
+	{
+	public:
+		~WebGpuDevice() override;
+		WebGpuDevice(const WebGpuDevice&) = delete;
+		WebGpuDevice& operator=(const WebGpuDevice&) = delete;
+
+		BufferHandle CreateBuffer(const BufferDesc& desc, const char* debugName) override;
+		void DestroyBuffer(BufferHandle handle) override;
+		// Through the queue (wgpuQueueWriteBuffer): the bytes reach the
+		// buffer before any work submitted after the call. Sizes and offsets
+		// are 4-byte multiples.
+		void SetBufferData(BufferHandle handle, const void* data, uint64_t size, uint64_t offset) override;
+		void UploadBufferViaStaging(BufferHandle handle, const void* data, uint64_t size) override;
+		void WriteBindlessBuffer(uint32_t index, BufferHandle handle) override;
+
+		TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) override;
+		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
+			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName) override;
+		// `nativeImage` is a WGPUTexture the caller owns.
+		TextureHandle CreateTextureFromNativeImage(void* nativeImage, uint32_t width, uint32_t height, Format format) override;
+		// `nativeImage` is a WGPUTexture the caller owns; the handle has a
+		// view of it (a render target), nothing more.
+		TextureHandle AdoptExternalImage(void* nativeImage) override;
+		void DestroyTexture(TextureHandle handle) override;
+		void SetTextureData(TextureHandle handle, const void* data, uint64_t size) override;
+		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
+		uint32_t GetBindlessIndex(TextureHandle handle) override;
+
+		SamplerHandle CreateSampler(const SamplerDesc& desc, const char* debugName) override;
+		void DestroySampler(SamplerHandle handle) override;
+
+		// Refused (an invalid handle, logged): WebGPU takes WGSL only.
+		ShaderHandle CreateShader(std::span<const uint32_t> spirv, ShaderStage stage, const char* debugName, const ShaderIdentity* identity) override;
+		// Requires desc.Wgsl.
+		ShaderHandle CreateShaderFromDesc(const ShaderDesc& desc) override;
+		void DestroyShader(ShaderHandle handle) override;
+		ShaderReloadResult ReloadShader(std::string_view name, std::span<const uint32_t> spirv) override;
+		void InvalidatePipelines(const ShaderSourceId& source) override;
+
+		// Triangle lists, no culling, counter-clockwise front faces (as on
+		// Vulkan); group 0 is an empty set (the bindless set's place) and
+		// group 1 the push constants when PushConstantSize > 0.
+		PipelineHandle CreatePipeline(const PipelineStateDesc& desc, const char* debugName) override;
+		PipelineHandle CreateComputePipeline(const ComputePipelineDesc& desc, const char* debugName) override;
+		void DestroyPipeline(PipelineHandle handle) override;
+
+		CommandListHandle CreateCommandList(QueueHandle queue, uint32_t threadIndex) override;
+		void DestroyCommandList(CommandListHandle handle) override;
+		CommandList* GetCommandList(CommandListHandle handle) override;
+
+		QueueHandle GetQueue(QueueKind kind) override;
+
+		// Queue writes are already ordered before later submits: no batch to
+		// gather.
+		void BeginUploadBatch() override {}
+		void EndUploadBatch() override {}
+
+		uint64_t Submit(QueueHandle queue, std::span<const CommandListHandle> commandLists,
+			std::span<const TimelineWait> waits, std::span<const TimelineSignal> signals) override;
+
+		void WaitIdle() override;
+
+		// Refused (logged): a canvas presents through CanvasPresenter.
+		SwapchainHandle CreateSwapchain(void* window) override;
+		void DestroySwapchain(SwapchainHandle handle) override;
+
+		// The last value a Submit signalled, and the last the queue reported
+		// done (any thread).
+		uint64_t LastSubmittedValue() const;
+		uint64_t CompletedValue() const;
+		bool IsDeviceThread() const { return std::this_thread::get_id() == m_Thread; }
+
+		WGPUInstance GetInstance() const { return m_Instance; }
+		WGPUAdapter GetAdapter() const { return m_Adapter; }
+		WGPUDevice GetDevice() const { return m_Device; }
+		WGPUQueue GetWgpuQueue() const { return m_Queue; }
+		// The surface on the canvas RequestDevice named (null without one).
+		WGPUSurface GetCanvasSurface() const { return m_Surface; }
+		const std::string& CanvasSelector() const { return m_CanvasSelector; }
+		const WGPULimits& Limits() const { return m_Limits; }
+
+		// The texture's WebGPU objects, for code that works with them
+		// directly (null for an invalid handle).
+		WGPUTexture GetTexture(TextureHandle handle) const;
+		WGPUTextureView GetTextureView(TextureHandle handle) const;
+		// Reads level 0 of a texture back, after the work submitted so far:
+		// `done` gets the pixels in tightly packed rows (the texture's own
+		// format), or ok = false. The read is asynchronous - `done` runs on
+		// the device's thread once the browser has the bytes, after this
+		// call has returned to it. What a test or a capture reads a frame
+		// with.
+		using ReadCallback = std::function<void(bool ok, std::vector<uint8_t> pixels, uint32_t width, uint32_t height)>;
+		void ReadTextureAsync(TextureHandle handle, ReadCallback done);
+
+		// Points an adopted handle (AdoptExternalImage) at another texture,
+		// keeping the handle: how a presenter hands out the canvas's texture
+		// of the frame under one handle.
+		void RetargetAdoptedTexture(TextureHandle handle, WGPUTexture texture);
+
+	private:
+		friend void RequestDevice(const char*, DeviceCallback);
+		struct Timeline;
+		struct Replay;
+
+		WebGpuDevice(WGPUInstance instance, WGPUAdapter adapter, WGPUDevice device, WGPUSurface surface, std::string canvasSelector);
+
+		// A generation-checked table of one kind of object. Handles are
+		// never reused until the slot is freed.
+		template <typename T>
+		class Table
+		{
+		public:
+			template <typename H>
+			H Add(T value)
+			{
+				uint32_t index = 0;
+				if (!m_Free.empty())
+				{
+					index = m_Free.back();
+					m_Free.pop_back();
+				}
+				else
+				{
+					index = (uint32_t)m_Slots.size();
+					m_Slots.emplace_back();
+				}
+				Slot& slot = m_Slots[index];
+				slot.Value = std::move(value);
+				slot.Live = true;
+				H handle;
+				handle.Index = index;
+				handle.Generation = slot.Generation;
+				return handle;
+			}
+			T* Get(const Handle& handle)
+			{
+				if (handle.Index >= m_Slots.size())
+					return nullptr;
+				Slot& slot = m_Slots[handle.Index];
+				return slot.Live && slot.Generation == handle.Generation ? &slot.Value : nullptr;
+			}
+			const T* Get(const Handle& handle) const { return const_cast<Table*>(this)->Get(handle); }
+			void Free(const Handle& handle)
+			{
+				Slot& slot = m_Slots[handle.Index];
+				slot.Value = T{};
+				slot.Live = false;
+				++slot.Generation;
+				m_Free.push_back(handle.Index);
+			}
+			template <typename Fn>
+			void ForEach(Fn&& fn)
+			{
+				for (Slot& slot : m_Slots)
+					if (slot.Live)
+						fn(slot.Value);
+			}
+
+		private:
+			struct Slot
+			{
+				T Value{};
+				uint32_t Generation = 0;
+				bool Live = false;
+			};
+			std::vector<Slot> m_Slots;
+			std::vector<uint32_t> m_Free;
+		};
+
+		struct BufferEntry
+		{
+			WGPUBuffer Buffer = nullptr;
+			uint64_t Size = 0;
+			bool Retiring = false;
+		};
+		struct TextureEntry
+		{
+			WGPUTexture Texture = nullptr;
+			WGPUTextureView View = nullptr;
+			uint32_t Width = 0, Height = 0, MipLevels = 1;
+			Format PixelFormat = Format::Undefined;
+			uint32_t BindlessIndex = ~0u;
+			bool Owned = false; // the device made the texture (else only the view is ours)
+			bool Retiring = false;
+		};
+		struct ShaderEntry
+		{
+			WGPUShaderModule Module = nullptr;
+			ShaderStage Stage = ShaderStage::Vertex;
+			std::string Name;
+		};
+		struct PipelineEntry
+		{
+			WGPURenderPipeline Render = nullptr;
+			WGPUComputePipeline Compute = nullptr;
+			uint32_t PushConstantSize = 0;
+		};
+		// A destroyed object, freed once the queue has finished the work
+		// submitted after it was destroyed.
+		struct Retired
+		{
+			enum class Kind : uint8_t { Buffer, Texture } What;
+			Handle Which;
+			uint64_t AfterValue = 0;
+		};
+
+		void AssertDeviceThread(const char* what) const;
+		void FreeRetired();
+		uint32_t AllocateBindlessIndex();
+		void WriteTextureLevels(WGPUTexture texture, Format format, uint32_t width, uint32_t height,
+			const std::vector<std::vector<uint8_t>>& levels);
+		WGPUPipelineLayout MakePipelineLayout(bool compute, uint32_t pushConstantSize);
+		void EnsurePushCapacity(uint64_t bytes);
+		void ReplayList(Replay& replay, const WebGpuCommandList& list);
+
+		WGPUInstance m_Instance = nullptr;
+		WGPUAdapter m_Adapter = nullptr;
+		WGPUDevice m_Device = nullptr;
+		WGPUQueue m_Queue = nullptr;
+		WGPUSurface m_Surface = nullptr;
+		std::string m_CanvasSelector;
+		WGPULimits m_Limits{};
+		std::thread::id m_Thread;
+
+		Table<BufferEntry> m_Buffers;
+		Table<TextureEntry> m_Textures;
+		Table<WGPUSampler> m_Samplers;
+		Table<ShaderEntry> m_Shaders;
+		Table<PipelineEntry> m_Pipelines;
+		// Lists may be looked up from any thread.
+		mutable std::mutex m_ListsMutex;
+		Table<std::unique_ptr<WebGpuCommandList>> m_Lists;
+		std::vector<Retired> m_Retired;
+		uint32_t m_NextBindless = 0;
+		std::vector<uint32_t> m_FreeBindless;
+
+		// Group 0 (empty, the bindless set's place) and the push-constant
+		// group 1 (graphics and compute visibility), over one storage
+		// buffer written per Submit.
+		WGPUBindGroupLayout m_EmptyLayout = nullptr;
+		WGPUBindGroup m_EmptyGroup = nullptr;
+		WGPUBindGroupLayout m_PushLayout[2] = {};
+		WGPUBindGroup m_PushGroup[2] = {};
+		WGPUBuffer m_PushBuffer = nullptr;
+		uint64_t m_PushCapacity = 0;
+		uint32_t m_PushAlignment = 256;
+
+		std::shared_ptr<Timeline> m_Timeline;
+	};
+
+} // namespace hearth::rhi::webgpu

@@ -44,7 +44,7 @@ for (_, f in ipairs(sanitize)) {
     table.insert(flags, f)
 }
 if (web) {
-    table.insert(flags, "-sMEMORY64")
+    table.insert(flags, "-m64")
     table.insert(flags, "-pthread")
 }
 table.insert(flags, "-Wall")
@@ -59,7 +59,7 @@ if (features.werror == "1") {
 }
 
 let link_flags: { string } =
-    (web && { "-sMEMORY64", "-pthread" })
+    (web && { "-m64", "-pthread" })
     || (conf == "dev-asan" && { "-fsanitize=address" })
     || (conf == "dev-tsan" && { "-fsanitize=thread" })
     || (conf == "dev-ubsan" && { "-fsanitize=undefined" })
@@ -90,7 +90,7 @@ return {
     link_flags = link_flags,
     core_defines = core_defines,
     headless = features.headless == "1",
-    app = features.hearth_app == "1" && features.headless != "1",
+    app = features.hearth_app == "1" && features.headless != "1" && !web,
     null_platform = features.null_platform == "1",
     web = web,
 }

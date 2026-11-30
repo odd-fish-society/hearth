@@ -6,18 +6,22 @@
 //                  includes it); on the web platform, the page's canvas
 //                  through Emscripten's html5 API instead
 //   rhi            the GPU layer: the RHI interface, the render graph and
-//                  the Vulkan device
+//                  the Vulkan device; on the web platform the WebGPU device
+//                  instead, on the workspace's `emdawnwebgpu` plugin (Dawn's
+//                  webgpu.h for Emscripten, which Hearth's own workspace
+//                  does not fetch)
 //   app            the loop's owner for a program that is not an engine
 //   default_host   the host for a program without one of its own
 // A module may not name a plugin its target hasn't enabled, so `platform`
 // and `rhi` are left out under the headless feature (no GLFW or Vulkan),
-// and `app`, which needs stb, is declared only with the hearth_app feature.
+// and `app`, which needs stb, is declared only with the hearth_app feature
+// (and never for the web platform, whose frames are not the app's presenter).
 
 const flags = require "build/flags"
 
 plugin "hearth" {
     enabled_by_default = false,
-    optional_deps = { "glfw", "vulkan_headers", "volk", "vma", "loom", "blake3", "spirv_cross", "stb_image" },
+    optional_deps = { "glfw", "vulkan_headers", "volk", "vma", "loom", "blake3", "spirv_cross", "stb_image", "emdawnwebgpu" },
 }
 
 module "core" {
@@ -43,9 +47,12 @@ if (!flags.headless) {
     }
 
     module "rhi" {
-        sources = { glob("../../src/rhi/*.cpp"), glob("../../src/rhi/vulkan/*.cpp") },
+        sources = flags.web && { glob("../../src/rhi/*.cpp"), glob("../../src/rhi/webgpu/*.cpp") }
+            || { glob("../../src/rhi/*.cpp"), glob("../../src/rhi/vulkan/*.cpp") },
         public_includes = {},
-        deps = {
+        deps = flags.web && {
+            public = { "hearth/core", "hearth/platform", "loom/loom", "emdawnwebgpu/emdawnwebgpu" },
+        } || {
             public = { "hearth/core", "hearth/platform", "volk/volk", "vma/vma", "loom/loom" },
             private = { "blake3/blake3", "spirv_cross/spirv_cross", "vulkan_headers/vulkan_headers" },
         },

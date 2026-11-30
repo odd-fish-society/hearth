@@ -1,8 +1,9 @@
 #pragma once
 
 // The Device surface. One per process, owned by the program. Every
-// create/destroy maps onto the Vulkan classes under hearth/rhi/vulkan;
-// destroy is deferred through the retire queue.
+// create/destroy maps onto the Vulkan classes under hearth/rhi/vulkan (or,
+// in a web build, the WebGPU ones under hearth/rhi/webgpu); destroy is
+// deferred through the retire queue.
 
 #include "hearth/rhi/Types.h"
 #include "hearth/rhi/States.h"
@@ -119,6 +120,18 @@ namespace hearth::rhi {
 
 	enum class ShaderStage : uint8_t { Vertex, Fragment, Compute };
 
+	// A shader in every form a backend may need. Vulkan reads the SPIR-V;
+	// WebGPU, which takes no SPIR-V, reads the WGSL (one entry point per
+	// stage, push constants as `@group(1) @binding(0) var<storage, read>`).
+	struct ShaderDesc
+	{
+		std::span<const uint32_t> Spirv;
+		std::string_view Wgsl;
+		ShaderStage Stage = ShaderStage::Vertex;
+		const char* DebugName = nullptr;
+		const ShaderIdentity* Identity = nullptr;
+	};
+
 	class Device
 	{
 	public:
@@ -160,6 +173,12 @@ namespace hearth::rhi {
 		virtual void DestroySampler(SamplerHandle handle) = 0;
 
 		virtual ShaderHandle CreateShader(std::span<const uint32_t> spirv, ShaderStage stage, const char* debugName, const ShaderIdentity* identity = nullptr) = 0;
+		// The same from a ShaderDesc: the form a program that also builds
+		// for WebGPU uses. A backend reading SPIR-V ignores the WGSL.
+		virtual ShaderHandle CreateShaderFromDesc(const ShaderDesc& desc)
+		{
+			return CreateShader(desc.Spirv, desc.Stage, desc.DebugName, desc.Identity);
+		}
 		virtual void DestroyShader(ShaderHandle handle) = 0;
 
 		// Every live shader created with
