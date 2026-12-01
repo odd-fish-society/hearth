@@ -12,11 +12,13 @@
 // one by one (RGBA16F), the second level of its +Y face cleared through a
 // 2D view, and a small quad sampling the cube's +X face at level 0 on its
 // left half and +Y at level 1 on its right; a read-back of the +X face
-// through a 2D view reports its first texel (`faceRead`).
+// through a 2D view reports its first texel (`faceRead`). A last quad reads
+// the depth texture's stored values through an unfilterable pair (the drawn
+// depth on its left half, the cleared one on its right).
 //
 // What it does is reported to the page for a test to check: `hearthSmoke`
 // holds the frame count, the last clear colour, the texture bind groups the
-// device has cached (four, however many frames), the input events seen and
+// device has cached (five, however many frames), the input events seen and
 // `expected`, the pixels to check (`clear` for the clear colour); setting
 // `hearthSmoke.paused = true` holds the clear colour, and
 // `hearthSmoke.readRequest = true` reads the next frame back through
@@ -203,6 +205,37 @@ struct Varyings {
 }
 )";
 
+	// The depth texture's stored values through an unfilterable pair: the
+	// left half shows a texel of its drawn half, the right half one of its
+	// cleared half.
+	constexpr const char* kDepthReadShader = R"(
+struct Push {
+	color : vec4f,
+	offset : vec4f,
+}
+@group(1) @binding(0) var<storage, read> pc : Push;
+@group(0) @binding(0) var depthValues : texture_2d<f32>;
+@group(0) @binding(1) var depthSampler : sampler;
+
+struct Varyings {
+	@builtin(position) position : vec4f,
+	@location(0) uv : vec2f,
+}
+
+@vertex fn vs(@location(0) position : vec2f, @location(1) uv : vec2f) -> Varyings {
+	var out : Varyings;
+	out.position = vec4f(position * pc.offset.zw + pc.offset.xy, 0.0, 1.0);
+	out.uv = uv;
+	return out;
+}
+
+@fragment fn fs(in : Varyings) -> @location(0) vec4f {
+	let x = select(48, 16, in.uv.x < 0.5);
+	let depth = textureLoad(depthValues, vec2i(x, 32), 0).r;
+	return vec4f(depth, depth, depth, 1.0);
+}
+)";
+
 	// The cube through a cube pair: the left half reads +X at level 0, the
 	// right half +Y at level 1.
 	constexpr const char* kCubeShader = R"(
@@ -271,6 +304,8 @@ struct Varyings {
 	constexpr Push kCompareQuad = { { 0.5f, 0.0f, 0.0f, 0.0f }, { 0.0f, -0.65f, 0.5f, 0.2f } };
 	constexpr float kCompareColours[2][4] = { { 0.2f, 0.8f, 0.3f, 1.0f }, { 0.6f, 0.1f, 0.5f, 1.0f } }; // lit, shadowed
 	constexpr uint32_t kDepthSize = 64;
+	// The depth-read quad, bottom left (x 16..64, y 150..180).
+	constexpr Push kDepthReadQuad = { {}, { -0.75f, -0.65f, 0.15f, 0.15f } };
 
 	// The two triangles: colour, and where their centre lands in clip space.
 	constexpr Push kTriangles[2] = {
@@ -373,6 +408,8 @@ struct Varyings {
 		probes.push_back({ 200, 165, { byte(kCompareColours[0][0]), byte(kCompareColours[0][1]), byte(kCompareColours[0][2]) }, false });
 		probes.push_back({ 266, 25, { byte(kCubeFaces[0][0]), byte(kCubeFaces[0][1]), byte(kCubeFaces[0][2]) }, false });
 		probes.push_back({ 294, 25, { byte(kCubeClear[0]), byte(kCubeClear[1]), byte(kCubeClear[2]) }, false });
+		probes.push_back({ 28, 165, { byte(kDepthQuad.Color[0]), byte(kDepthQuad.Color[0]), byte(kDepthQuad.Color[0]) }, false });
+		probes.push_back({ 52, 165, { 255, 255, 255 }, false });
 		return probes;
 	}
 
@@ -392,6 +429,8 @@ struct Varyings {
 		rhi::PipelineHandle ComparePipeline;
 		rhi::TextureHandle Depth;
 		rhi::SamplerHandle CompareSampler;
+		rhi::PipelineHandle DepthReadPipeline;
+		rhi::SamplerHandle NearestSampler;
 		rhi::BufferHandle Colours;
 		rhi::PipelineHandle CubePipeline;
 		rhi::TextureHandle Cube;
@@ -517,6 +556,10 @@ struct Varyings {
 		list.BindPipeline(smoke.CubePipeline);
 		webList.BindTextures({ &smoke.Cube, 1 }, { &smoke.Sampler, 1 });
 		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kCubeQuad, sizeof kCubeQuad);
+		list.Draw(6);
+		list.BindPipeline(smoke.DepthReadPipeline);
+		webList.BindTextures({ &smoke.Depth, 1 }, { &smoke.NearestSampler, 1 });
+		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kDepthReadQuad, sizeof kDepthReadQuad);
 		list.Draw(6);
 		list.EndRendering();
 		list.End();
@@ -666,6 +709,19 @@ struct Varyings {
 		smoke.Depth = device.CreateTexture(depthTexture, nullptr, 0, "smoke.depth");
 		smoke.CompareSampler = device.CreateSampler({ .Linear = false, .Repeat = false, .CompareEnable = true, .Compare = rhi::CompareOp::Less },
 			"smoke.compareSampler");
+		rhi::ShaderDesc depthReadVertex;
+		depthReadVertex.Wgsl = kDepthReadShader;
+		depthReadVertex.Stage = rhi::ShaderStage::Vertex;
+		depthReadVertex.DebugName = "smoke_depth_read.vert";
+		rhi::ShaderDesc depthReadFragment = depthReadVertex;
+		depthReadFragment.Stage = rhi::ShaderStage::Fragment;
+		depthReadFragment.DebugName = "smoke_depth_read.frag";
+		rhi::PipelineStateDesc depthRead = textured;
+		depthRead.VertexShader = device.CreateShaderFromDesc(depthReadVertex);
+		depthRead.FragmentShader = device.CreateShaderFromDesc(depthReadFragment);
+		const webgpu::TextureBinding depthReadTextures[] = { { webgpu::TextureBindingKind::Unfilterable } };
+		smoke.DepthReadPipeline = device.CreatePipeline(depthRead, webgpu::BindingLayout{ depthReadTextures, 0 }, "smoke_depth_read");
+		smoke.NearestSampler = device.CreateSampler({ .Linear = false, .Repeat = false }, "smoke.nearestSampler");
 		smoke.Colours = device.CreateBuffer({ sizeof kCompareColours, false, rhi::BufferUsage::Storage }, "smoke.colours");
 		device.SetBufferData(smoke.Colours, kCompareColours, sizeof kCompareColours, 0);
 

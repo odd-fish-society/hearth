@@ -1080,7 +1080,7 @@ namespace hearth::rhi::webgpu {
 				samplerOk = !sampler->Compare;
 				break;
 			case TextureBindingKind::Unfilterable:
-				formatOk = !depth;
+				formatOk = true;
 				samplerOk = !sampler->Compare && !sampler->Linear;
 				break;
 			case TextureBindingKind::Depth:

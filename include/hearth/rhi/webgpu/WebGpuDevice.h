@@ -70,7 +70,9 @@ namespace hearth::rhi::webgpu {
 		// half-float colour formats, filtered or not.
 		Filterable,
 		// `texture_2d<f32>` and a non-filtering `sampler` (a nearest one):
-		// any colour format, the 32-bit float ones included.
+		// any colour format, the 32-bit float ones included, or a depth
+		// format read as its stored values (`textureLoad`; WebGPU cannot
+		// sample depth through a filtering or plain sampler otherwise).
 		Unfilterable,
 		// `texture_depth_2d` and a `sampler_comparison`: a depth format
 		// through a comparison sampler (SamplerDesc::CompareEnable).
