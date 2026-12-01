@@ -541,10 +541,15 @@ namespace hearth::rg {
 		if (!barriers.empty())
 			commandList.Barrier(barriers);
 
+		// Every pass is a timed label of its own name, so a frame's GPU
+		// time is the sum of its passes (the scopes a pass opens inside are
+		// nested under it).
 		if (pass.ExecuteFn)
 		{
 			PassResources resources = ResolveResources(device, pass);
+			commandList.BeginLabel(pass.Name.c_str());
 			pass.ExecuteFn(commandList, resources);
+			commandList.EndLabel();
 		}
 	}
 

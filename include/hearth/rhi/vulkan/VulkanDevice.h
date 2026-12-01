@@ -345,6 +345,7 @@ namespace hearth::rhi {
 			uint32_t BeginQuery;
 			uint32_t EndQuery;
 			uint32_t ProfilerFrameIndex = 0; // the submit-time frame
+			uint32_t Depth = 0;              // the enclosing scopes still open at its end
 		};
 
 		bool m_TimestampsSupported = false;

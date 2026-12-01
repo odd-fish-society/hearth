@@ -1089,7 +1089,7 @@ namespace hearth::rhi {
 #else
 					uint32_t profilerFrame = 0;
 #endif // HEARTH_GPU_DEBUG
-					m_RecordedScopes[threadKey].push_back({ scopeName, beginSlot, endSlot, profilerFrame });
+					m_RecordedScopes[threadKey].push_back({ scopeName, beginSlot, endSlot, profilerFrame, (uint32_t)m_ScopeBeginStack[threadKey].size() });
 				}
 			}
 		}
@@ -1150,7 +1150,7 @@ namespace hearth::rhi {
 					{
 						uint64_t deltaTicks = timestamps[scope.EndQuery] - timestamps[scope.BeginQuery];
 						float ms = (float)((double)deltaTicks * m_TimestampPeriodNs / 1000000.0);
-						debugInfo.PassTimings.push_back({ scope.Name, ms });
+						debugInfo.PassTimings.push_back({ scope.Name, ms, scope.Depth });
 
 #if defined(HEARTH_GPU_DEBUG)
 						if (m_GpuTimingSink && m_GpuClockValid)

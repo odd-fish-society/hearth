@@ -41,6 +41,10 @@ namespace hearth::rhi {
 	{
 		std::string Name;
 		float GpuTimeMs = 0.0f;
+		// How many timed scopes enclose it: 0 for a render graph pass (or a
+		// scope recorded outside any), so the depth-0 scopes add up to the
+		// frame's GPU time without counting a nested scope twice.
+		uint32_t Depth = 0;
 	};
 
 	// One VMA heap's live budget (the per-heap usage/budget
