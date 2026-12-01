@@ -4,6 +4,49 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.13.0
+
+Texture arrays, copies and readbacks on both devices, and WebGPU records
+what Vulkan does. Callers that made render targets or reload shaders
+change.
+
+- `TextureDesc::Usage` (`TextureUsage`: `Sampled`, `ColorTarget`,
+  `DepthTarget`, `CopySrc`, `CopyDst`, `Storage`) replaces the
+  `RenderTarget` and `DepthTarget` bools: `RenderTarget = true` is
+  `Usage |= TextureUsage::ColorTarget`, `DepthTarget = true` is
+  `Usage |= TextureUsage::DepthTarget`. The default (sampled, copied from
+  and to) is what a texture was before.
+- `TextureDesc::ArrayLayers` makes a 2D array, or with `Cube` a cube array;
+  `TextureDimension` gains `Texture2DArray` and `CubeArray` for views and
+  resource slots (Vulkan enables `imageCubeArray`; its shaders alias
+  `texture2DArray[]` and `textureCubeArray[]` on binding 2). A cube view may
+  be any cube of a cube array.
+- `CommandList::CopyTexture(src, dst, TextureCopy)` copies a rectangle of
+  some layers of one mip. On WebGPU a depth copy of less than a whole
+  subresource draws (WebGPU copies depth whole only).
+- `Device::ReadTextureAsync(texture, current state, callback)` and
+  `ReadBufferAsync(buffer, offset, size, callback)` on both devices, with
+  `Device::Poll()` delivering Vulkan's at a frame boundary (WebGPU's arrive
+  from the browser). `WebGpuDevice::ReadTextureAsync` gained the state
+  argument. `BufferUsage::TransferSrc` makes a buffer readable.
+- `AttachmentDesc::DepthClearValue` (default 1) on both devices.
+- `Device::SupportsFormat(Format, TextureUsage)`; the WebGPU device asks for
+  `texture-formats-tier1` (making `R16G16_UNORM` a render target) and
+  `timestamp-query` when the adapter offers them.
+- WebGPU: labels are debug groups; timed labels report each label's passes'
+  GPU time to a `GpuTimingSink` (`WebGpuDevice::SetGpuTimingSink`); a
+  `PolygonFillMode::Line` pipeline draws each triangle's edges as a line
+  list; `ReloadShader` swaps WGSL in place and rebuilds every pipeline
+  behind its handle.
+- `Device::ReloadShader(name, ShaderDesc)` replaces the SPIR-V-only form:
+  pass `ShaderDesc{ .Spirv = spirv }`.
+- Vulkan: a single-level render target is also a copy destination.
+- Tests: the GPU suite samples a 2D array and a cube array, copies a colour
+  region and one depth texel, clears depth to 0.25, and reads textures and a
+  buffer back asynchronously; the web smoke sample makes the same checks on
+  WebGPU (plus line fill, a shader reload, an rg16unorm target with tier1,
+  and the timed passes) and reports them in `hearthSmoke.checks`.
+
 ## 0.12.0
 
 Resource tables: one way to bind textures, samplers and storage buffers on
