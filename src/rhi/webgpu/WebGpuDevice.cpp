@@ -372,6 +372,19 @@ namespace hearth::rhi::webgpu {
 		  m_Timeline(std::move(timeline))
 	{
 		m_Queue = wgpuDeviceGetQueue(m_Device);
+		// Which adapter the browser gave: a CPU one (SwiftShader) draws the
+		// same frames far slower, and a check that needs the GPU reads this.
+		WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
+		if (wgpuAdapterGetInfo(m_Adapter, &info) == WGPUStatus_Success)
+		{
+			const char* type = info.adapterType == WGPUAdapterType_DiscreteGPU ? "a discrete GPU"
+				: info.adapterType == WGPUAdapterType_IntegratedGPU			? "an integrated GPU"
+				: info.adapterType == WGPUAdapterType_CPU					? "a CPU"
+																				: "an unknown kind";
+			HEARTH_LOG_INFO(LogWebGpu, "WebGPU adapter: vendor '{}', architecture '{}', device '{}' ({})", View(info.vendor), View(info.architecture),
+				View(info.device), type);
+			wgpuAdapterInfoFreeMembers(info);
+		}
 		m_Limits = WGPU_LIMITS_INIT;
 		wgpuDeviceGetLimits(m_Device, &m_Limits);
 		m_PushAlignment = std::max<uint32_t>(m_Limits.minStorageBufferOffsetAlignment, WebGpuCommandList::kMaxPushConstantBytes);
