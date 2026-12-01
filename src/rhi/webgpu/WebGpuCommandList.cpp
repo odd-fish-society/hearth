@@ -43,6 +43,7 @@ namespace hearth::rhi::webgpu {
 				begin.Depth = attachment.Depth;
 				begin.DepthReadOnly = attachment.DepthReadOnly;
 				begin.ClearDepth = attachment.LoadDepth;
+				begin.DepthClearValue = attachment.DepthClearValue;
 			}
 		}
 		m_Commands.emplace_back(begin);
@@ -85,6 +86,11 @@ namespace hearth::rhi::webgpu {
 		const uint32_t at = (uint32_t)m_Bytes.size();
 		m_Bytes.insert(m_Bytes.end(), static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
 		m_Commands.emplace_back(cmd::PushConstants{ offset, size, at });
+	}
+
+	void WebGpuCommandList::CopyTexture(TextureHandle src, TextureHandle dst, const TextureCopy& copy)
+	{
+		m_Commands.emplace_back(cmd::CopyTexture{ src, dst, copy });
 	}
 
 	void WebGpuCommandList::SetResources(std::span<const ResourceBinding> bindings)
@@ -147,17 +153,25 @@ namespace hearth::rhi::webgpu {
 	}
 
 	namespace {
-		void NoteLabelsUnsupported()
+		void NoteRawTimestampsUnsupported()
 		{
 			static std::once_flag logged;
 			std::call_once(logged, []() {
-				HEARTH_LOG_INFO(LogWebGpu, "debug labels and GPU timestamps are not recorded on WebGPU");
+				HEARTH_LOG_INFO(LogWebGpu, "WriteTimestamp is not recorded on WebGPU (timed labels are its GPU timing)");
 			});
 		}
 	} // namespace
 
-	void WebGpuCommandList::BeginLabel(const char*, bool) { NoteLabelsUnsupported(); }
-	void WebGpuCommandList::EndLabel() {}
-	void WebGpuCommandList::WriteTimestamp(uint32_t) { NoteLabelsUnsupported(); }
+	void WebGpuCommandList::BeginLabel(const char* name, bool timed)
+	{
+		const size_t size = name ? std::strlen(name) : 0;
+		const uint32_t at = (uint32_t)m_Bytes.size();
+		m_Bytes.insert(m_Bytes.end(), name, name + size);
+		m_Commands.emplace_back(cmd::BeginLabel{ at, (uint32_t)size, timed });
+	}
+
+	void WebGpuCommandList::EndLabel() { m_Commands.emplace_back(cmd::EndLabel{}); }
+
+	void WebGpuCommandList::WriteTimestamp(uint32_t) { NoteRawTimestampsUnsupported(); }
 
 } // namespace hearth::rhi::webgpu

@@ -26,6 +26,7 @@ namespace hearth::rhi::webgpu {
 			TextureHandle Depth;
 			bool DepthReadOnly = false;
 			bool ClearDepth = true;
+			float DepthClearValue = 1.0f;
 		};
 		struct EndRendering {};
 		struct SetViewport { float X, Y, Width, Height, MinDepth, MaxDepth; };
@@ -41,6 +42,11 @@ namespace hearth::rhi::webgpu {
 		struct CopyBufferToBuffer { BufferHandle Src, Dst; uint64_t SrcOffset, DstOffset, Size; };
 		struct CopyBufferToTexture { BufferHandle Src; TextureHandle Dst; uint32_t Width, Height; };
 		struct CopyTextureToBuffer { TextureHandle Src; BufferHandle Dst; uint32_t Width, Height; };
+		struct CopyTexture { TextureHandle Src, Dst; TextureCopy Copy; };
+		// A label's name is bytes [NameOffset, NameOffset + NameSize) of the
+		// list's byte arena.
+		struct BeginLabel { uint32_t NameOffset, NameSize; bool Timed; };
+		struct EndLabel {};
 		// One slot's binding (CommandList::SetResources): a set's entries
 		// are [FirstEntry, FirstEntry + EntryCount) of the list's entries.
 		struct ResourceBinding
@@ -60,7 +66,7 @@ namespace hearth::rhi::webgpu {
 
 		using Command = std::variant<BeginRendering, EndRendering, SetViewport, SetScissor, BindPipeline, PushConstants,
 			BindVertexBuffer, BindIndexBuffer, Draw, DrawIndexed, Dispatch, CopyBufferToBuffer, CopyBufferToTexture, CopyTextureToBuffer,
-			SetResources>;
+			SetResources, CopyTexture, BeginLabel, EndLabel>;
 
 	} // namespace cmd
 
@@ -113,11 +119,19 @@ namespace hearth::rhi::webgpu {
 		void CopyBufferToBuffer(BufferHandle src, BufferHandle dst, uint64_t srcOffset, uint64_t dstOffset, uint64_t size) override;
 		void CopyBufferToTexture(BufferHandle src, TextureHandle dst, uint32_t width, uint32_t height) override;
 		void CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height) override;
+		// A depth copy of less than a whole subresource replays as a draw
+		// (WebGPU copies depth whole only).
+		void CopyTexture(TextureHandle src, TextureHandle dst, const TextureCopy& copy) override;
 
-		// Labels and timestamps are not recorded on WebGPU (a label may span
-		// passes on Vulkan, which WebGPU's debug groups cannot).
+		// A label is a debug group on whatever is open where it begins (the
+		// encoder, or a pass, whose end closes it). A timed one, on an
+		// adapter with timestamp-query and with a GpuTimingSink set, times
+		// the passes inside it: from the first one's start to the last
+		// one's end (a label begun inside a pass times that pass).
 		void BeginLabel(const char* name, bool timed) override;
 		void EndLabel() override;
+		// Vulkan's raw query write has no WebGPU counterpart: logged once,
+		// ignored (timed labels are the timing).
 		void WriteTimestamp(uint32_t queryIndex) override;
 
 		const std::vector<cmd::Command>& Commands() const { return m_Commands; }

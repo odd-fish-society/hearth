@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hearth/rhi/vulkan/VulkanCommon.h"
+#include "hearth/rhi/Device.h"
 
 #include <cstdint>
 #include <span>
@@ -9,6 +10,17 @@
 namespace hearth::rhi {
 
 	class VulkanRhiDevice;
+
+	inline VkImageViewType ToVkImageViewType(TextureDimension dimension)
+	{
+		switch (dimension)
+		{
+		case TextureDimension::Cube: return VK_IMAGE_VIEW_TYPE_CUBE;
+		case TextureDimension::Texture2DArray: return VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+		case TextureDimension::CubeArray: return VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
+		default: return VK_IMAGE_VIEW_TYPE_2D;
+		}
+	}
 
 	// A sampled 2D image in the global bindless set: always RGBA8 (the one
 	// four-channel format every conformant driver supports; three-channel
@@ -34,13 +46,17 @@ namespace hearth::rhi {
 		// sampler for depth targets - depth must never be linearly
 		// filtered).
 		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, bool depthTarget);
-		// A layered image: `mipCount` levels of six cube faces (`cube`) or
-		// one layer, sampled (and a colour attachment with `renderTarget`).
+		// A layered image: `mipCount` levels of `layers` layers (`cube`: six
+		// per cube - a cube, or a cube array), with exactly `usage`'s uses
+		// (sampled always; a colour or a depth attachment, copies, storage).
 		// It is transitioned to SHADER_READ_ONLY at creation, so it can be
 		// sampled, uploaded to (UploadSubresource) or rendered into through
 		// a view at once; its contents are undefined until written. Its
-		// sampler is trilinear and clamped, over every level.
-		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, uint32_t mipCount, bool cube, bool renderTarget);
+		// default view is the whole image (a cube, a cube array, a 2D array
+		// or a 2D texture) and its sampler is trilinear and clamped over
+		// every level (nearest for depth).
+		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, uint32_t mipCount, uint32_t layers, bool cube,
+			TextureUsage usage);
 		// Baked mip chain upload - every level
 		// already has correct pixel data; this only issues one
 		// buffer-to-image copy per level, no vkCmdBlitImage chain at all.
@@ -74,6 +90,8 @@ namespace hearth::rhi {
 		uint32_t GetMipLevels() const { return m_MipLevels; }
 		uint32_t GetLayers() const { return m_Layers; }
 		bool IsCube() const { return m_Cube; }
+		// How the default view samples.
+		TextureDimension GetViewDimension() const { return m_ViewDimension; }
 		bool IsDepth() const { return m_Depth; }
 		VkFormat GetFormat() const { return m_Format; }
 		// The views made of it (VulkanRhiDevice::CreateTextureView), which
@@ -115,6 +133,7 @@ namespace hearth::rhi {
 		uint32_t m_Layers = 1;
 		bool m_Cube = false;
 		bool m_Depth = false;
+		TextureDimension m_ViewDimension = TextureDimension::Texture2D;
 		uint32_t m_ViewCount = 0;
 		uint32_t m_BindlessIndex = 0;
 		uint32_t m_BindlessIndexSrgb = 0;

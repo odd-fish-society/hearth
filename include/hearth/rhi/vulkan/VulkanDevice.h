@@ -171,6 +171,7 @@ namespace hearth::rhi {
 		// at device creation and requested if available; requesting LINE
 		// without the feature enabled is VUID-...-polygonMode-01507.
 		bool IsFillModeNonSolidSupported() const { return m_FillModeNonSolidSupported; }
+		bool IsImageCubeArraySupported() const { return m_ImageCubeArraySupported; }
 
 		// Thin wrapper over vkSetDebugUtilsObjectNameEXT. Safe to call even when
 		// validation/debug utils aren't active, it just becomes a no-op, so callers
@@ -246,6 +247,15 @@ namespace hearth::rhi {
 		void BeginUploadBatch();
 		void EndUploadBatch();
 
+		// A command buffer recorded once and submitted on the graphics
+		// timeline without waiting (loop thread only): BeginOneOff allocates
+		// and begins it (never the upload batch's), SubmitOneOff ends and
+		// submits it and returns the timeline value it signals, FreeOneOff
+		// releases it once the GPU has passed that value.
+		VkCommandBuffer BeginOneOff();
+		uint64_t SubmitOneOff(VkCommandBuffer commandBuffer);
+		void FreeOneOff(VkCommandBuffer commandBuffer);
+
 		// While a batch is active, upload helpers
 		// hand their transient staging buffers here instead of destroying
 		// them: the batch's recorded copies still reference them, and they
@@ -317,6 +327,7 @@ namespace hearth::rhi {
 		bool m_ValidationEnabled = false;
 		bool m_SamplerAnisotropySupported = false;
 		bool m_FillModeNonSolidSupported = false;
+		bool m_ImageCubeArraySupported = false;
 		// The Offscreen mode (the null window) creates the device without
 		// the surface/swapchain extensions and without the
 		// present-capability requirement.

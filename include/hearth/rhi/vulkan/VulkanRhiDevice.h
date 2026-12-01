@@ -83,6 +83,7 @@ namespace hearth::rhi {
 			uint32_t width, uint32_t height) override;
 		void CopyTextureToBuffer(TextureHandle src, BufferHandle dst,
 			uint32_t width, uint32_t height) override;
+		void CopyTexture(TextureHandle src, TextureHandle dst, const TextureCopy& copy) override;
 		void BeginLabel(const char* name, bool timed = true) override;
 		void EndLabel() override;
 		void WriteTimestamp(uint32_t queryIndex) override;
@@ -132,7 +133,7 @@ namespace hearth::rhi {
 		uint32_t BindlessIndex = 0;
 		VkImageSubresourceRange Range{};
 		uint32_t Width = 1, Height = 1;
-		bool Cube = false;
+		TextureDimension Dimension = TextureDimension::Texture2D;
 	};
 
 	// One TextureHandle space: an entry is EXACTLY one of an owned
@@ -309,13 +310,14 @@ namespace hearth::rhi {
 		uint32_t ResourceSetCapacity(const ResourceSlot& slot) override;
 		uint32_t ResourceSetEntry(TextureHandle texture, SamplerHandle sampler, uint32_t position) override;
 		DeviceLimits GetLimits() const override;
+		bool SupportsFormat(Format format, TextureUsage usage) const override;
 
 		SamplerHandle CreateSampler(const SamplerDesc& desc, const char* debugName) override;
 		void DestroySampler(SamplerHandle handle) override;
 
 		ShaderHandle CreateShader(std::span<const uint32_t> spirv, ShaderStage stage, const char* debugName, const ShaderIdentity* identity = nullptr) override;
 		void DestroyShader(ShaderHandle handle) override;
-		ShaderReloadResult ReloadShader(std::string_view name, std::span<const uint32_t> spirv) override;
+		ShaderReloadResult ReloadShader(std::string_view name, const ShaderDesc& code) override;
 
 		PipelineHandle CreatePipeline(const PipelineStateDesc& desc, const char* debugName) override;
 		PipelineHandle CreateComputePipeline(const ComputePipelineDesc& desc, const char* debugName) override;
@@ -337,6 +339,9 @@ namespace hearth::rhi {
 			std::span<const TimelineWait> waits, std::span<const TimelineSignal> signals) override;
 
 		void WaitIdle() override;
+		void ReadTextureAsync(TextureHandle texture, TextureState current, TextureReadCallback done) override;
+		void ReadBufferAsync(BufferHandle buffer, uint64_t offset, uint64_t size, BufferReadCallback done) override;
+		void Poll() override;
 
 		SwapchainHandle CreateSwapchain(void* window) override;
 		void DestroySwapchain(SwapchainHandle handle) override;
@@ -354,6 +359,19 @@ namespace hearth::rhi {
 		// (WriteTextureDescriptor); null for an invalid handle.
 		VkSampler GetSampler(SamplerHandle handle) const;
 		VkExtent2D GetTextureSize(TextureHandle handle) const;
+		// What a copy names for a texture or a view: its image, aspect, the
+		// view's first mip and layer (0 for a texture), the size at that
+		// mip, and its view dimension. False for an invalid handle.
+		struct CopyTarget
+		{
+			VkImage Image = VK_NULL_HANDLE;
+			VkImageAspectFlags Aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+			uint32_t BaseMip = 0, BaseLayer = 0;
+			uint32_t Width = 0, Height = 0;
+			VkFormat Format = VK_FORMAT_UNDEFINED;
+			TextureDimension Dimension = TextureDimension::Texture2D;
+		};
+		bool GetCopyTarget(TextureHandle handle, CopyTarget& target) const;
 		// A view's subresource range (false for a texture that is not a
 		// view): what a barrier on the view's handle covers.
 		bool GetTextureViewRange(TextureHandle handle, VkImageSubresourceRange& range) const;
@@ -747,6 +765,24 @@ namespace hearth::rhi {
 		std::vector<CachedSampler> m_SamplerCache;
 		mutable std::mutex m_SamplerMutex;
 		void DestroySamplerCache();
+
+		// The readbacks in flight (ReadTextureAsync / ReadBufferAsync),
+		// delivered by Poll once the timeline passes their value. Loop
+		// thread only.
+		struct PendingRead
+		{
+			uint64_t Value = 0;
+			VkCommandBuffer Commands = VK_NULL_HANDLE;
+			VkBuffer Staging = VK_NULL_HANDLE;
+			VmaAllocation StagingAllocation = VK_NULL_HANDLE;
+			uint64_t Size = 0;
+			uint32_t Width = 0, Height = 0; // 0 for a buffer read
+			TextureReadCallback TextureDone;
+			BufferReadCallback BufferDone;
+		};
+		std::vector<PendingRead> m_PendingReads;
+		bool BeginRead(uint64_t size, PendingRead& read);
+		void FinishPendingReads(bool shutdown);
 		// Loop-thread-owned, unlocked by design (AssertRetireQueueOwner).
 		std::vector<RetireEntry> m_RetireQueue;
 		// The per-slot record-start reset counts (the submit thread's

@@ -95,12 +95,11 @@ namespace hearth::rhi {
 			colour.Width = m_OffscreenWidth;
 			colour.Height = m_OffscreenHeight;
 			colour.PixelFormat = Format::B8G8R8A8_UNORM;
-			colour.RenderTarget = true;
+			colour.Usage |= TextureUsage::ColorTarget;
 			m_OffscreenColour = m_RhiDevice.CreateTexture(colour, nullptr, 0, "Offscreen Window Colour");
 			TextureDesc depth = colour;
 			depth.PixelFormat = Format::D32_SFLOAT;
-			depth.RenderTarget = false;
-			depth.DepthTarget = true;
+			depth.Usage = TextureUsage::Sampled | TextureUsage::CopySrc | TextureUsage::CopyDst | TextureUsage::DepthTarget;
 			m_DepthHandle = m_RhiDevice.CreateTexture(depth, nullptr, 0, "Offscreen Window Depth");
 			m_DepthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 		}

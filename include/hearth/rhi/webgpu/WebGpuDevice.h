@@ -21,10 +21,11 @@
 // the Submit replays).
 //
 // What WebGPU cannot do the device says once in the log rather than
-// pretending: bindless (indices are handed out, BindGlobalSet does nothing,
-// nothing can sample a texture through it), shader reload, SPIR-V shaders
-// (CreateShaderFromDesc with WGSL is the way), swapchains (CanvasPresenter
-// is), labels, timestamps and dynamic depth bias.
+// pretending: bindless (indices are handed out, BindGlobalSet does nothing;
+// resource tables bind instead), SPIR-V shaders (CreateShaderFromDesc with
+// WGSL is the way), swapchains (CanvasPresenter is), raw timestamp writes
+// (timed labels time passes instead) and dynamic depth bias. A line-fill
+// pipeline draws each triangle's edges as a line list.
 //
 // The timeline: each Submit signals the next value, and a value completes
 // when the queue reports its work done (wgpuQueueOnSubmittedWorkDone, a
@@ -36,6 +37,7 @@
 // the last submitted value completes.
 
 #include "hearth/rhi/Device.h"
+#include "hearth/rhi/GpuFrameDebugData.h"
 #include "hearth/rhi/webgpu/WebGpuCommandList.h"
 
 #include <webgpu/webgpu.h>
@@ -131,6 +133,16 @@ namespace hearth::rhi::webgpu {
 		uint32_t ResourceSetEntry(TextureHandle texture, SamplerHandle sampler, uint32_t position) override;
 		// The adapter's limits, which the device asked for at creation.
 		DeviceLimits GetLimits() const override;
+		// Core WebGPU's format table, R16G16_UNORM with texture-formats-tier1.
+		bool SupportsFormat(Format format, TextureUsage usage) const override;
+#if defined(HEARTH_GPU_DEBUG)
+		// Where timed labels report (the program's; null: nothing is timed).
+		// It must outlive the device: results arrive from the browser later.
+		void SetGpuTimingSink(GpuTimingSink* sink) { m_TimingSink = sink; }
+#endif
+		// The optional features the device asked for and got.
+		bool HasTextureFormatsTier1() const { return m_TextureFormatsTier1; }
+		bool HasTimestampQuery() const { return m_TimestampQuery; }
 
 		SamplerHandle CreateSampler(const SamplerDesc& desc, const char* debugName) override;
 		void DestroySampler(SamplerHandle handle) override;
@@ -140,7 +152,8 @@ namespace hearth::rhi::webgpu {
 		// Requires desc.Wgsl.
 		ShaderHandle CreateShaderFromDesc(const ShaderDesc& desc) override;
 		void DestroyShader(ShaderHandle handle) override;
-		ShaderReloadResult ReloadShader(std::string_view name, std::span<const uint32_t> spirv) override;
+		// Takes the WGSL (a reload without it is refused).
+		ShaderReloadResult ReloadShader(std::string_view name, const ShaderDesc& code) override;
 		void InvalidatePipelines(const ShaderSourceId& source) override;
 
 		// Triangle lists, no culling, counter-clockwise front faces (as on
@@ -193,15 +206,11 @@ namespace hearth::rhi::webgpu {
 		// directly (null for an invalid handle).
 		WGPUTexture GetTexture(TextureHandle handle) const;
 		WGPUTextureView GetTextureView(TextureHandle handle) const;
-		// Reads level 0 of a texture's first layer back - or, for a 2D view
-		// (CreateTextureView), the view's level of its layer: one face of a
-		// cube - after the work submitted so far: `done` gets the pixels in
-		// tightly packed rows (the texture's own format), or ok = false. The
-		// read is asynchronous - `done` runs on the device's thread once the
-		// browser has the bytes, after this call has returned to it. What a
-		// test or a capture reads a frame with; a cube view is refused.
-		using ReadCallback = std::function<void(bool ok, std::vector<uint8_t> pixels, uint32_t width, uint32_t height)>;
-		void ReadTextureAsync(TextureHandle handle, ReadCallback done);
+		// Runs `done` on the device's thread once the browser has the bytes,
+		// after this call has returned to it.
+		void ReadTextureAsync(TextureHandle texture, TextureState current, TextureReadCallback done) override;
+		void ReadBufferAsync(BufferHandle buffer, uint64_t offset, uint64_t size, BufferReadCallback done) override;
+		void Poll() override {}
 
 		// Points an adopted handle (AdoptExternalImage) at another texture,
 		// keeping the handle: how a presenter hands out the canvas's texture
@@ -267,6 +276,20 @@ namespace hearth::rhi::webgpu {
 					if (slot.Live)
 						fn(slot.Value);
 			}
+			// fn(handle, value) for each live slot.
+			template <typename H, typename Fn>
+			void ForEachHandle(Fn&& fn)
+			{
+				for (uint32_t i = 0; i < m_Slots.size(); ++i)
+				{
+					if (!m_Slots[i].Live)
+						continue;
+					H handle;
+					handle.Index = i;
+					handle.Generation = m_Slots[i].Generation;
+					fn(handle, m_Slots[i].Value);
+				}
+			}
 
 		private:
 			struct Slot
@@ -285,6 +308,11 @@ namespace hearth::rhi::webgpu {
 			uint64_t Size = 0;
 			bool Storage = false; // made with BufferUsage::Storage
 			bool Retiring = false;
+			// An index buffer's CPU copy and the edge list built from it for
+			// line-fill pipelines (rebuilt when the copy has changed).
+			std::vector<uint8_t> Shadow;
+			uint64_t Version = 0, EdgesVersion = ~0ull;
+			WGPUBuffer Edges = nullptr;
 		};
 		struct SamplerEntry
 		{
@@ -332,6 +360,19 @@ namespace hearth::rhi::webgpu {
 			WGPUShaderModule Module = nullptr;
 			ShaderStage Stage = ShaderStage::Vertex;
 			std::string Name;
+			std::string Wgsl; // what a reload compares
+		};
+		// What a pipeline was made from, its arrays owned (a reload rebuilds
+		// it).
+		struct PipelineSource
+		{
+			bool Compute = false;
+			PipelineStateDesc Render;
+			ComputePipelineDesc ComputeDesc;
+			std::vector<PipelineStateDesc::Attribute> Attributes;
+			std::vector<ResourceSlot> Slots;
+			std::vector<std::string> SlotNames;
+			std::string Name;
 		};
 		struct PipelineEntry
 		{
@@ -339,6 +380,9 @@ namespace hearth::rhi::webgpu {
 			WGPUComputePipeline Compute = nullptr;
 			uint32_t PushConstantSize = 0;
 			GroupLayout Group0;
+			// PolygonFillMode::Line: a line-list twin drawing triangle edges.
+			bool Lines = false;
+			std::shared_ptr<PipelineSource> Source;
 		};
 		// A destroyed object, freed once the queue has finished the work
 		// submitted after it was destroyed.
@@ -356,6 +400,22 @@ namespace hearth::rhi::webgpu {
 			const std::vector<std::vector<uint8_t>>& levels);
 		WGPUPipelineLayout MakePipelineLayout(bool compute, uint32_t pushConstantSize, WGPUBindGroupLayout group0);
 		void EnsurePushCapacity(uint64_t bytes);
+		// The source a pipeline keeps for a reload: the desc with its arrays
+		// copied and its spans pointing at the copies.
+		std::shared_ptr<PipelineSource> KeepSource(const PipelineStateDesc* render, const ComputePipelineDesc* compute, const char* debugName);
+		// A depth copy WebGPU cannot make with a copy (part of a
+		// subresource): a draw writing the source's depth into the
+		// destination's rectangle, layer by layer.
+		void ReplayDepthCopy(WGPUCommandEncoder encoder, const TextureEntry& src, const TextureEntry& dst, const TextureCopy& copy);
+		// A line pipeline's index buffer: the edges of `entry`'s triangles
+		// (two indices an edge, six a triangle), and of sequential triangles
+		// for a non-indexed draw of `vertices` vertices.
+		WGPUBuffer EdgesOf(BufferEntry& entry);
+		WGPUBuffer SequenceEdges(uint32_t vertices);
+		WGPUBuffer m_SequenceEdges = nullptr;
+		uint32_t m_SequenceVertices = 0;
+		WGPURenderPipeline m_DepthCopyPipeline = nullptr;
+		WGPUBindGroupLayout m_DepthCopyLayout = nullptr;
 		void ReplayList(Replay& replay, const WebGpuCommandList& list);
 		WGPUBindGroupLayout Group0Layout(const GroupLayout& layout);
 		// The pipeline's group 0 from its resource layout, or false (logged)
@@ -381,6 +441,23 @@ namespace hearth::rhi::webgpu {
 		WGPUSurface m_Surface = nullptr;
 		std::string m_CanvasSelector;
 		WGPULimits m_Limits{};
+		bool m_TextureFormatsTier1 = false;
+		bool m_TimestampQuery = false;
+#if defined(HEARTH_GPU_DEBUG)
+		GpuTimingSink* m_TimingSink = nullptr;
+#endif
+		// One submit's GPU timing: its query set (two writes a timed pass)
+		// and the timed labels' ranges in it.
+		struct SubmitTiming
+		{
+			WGPUQuerySet Queries = nullptr;
+			uint32_t Capacity = 0, Used = 0;
+			struct Range { std::string Name; uint32_t Begin, End; };
+			std::vector<Range> Ranges;
+		};
+		// Maps `resolved` (the submit's resolved timestamps) once the GPU is
+		// done, and reports each timed label's range to the sink.
+		void ReportTiming(SubmitTiming& timing, WGPUBuffer resolved);
 		std::thread::id m_Thread;
 
 		Table<BufferEntry> m_Buffers;

@@ -63,12 +63,16 @@ namespace hearth::rg_tests {
 		uint32_t ResourceSetCapacity(const rhi::ResourceSlot&) override { return 0; }
 		uint32_t ResourceSetEntry(rhi::TextureHandle, rhi::SamplerHandle, uint32_t position) override { return position; }
 		rhi::DeviceLimits GetLimits() const override { return {}; }
+		bool SupportsFormat(rhi::Format, rhi::TextureUsage) const override { return true; }
+		void ReadTextureAsync(rhi::TextureHandle, rhi::TextureState, rhi::TextureReadCallback) override {}
+		void ReadBufferAsync(rhi::BufferHandle, uint64_t, uint64_t, rhi::BufferReadCallback) override {}
+		void Poll() override {}
 
 		rhi::SamplerHandle CreateSampler(const rhi::SamplerDesc&, const char*) override { return {}; }
 		void DestroySampler(rhi::SamplerHandle) override {}
 		rhi::ShaderHandle CreateShader(std::span<const uint32_t>, rhi::ShaderStage, const char*, const rhi::ShaderIdentity* = nullptr) override { return {}; }
 		void DestroyShader(rhi::ShaderHandle) override {}
-		ShaderReloadResult ReloadShader(std::string_view, std::span<const uint32_t>) override { return {}; }
+		ShaderReloadResult ReloadShader(std::string_view, const rhi::ShaderDesc&) override { return {}; }
 		void InvalidatePipelines(const rhi::ShaderSourceId&) override {}
 		rhi::PipelineHandle CreatePipeline(const rhi::PipelineStateDesc&, const char*) override { return {}; }
 		rhi::PipelineHandle CreateComputePipeline(const rhi::ComputePipelineDesc&, const char*) override { return {}; }
@@ -122,6 +126,7 @@ namespace hearth::rg_tests {
 		void BindGlobalSet() override {}
 		void PushConstants(uint32_t, uint32_t, const void*, uint32_t) override {}
 		void SetResources(std::span<const rhi::ResourceBinding>) override {}
+		void CopyTexture(rhi::TextureHandle, rhi::TextureHandle, const rhi::TextureCopy&) override {}
 		void BindVertexBuffer(rhi::BufferHandle, uint64_t) override {}
 		void BindIndexBuffer(rhi::BufferHandle, uint64_t) override {}
 		void Draw(uint32_t, uint32_t, uint32_t, uint32_t) override {}
@@ -409,7 +414,7 @@ namespace hearth::rg_tests {
 		rhi::TextureDesc desc;
 		desc.Width = 800;
 		desc.Height = 600;
-		desc.RenderTarget = true;
+		desc.Usage |= rhi::TextureUsage::ColorTarget;
 		rg::RGTexture viewA = graph.CreateTexture(desc);
 		rg::RGTexture viewB = graph.CreateTexture(desc);
 

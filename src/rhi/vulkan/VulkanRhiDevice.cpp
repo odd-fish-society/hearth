@@ -309,7 +309,7 @@ namespace hearth::rhi {
 					: VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 				depthAttachment.loadOp = attachment.LoadDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
 				depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-				depthAttachment.clearValue.depthStencil = { 1.0f, 0 };
+				depthAttachment.clearValue.depthStencil = { attachment.DepthClearValue, 0 };
 				depthExtent = m_Device->GetTextureSize(attachment.Depth);
 			}
 		}
@@ -558,6 +558,23 @@ namespace hearth::rhi {
 		// Every list carries a slot, so there is no fallback pool.
 		vkCmdWriteTimestamp(m_CommandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
 			m_Device->GetVulkan()->GetTimestampPool(FrameSlot()), queryIndex);
+	}
+
+	void VulkanCommandList::CopyTexture(TextureHandle src, TextureHandle dst, const TextureCopy& copy)
+	{
+		VulkanRhiDevice::CopyTarget from, to;
+		if (!m_Device->GetCopyTarget(src, from) || !m_Device->GetCopyTarget(dst, to))
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "CopyTexture: the source or destination is not a live texture - skipped");
+			return;
+		}
+		VkImageCopy region{};
+		region.srcSubresource = { from.Aspect, from.BaseMip + copy.SrcMip, from.BaseLayer + copy.SrcLayer, copy.LayerCount };
+		region.dstSubresource = { to.Aspect, to.BaseMip + copy.DstMip, to.BaseLayer + copy.DstLayer, copy.LayerCount };
+		region.srcOffset = { (int32_t)copy.SrcX, (int32_t)copy.SrcY, 0 };
+		region.dstOffset = { (int32_t)copy.DstX, (int32_t)copy.DstY, 0 };
+		region.extent = { copy.Width ? copy.Width : std::max(from.Width >> copy.SrcMip, 1u), copy.Height ? copy.Height : std::max(from.Height >> copy.SrcMip, 1u), 1 };
+		vkCmdCopyImage(m_CommandBuffer, from.Image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 	}
 
 	VkCommandBuffer VulkanCommandList::GetCommandBuffer() const { return m_CommandBuffer; }
@@ -859,6 +876,7 @@ namespace hearth::rhi {
 		// Clear), clear the handle tables, drain again, then hand the (now
 		// clean) device over to VulkanDevice::Shutdown.
 		vkDeviceWaitIdle(m_Vulkan.GetDevice());
+		FinishPendingReads(true);
 		DrainRetireQueueUnconditional();
 		for (const auto& slot : m_Pipelines.Slots)
 		{
@@ -1726,6 +1744,8 @@ namespace hearth::rhi {
 			usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
 		if (HasUsage(desc.Usage, BufferUsage::Storage))
 			usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+		if (HasUsage(desc.Usage, BufferUsage::TransferSrc))
+			usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 		// A device-local buffer is filled only through UploadBufferViaStaging
 		// (the static upload), so it is always a transfer destination.
 		if (HasUsage(desc.Usage, BufferUsage::TransferDst) || !desc.HostVisible)
@@ -1797,20 +1817,21 @@ namespace hearth::rhi {
 		VulkanImage2D* texture = nullptr;
 		// The RENDER TARGET path - a colour or depth attachment in the
 		// requested format, sampled back by the passes that read it.
-		if (desc.Cube || (desc.RenderTarget && desc.MipLevels > 1))
+		const bool colourTarget = HasUsage(desc.Usage, TextureUsage::ColorTarget);
+		const bool depthTarget = HasUsage(desc.Usage, TextureUsage::DepthTarget);
+		HEARTH_ASSERT(!(colourTarget && depthTarget), "a render target is colour or depth, not both");
+		HEARTH_ASSERT(!depthTarget || desc.PixelFormat == Format::D32_SFLOAT, "a depth target is D32_SFLOAT");
+		HEARTH_ASSERT(desc.ArrayLayers >= 1, "a texture has at least one layer");
+		if (desc.Cube || desc.ArrayLayers > 1 || HasUsage(desc.Usage, TextureUsage::Storage) || ((colourTarget || depthTarget) && desc.MipLevels > 1))
 		{
-			// The layered path: any colour format, created sampled, written
-			// a subresource at a time.
-			HEARTH_ASSERT(!desc.DepthTarget, "a cube or a mip-chained target is a colour texture");
+			// The layered path: created sampled, written a subresource at a
+			// time.
 			HEARTH_ASSERT(!initialData, "a layered texture's levels are written with SetTextureSubresource");
-			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), desc.MipLevels, desc.Cube, desc.RenderTarget);
+			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), desc.MipLevels, desc.Layers(), desc.Cube, desc.Usage);
 		}
-		else if (desc.RenderTarget || desc.DepthTarget)
+		else if (colourTarget || depthTarget)
 		{
-			HEARTH_ASSERT(!(desc.RenderTarget && desc.DepthTarget), "a render target is colour or depth, not both");
-			HEARTH_ASSERT(!desc.DepthTarget || desc.PixelFormat == Format::D32_SFLOAT, "a depth target is D32_SFLOAT");
-			HEARTH_ASSERT(desc.MipLevels == 1, "render targets are single-level");
-			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), desc.DepthTarget);
+			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), depthTarget);
 		}
 		else if (desc.MipLevels == 1)
 		{
@@ -1842,7 +1863,7 @@ namespace hearth::rhi {
 		// maxLod-0 sampler would defeat the mip chain).
 		// A depth target keeps the nearest sampler its constructor wrote
 		// (depth is never filtered).
-		if (desc.MipLevels == 1 && !desc.DepthTarget)
+		if (desc.MipLevels == 1 && !depthTarget)
 		{
 			WriteTextureDescriptor(texture->GetBindlessIndex(), texture->GetImageView(),
 				desc.Sampler == SamplerKind::Nearest ? m_FixedSamplerNearest : m_FixedSamplerLinear,
@@ -1963,11 +1984,20 @@ namespace hearth::rhi {
 		if (!parentEntry || !parentEntry->Owned)
 			return {};
 		VulkanImage2D& image = *parentEntry->Owned;
-		const bool cube = desc.Dimension == TextureDimension::Cube;
+		bool shapeOk = false;
+		switch (desc.Dimension)
+		{
+		case TextureDimension::Texture2D: shapeOk = desc.LayerCount == 1; break;
+		case TextureDimension::Texture2DArray: shapeOk = true; break;
+		case TextureDimension::Cube: shapeOk = image.IsCube() && desc.BaseLayer % 6 == 0 && desc.LayerCount == 6; break;
+		case TextureDimension::CubeArray:
+			shapeOk = image.IsCube() && desc.BaseLayer % 6 == 0 && desc.LayerCount % 6 == 0 && m_Vulkan.IsImageCubeArraySupported();
+			break;
+		}
 		const bool inRange = desc.MipCount >= 1 && desc.BaseMip + desc.MipCount <= image.GetMipLevels() && desc.LayerCount >= 1
-			&& desc.BaseLayer + desc.LayerCount <= image.GetLayers() && (!cube || (image.IsCube() && desc.BaseLayer == 0 && desc.LayerCount == 6))
-			&& (cube || desc.LayerCount == 1);
-		HEARTH_ASSERT(inRange, "a view's mips and layers lie inside its texture (a cube view is all six faces, a 2D view one)");
+			&& desc.BaseLayer + desc.LayerCount <= image.GetLayers() && shapeOk;
+		HEARTH_ASSERT(inRange, "a view's mips and layers lie inside its texture (a cube view is six faces of a cube from a multiple of six, a cube "
+							   "array's a multiple of six, a 2D view one layer)");
 		if (!inRange)
 			return {};
 
@@ -1979,14 +2009,14 @@ namespace hearth::rhi {
 		VkImageViewCreateInfo viewInfo{};
 		viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
 		viewInfo.image = image.GetImage();
-		viewInfo.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+		viewInfo.viewType = ToVkImageViewType(desc.Dimension);
 		viewInfo.format = image.GetFormat();
 		viewInfo.subresourceRange = view->Range;
 		VulkanCheckResult(vkCreateImageView(m_Vulkan.GetDevice(), &viewInfo, nullptr, &view->View), "vkCreateImageView", __FILE__, __LINE__);
 		m_Vulkan.SetObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)view->View, debugName ? debugName : "Texture View");
 		// A cube view is sampled through the shaders' samplerCube alias of
 		// the bindless binding, a 2D one through sampler2D.
-		view->Cube = cube;
+		view->Dimension = desc.Dimension;
 		view->BindlessIndex = AllocateBindlessTextureIndex();
 		WriteTextureDescriptor(view->BindlessIndex, view->View, image.GetSampler(),
 			image.IsDepth() ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -2042,7 +2072,7 @@ namespace hearth::rhi {
 	bool VulkanRhiDevice::ResolveTexture(const ResourceSlot& slot, const ResourceBinding& binding, uint32_t& value, std::string& error)
 	{
 		uint32_t index = ~0u;
-		bool cube = false;
+		TextureDimension dimension = TextureDimension::Texture2D;
 		bool depth = false;
 		{
 			std::shared_lock lock(m_Textures.Mutex);
@@ -2055,12 +2085,12 @@ namespace hearth::rhi {
 			index = entry->GetBindlessIndex();
 			if (entry->Owned)
 			{
-				cube = entry->Owned->IsCube();
+				dimension = entry->Owned->GetViewDimension();
 				depth = entry->Owned->IsDepth();
 			}
 			else if (entry->View)
 			{
-				cube = entry->View->Cube;
+				dimension = entry->View->Dimension;
 				depth = entry->View->Parent->IsDepth();
 			}
 		}
@@ -2071,14 +2101,10 @@ namespace hearth::rhi {
 		}
 		// A set entry is checked as a plain texture.
 		const ResourceKind kind = slot.Kind == ResourceKind::TextureSet ? ResourceKind::Texture : slot.Kind;
-		if (slot.Kind != ResourceKind::TextureSet || IsValid(binding.Texture))
+		if (slot.Kind != ResourceKind::TextureSet && dimension != slot.Dimension)
 		{
-			const bool wantCube = slot.Dimension == TextureDimension::Cube;
-			if (slot.Kind != ResourceKind::TextureSet && cube != wantCube)
-			{
-				error = wantCube ? "a 2D texture on a cube slot" : "a cube on a 2D slot";
-				return false;
-			}
+			error = std::string("a ") + DimensionName(dimension) + " texture on a " + DimensionName(slot.Dimension) + " slot";
+			return false;
 		}
 		if (depth && kind == ResourceKind::Texture)
 		{
@@ -2165,6 +2191,190 @@ namespace hearth::rhi {
 		return PackedTextureIndex(texture, sampler);
 	}
 
+	namespace {
+		uint32_t TexelBytes(VkFormat format)
+		{
+			switch (format)
+			{
+			case VK_FORMAT_R8_UNORM: return 1;
+			case VK_FORMAT_R16G16B16A16_SFLOAT:
+			case VK_FORMAT_R32G32_SFLOAT: return 8;
+			case VK_FORMAT_R32G32B32_SFLOAT: return 12;
+			case VK_FORMAT_R32G32B32A32_SFLOAT: return 16;
+			default: return 4; // the 8-bit RGBA/BGRA formats, RG16, R32, D32
+			}
+		}
+	} // namespace
+
+	bool VulkanRhiDevice::BeginRead(uint64_t size, PendingRead& read)
+	{
+		HEARTH_ASSERT(m_Vulkan.IsGameThread(), "a readback starts on the loop thread");
+		VkBufferCreateInfo bufferInfo{};
+		bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+		bufferInfo.size = std::max<uint64_t>(size, 4);
+		bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		VmaAllocationCreateInfo allocInfo{};
+		allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+		allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+		if (vmaCreateBuffer(m_Vulkan.GetAllocator(), &bufferInfo, &allocInfo, &read.Staging, &read.StagingAllocation, nullptr) != VK_SUCCESS)
+			return false;
+		read.Size = size;
+		read.Commands = m_Vulkan.BeginOneOff();
+		return true;
+	}
+
+	void VulkanRhiDevice::ReadTextureAsync(TextureHandle texture, TextureState current, TextureReadCallback done)
+	{
+		CopyTarget source;
+		if (!GetCopyTarget(texture, source) || (source.Dimension != TextureDimension::Texture2D && source.Dimension != TextureDimension::Cube
+													&& source.Dimension != TextureDimension::Texture2DArray && source.Dimension != TextureDimension::CubeArray))
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReadTextureAsync: not a live texture - refused");
+			done(false, {}, 0, 0);
+			return;
+		}
+		// A texture reads its first layer; a view must be a 2D one.
+		bool isView = false;
+		{
+			std::shared_lock lock(m_Textures.Mutex);
+			const VulkanTextureEntry* entry = m_Textures.GetNoLock(texture);
+			isView = entry && entry->View;
+		}
+		if (isView && source.Dimension != TextureDimension::Texture2D)
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReadTextureAsync: a {} view is read through a 2D view of one layer - refused", DimensionName(source.Dimension));
+			done(false, {}, 0, 0);
+			return;
+		}
+		PendingRead read;
+		const uint64_t size = (uint64_t)source.Width * source.Height * TexelBytes(source.Format);
+		if (!BeginRead(size, read))
+		{
+			done(false, {}, 0, 0);
+			return;
+		}
+		read.Width = source.Width;
+		read.Height = source.Height;
+		read.TextureDone = std::move(done);
+		const VkImageSubresourceRange range = { source.Aspect, source.BaseMip, 1, source.BaseLayer, 1 };
+		const auto barrier = [&](VkImageLayout fromLayout, VkPipelineStageFlags2 fromStage, VkAccessFlags2 fromAccess, VkImageLayout toLayout,
+								 VkPipelineStageFlags2 toStage, VkAccessFlags2 toAccess) {
+			VkImageMemoryBarrier2 b{};
+			b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+			b.srcStageMask = fromStage;
+			b.srcAccessMask = fromAccess;
+			b.dstStageMask = toStage;
+			b.dstAccessMask = toAccess;
+			b.oldLayout = fromLayout;
+			b.newLayout = toLayout;
+			b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			b.image = source.Image;
+			b.subresourceRange = range;
+			VkDependencyInfo dependency{};
+			dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+			dependency.imageMemoryBarrierCount = 1;
+			dependency.pImageMemoryBarriers = &b;
+			vkCmdPipelineBarrier2(read.Commands, &dependency);
+		};
+		// Everything submitted before writes the texture first (ALL_COMMANDS
+		// in, back to the state's own stages out).
+		barrier(ToVkLayout(current), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+		VkBufferImageCopy region{};
+		region.imageSubresource = { source.Aspect, source.BaseMip, source.BaseLayer, 1 };
+		region.imageExtent = { source.Width, source.Height, 1 };
+		vkCmdCopyImageToBuffer(read.Commands, source.Image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, read.Staging, 1, &region);
+		barrier(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_NONE, ToVkLayout(current), ToVkStageMask(current),
+			ToVkAccessMask(current));
+		read.Value = m_Vulkan.SubmitOneOff(read.Commands);
+		m_PendingReads.push_back(std::move(read));
+	}
+
+	void VulkanRhiDevice::ReadBufferAsync(BufferHandle buffer, uint64_t offset, uint64_t size, BufferReadCallback done)
+	{
+		const VkBuffer source = GetBufferHandle(buffer);
+		const VulkanBuffer* entry = m_Buffers.Get(buffer);
+		if (source == VK_NULL_HANDLE || size == 0 || !entry || (entry->GetUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0)
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReadBufferAsync: not a live buffer made with BufferUsage::TransferSrc, or nothing to read - refused");
+			done(false, {});
+			return;
+		}
+		PendingRead read;
+		if (!BeginRead(size, read))
+		{
+			done(false, {});
+			return;
+		}
+		read.BufferDone = std::move(done);
+		VkMemoryBarrier2 before{};
+		before.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+		before.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+		before.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+		before.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+		before.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+		VkDependencyInfo dependency{};
+		dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		dependency.memoryBarrierCount = 1;
+		dependency.pMemoryBarriers = &before;
+		vkCmdPipelineBarrier2(read.Commands, &dependency);
+		VkBufferCopy region{ offset, 0, size };
+		vkCmdCopyBuffer(read.Commands, source, read.Staging, 1, &region);
+		read.Value = m_Vulkan.SubmitOneOff(read.Commands);
+		m_PendingReads.push_back(std::move(read));
+	}
+
+	void VulkanRhiDevice::Poll()
+	{
+		FinishPendingReads(false);
+	}
+
+	void VulkanRhiDevice::FinishPendingReads(bool shutdown)
+	{
+		if (m_PendingReads.empty())
+			return;
+		const uint64_t completed = m_Vulkan.GetCompletedTimelineValue();
+		// Moved out first: a callback may start another read.
+		std::vector<PendingRead> done;
+		for (auto it = m_PendingReads.begin(); it != m_PendingReads.end();)
+		{
+			if (shutdown || it->Value <= completed)
+			{
+				done.push_back(std::move(*it));
+				it = m_PendingReads.erase(it);
+			}
+			else
+			{
+				++it;
+			}
+		}
+		for (PendingRead& read : done)
+		{
+			// At shutdown nothing is delivered: the program is going.
+			std::vector<uint8_t> bytes;
+			const bool ok = !shutdown && read.Value <= completed;
+			if (ok)
+			{
+				vmaInvalidateAllocation(m_Vulkan.GetAllocator(), read.StagingAllocation, 0, VK_WHOLE_SIZE);
+				void* mapped = nullptr;
+				if (vmaMapMemory(m_Vulkan.GetAllocator(), read.StagingAllocation, &mapped) == VK_SUCCESS)
+				{
+					bytes.assign(static_cast<const uint8_t*>(mapped), static_cast<const uint8_t*>(mapped) + read.Size);
+					vmaUnmapMemory(m_Vulkan.GetAllocator(), read.StagingAllocation);
+				}
+			}
+			m_Vulkan.FreeOneOff(read.Commands);
+			vmaDestroyBuffer(m_Vulkan.GetAllocator(), read.Staging, read.StagingAllocation);
+			if (shutdown)
+				continue;
+			const bool delivered = ok && bytes.size() == read.Size;
+			if (read.TextureDone)
+				read.TextureDone(delivered, std::move(bytes), read.Width, read.Height);
+			else if (read.BufferDone)
+				read.BufferDone(delivered, std::move(bytes));
+		}
+	}
+
 	DeviceLimits VulkanRhiDevice::GetLimits() const
 	{
 		DeviceLimits limits;
@@ -2175,6 +2385,28 @@ namespace hearth::rhi {
 		vkGetPhysicalDeviceProperties(const_cast<VulkanDevice&>(m_Vulkan).GetPhysicalDevice(), &properties);
 		limits.PushConstantBytes = properties.limits.maxPushConstantsSize;
 		return limits;
+	}
+
+	bool VulkanRhiDevice::SupportsFormat(Format format, TextureUsage usage) const
+	{
+		const VkFormat vkFormat = ToVkFormat(format);
+		if (vkFormat == VK_FORMAT_UNDEFINED)
+			return false;
+		VkFormatProperties properties;
+		vkGetPhysicalDeviceFormatProperties(const_cast<VulkanDevice&>(m_Vulkan).GetPhysicalDevice(), vkFormat, &properties);
+		const VkFormatFeatureFlags features = properties.optimalTilingFeatures;
+		const struct { TextureUsage Use; VkFormatFeatureFlags Needs; } kNeeds[] = {
+			{ TextureUsage::Sampled, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT },
+			{ TextureUsage::ColorTarget, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT },
+			{ TextureUsage::DepthTarget, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT },
+			{ TextureUsage::CopySrc, VK_FORMAT_FEATURE_TRANSFER_SRC_BIT },
+			{ TextureUsage::CopyDst, VK_FORMAT_FEATURE_TRANSFER_DST_BIT },
+			{ TextureUsage::Storage, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT },
+		};
+		for (const auto& need : kNeeds)
+			if (HasUsage(usage, need.Use) && (features & need.Needs) != need.Needs)
+				return false;
+		return true;
 	}
 
 	// ---- Sampler / Shader / Pipeline ----------------------------------------------
@@ -2211,8 +2443,9 @@ namespace hearth::rhi {
 		return handle;
 	}
 
-	Device::ShaderReloadResult VulkanRhiDevice::ReloadShader(std::string_view name, std::span<const uint32_t> spirv)
+	Device::ShaderReloadResult VulkanRhiDevice::ReloadShader(std::string_view name, const ShaderDesc& desc)
 	{
+		const std::span<const uint32_t> spirv = desc.Spirv;
 		HEARTH_ASSERT(m_Initialized, "RHI shader reloaded before the device");
 		ShaderReloadResult result;
 		const std::vector<uint32_t> code(spirv.begin(), spirv.end());
@@ -2770,6 +3003,33 @@ namespace hearth::rhi {
 				return entry->View->View;
 		}
 		return VK_NULL_HANDLE;
+	}
+
+	bool VulkanRhiDevice::GetCopyTarget(TextureHandle handle, CopyTarget& target) const
+	{
+		std::shared_lock lock(m_Textures.Mutex);
+		const VulkanTextureEntry* entry = m_Textures.GetNoLock(handle);
+		if (!entry || (!entry->Owned && !entry->View))
+			return false;
+		const VulkanImage2D& image = entry->Owned ? *entry->Owned : *entry->View->Parent;
+		target.Image = image.GetImage();
+		target.Aspect = image.IsDepth() ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+		target.Format = image.GetFormat();
+		if (entry->View)
+		{
+			target.BaseMip = entry->View->Range.baseMipLevel;
+			target.BaseLayer = entry->View->Range.baseArrayLayer;
+			target.Width = entry->View->Width;
+			target.Height = entry->View->Height;
+			target.Dimension = entry->View->Dimension;
+		}
+		else
+		{
+			target.Width = image.GetWidth();
+			target.Height = image.GetHeight();
+			target.Dimension = image.GetViewDimension();
+		}
+		return true;
 	}
 
 	VkExtent2D VulkanRhiDevice::GetTextureSize(TextureHandle handle) const

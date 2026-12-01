@@ -178,6 +178,23 @@ graph.Execute(device, list);
   bindless textures' binding). The render graph tracks a view apart from
   its texture: a pass that writes through a view hands it back through the
   same view.
+- **Textures are made for what they say** (`TextureDesc::Usage`: sampled,
+  colour or depth target, copy source or destination, storage), and may be
+  arrays of layers or of cubes (`ArrayLayers`), sampled as one slot.
+  `SupportsFormat` says which formats a device can make for a use (on
+  WebGPU, `R16G16_UNORM` needs the adapter's texture-formats-tier1, which
+  the device asks for when offered).
+- **Copies and readbacks on both devices.** `CommandList::CopyTexture`
+  copies a region of a texture's layers (WebGPU draws a depth copy of less
+  than a whole subresource); `Device::ReadTextureAsync` and
+  `ReadBufferAsync` hand back texels or bytes later - on Vulkan at the
+  `Poll` the program makes each frame once the GPU is done, on WebGPU from
+  the browser.
+- **WebGPU records what Vulkan does:** labels as debug groups, timed labels
+  through pass timestamps (with `timestamp-query`) into the same
+  `GpuTimingSink`, depth clear values, line-fill pipelines (as a line list
+  of each triangle's edges), and `ReloadShader` with WGSL, rebuilding every
+  pipeline behind its handle.
 - **Nothing is destroyed while a frame may use it.** A destroyed object
   goes to the retire queue and is freed once its frame slot has been
   reset; a bindless index is reused only after every slot has seen it

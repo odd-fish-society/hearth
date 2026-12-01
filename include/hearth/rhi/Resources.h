@@ -35,13 +35,28 @@
 
 namespace hearth::rhi {
 
-	// How a texture is seen: one 2D level range of one layer, or a cube (six
-	// layers).
+	// How a texture is seen: one 2D level range of one layer, a cube (six
+	// layers), an array of 2D layers, or an array of cubes (six layers each,
+	// +X -X +Y -Y +Z -Z per cube).
 	enum class TextureDimension : uint8_t
 	{
 		Texture2D,
 		Cube,
+		Texture2DArray,
+		CubeArray,
 	};
+
+	inline const char* DimensionName(TextureDimension dimension)
+	{
+		switch (dimension)
+		{
+		case TextureDimension::Texture2D: return "2D";
+		case TextureDimension::Cube: return "cube";
+		case TextureDimension::Texture2DArray: return "2D array";
+		case TextureDimension::CubeArray: return "cube array";
+		}
+		return "?";
+	}
 
 	enum class ResourceKind : uint8_t
 	{

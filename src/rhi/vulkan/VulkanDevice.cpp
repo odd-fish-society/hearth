@@ -612,12 +612,15 @@ namespace hearth::rhi {
 		vkGetPhysicalDeviceFeatures(m_PhysicalDevice, &supportedFeatures);
 		m_SamplerAnisotropySupported = supportedFeatures.samplerAnisotropy == VK_TRUE;
 		m_FillModeNonSolidSupported = supportedFeatures.fillModeNonSolid == VK_TRUE;
+		// Cube arrays (one binding for many probes) likewise.
+		m_ImageCubeArraySupported = supportedFeatures.imageCubeArray == VK_TRUE;
 
 		VkPhysicalDeviceFeatures2 features2{};
 		features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
 		features2.pNext = &vulkan12Features;
 		features2.features.samplerAnisotropy = m_SamplerAnisotropySupported ? VK_TRUE : VK_FALSE;
 		features2.features.fillModeNonSolid = m_FillModeNonSolidSupported ? VK_TRUE : VK_FALSE;
+		features2.features.imageCubeArray = m_ImageCubeArraySupported ? VK_TRUE : VK_FALSE;
 
 		// The Offscreen mode omits the swapchain extension (no
 		// surface).
@@ -962,6 +965,53 @@ namespace hearth::rhi {
 		m_UploadBatch.SubmittedValue = signalValue;
 		m_UploadBatch.Buffer = VK_NULL_HANDLE;
 		m_UploadBatch.Dirty = false;
+	}
+
+	VkCommandBuffer VulkanDevice::BeginOneOff()
+	{
+		AssertGameThread("BeginOneOff");
+		VkCommandBufferAllocateInfo allocInfo{};
+		allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+		allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+		allocInfo.commandPool = m_TransientCommandPool;
+		allocInfo.commandBufferCount = 1;
+		VkCommandBuffer commandBuffer;
+		VK_CHECK(vkAllocateCommandBuffers(m_Device, &allocInfo, &commandBuffer));
+		VkCommandBufferBeginInfo beginInfo{};
+		beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+		beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+		VK_CHECK(vkBeginCommandBuffer(commandBuffer, &beginInfo));
+		return commandBuffer;
+	}
+
+	uint64_t VulkanDevice::SubmitOneOff(VkCommandBuffer commandBuffer)
+	{
+		AssertGameThread("SubmitOneOff");
+		VK_CHECK(vkEndCommandBuffer(commandBuffer));
+		uint64_t signalValue = 0;
+		VkTimelineSemaphoreSubmitInfo timelineInfo{};
+		timelineInfo.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+		timelineInfo.signalSemaphoreValueCount = 1;
+		timelineInfo.pSignalSemaphoreValues = &signalValue;
+		VkSubmitInfo submitInfo{};
+		submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+		submitInfo.pNext = &timelineInfo;
+		submitInfo.commandBufferCount = 1;
+		submitInfo.pCommandBuffers = &commandBuffer;
+		submitInfo.signalSemaphoreCount = 1;
+		submitInfo.pSignalSemaphores = &m_TimelineSemaphore;
+		// Allocated inside the queue lock with the submit, as every
+		// timeline submit is (values execute in allocation order).
+		std::lock_guard lock(m_QueueMutex);
+		signalValue = AllocateTimelineValue();
+		VK_CHECK(vkQueueSubmit(m_GraphicsQueue, 1, &submitInfo, VK_NULL_HANDLE));
+		return signalValue;
+	}
+
+	void VulkanDevice::FreeOneOff(VkCommandBuffer commandBuffer)
+	{
+		AssertGameThread("FreeOneOff");
+		vkFreeCommandBuffers(m_Device, m_TransientCommandPool, 1, &commandBuffer);
 	}
 
 	bool VulkanDevice::BatchRetireStaging(VkBuffer buffer, VmaAllocation allocation)

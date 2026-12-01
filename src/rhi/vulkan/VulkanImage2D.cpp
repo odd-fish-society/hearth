@@ -68,25 +68,36 @@ namespace hearth::rhi {
 		AcquireBindlessSlot();
 	}
 
-	VulkanImage2D::VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, uint32_t mipCount, bool cube, bool renderTarget)
+	VulkanImage2D::VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, uint32_t mipCount, uint32_t layers, bool cube,
+		TextureUsage usage)
 		: m_RhiDevice(&rhiDevice)
 	{
 		HEARTH_ZONE_FUNCTION();
 		HEARTH_ASSERT(!cube || width == height, "a cube's faces are square");
+		HEARTH_ASSERT(!cube || (layers >= 6 && layers % 6 == 0), "a cube array's layers are six per cube");
 		m_Width = width;
 		m_Height = height;
 		m_MipLevels = std::max(mipCount, 1u);
-		m_Layers = cube ? 6 : 1;
+		m_Layers = std::max(layers, 1u);
 		m_Cube = cube;
+		m_Depth = HasUsage(usage, TextureUsage::DepthTarget);
 		m_Format = format;
+		m_ViewDimension = cube ? (m_Layers > 6 ? TextureDimension::CubeArray : TextureDimension::Cube)
+			: (m_Layers > 1 ? TextureDimension::Texture2DArray : TextureDimension::Texture2D);
+		HEARTH_ASSERT(!(cube && m_Depth), "a cube is a colour texture");
 
 		VulkanDevice& device = *m_RhiDevice->GetVulkan();
+		HEARTH_ASSERT(m_ViewDimension != TextureDimension::CubeArray || device.IsImageCubeArraySupported(), "cube arrays need the imageCubeArray feature");
 		VkFormatProperties formatProperties;
 		vkGetPhysicalDeviceFormatProperties(device.GetPhysicalDevice(), m_Format, &formatProperties);
-		HEARTH_ASSERT(formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
-			"a layered image's format cannot be linearly filtered on this GPU");
-		HEARTH_ASSERT(!renderTarget || (formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT),
+		HEARTH_ASSERT(m_Depth || (formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT),
+			"a layered colour image's format cannot be linearly filtered on this GPU");
+		HEARTH_ASSERT(!HasUsage(usage, TextureUsage::ColorTarget) || (formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT),
 			"a layered render target's format is not a colour attachment format on this GPU");
+		HEARTH_ASSERT(!m_Depth || (formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT),
+			"a layered depth target's format is not a depth attachment format on this GPU");
+		HEARTH_ASSERT(!HasUsage(usage, TextureUsage::Storage) || (formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT),
+			"a storage image's format is not a storage format on this GPU");
 
 		VkImageCreateInfo imageCreateInfo{};
 		imageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -98,8 +109,12 @@ namespace hearth::rhi {
 		imageCreateInfo.arrayLayers = m_Layers;
 		imageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
 		imageCreateInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-		imageCreateInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-			| (renderTarget ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0);
+		// Sampled always (the bindless entry); uploads land through a copy.
+		imageCreateInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+			| (HasUsage(usage, TextureUsage::CopySrc) ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0)
+			| (HasUsage(usage, TextureUsage::ColorTarget) ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0)
+			| (m_Depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0)
+			| (HasUsage(usage, TextureUsage::Storage) ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
 		imageCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 		imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 		VmaAllocationCreateInfo allocCreateInfo{};
@@ -107,20 +122,21 @@ namespace hearth::rhi {
 		VK_CHECK(vmaCreateImage(device.GetAllocator(), &imageCreateInfo, &allocCreateInfo, &m_Image, &m_Allocation, nullptr));
 		device.SetObjectName(VK_OBJECT_TYPE_IMAGE, (uint64_t)m_Image, cube ? "Cube Image" : "Layered Image");
 
+		const VkImageAspectFlags aspect = m_Depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
 		VkImageViewCreateInfo viewCreateInfo{};
 		viewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
 		viewCreateInfo.image = m_Image;
-		viewCreateInfo.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+		viewCreateInfo.viewType = ToVkImageViewType(m_ViewDimension);
 		viewCreateInfo.format = m_Format;
-		viewCreateInfo.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, m_MipLevels, 0, m_Layers };
+		viewCreateInfo.subresourceRange = { aspect, 0, m_MipLevels, 0, m_Layers };
 		VK_CHECK(vkCreateImageView(device.GetDevice(), &viewCreateInfo, nullptr, &m_ImageView));
 		device.SetObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)m_ImageView, cube ? "Cube Image View" : "Layered Image View");
 
 		VkSamplerCreateInfo samplerCreateInfo{};
 		samplerCreateInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-		samplerCreateInfo.magFilter = VK_FILTER_LINEAR;
-		samplerCreateInfo.minFilter = VK_FILTER_LINEAR;
-		samplerCreateInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+		samplerCreateInfo.magFilter = m_Depth ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+		samplerCreateInfo.minFilter = m_Depth ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+		samplerCreateInfo.mipmapMode = m_Depth ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
 		samplerCreateInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 		samplerCreateInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 		samplerCreateInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -144,7 +160,7 @@ namespace hearth::rhi {
 		toShaderRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 		toShaderRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 		toShaderRead.image = m_Image;
-		toShaderRead.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, m_MipLevels, 0, m_Layers };
+		toShaderRead.subresourceRange = { aspect, 0, m_MipLevels, 0, m_Layers };
 		VkDependencyInfo dependency{};
 		dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
 		dependency.imageMemoryBarrierCount = 1;
@@ -246,8 +262,9 @@ namespace hearth::rhi {
 		imageCreateInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
 		// SAMPLED: the lighting/post passes read the target back through the
 		// bindless set. TRANSFER_SRC: a render target can be read back (the
-		// tool flavour's offscreen UI capture).
-		imageCreateInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+		// tool flavour's offscreen UI capture). TRANSFER_DST: a copy lands
+		// in it (CopyTexture).
+		imageCreateInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
 			| (depthTarget ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
 		imageCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 		imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;

@@ -12,6 +12,7 @@
 #include "hearth/rhi/Resources.h"
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,6 +32,7 @@ namespace hearth::rhi {
 		Index       = 1 << 1,
 		Storage     = 1 << 2,
 		TransferDst = 1 << 3,
+		TransferSrc = 1 << 4, // a copy's source, a readback (ReadBufferAsync)
 	};
 	constexpr BufferUsage operator|(BufferUsage a, BufferUsage b) { return (BufferUsage)((uint8_t)a | (uint8_t)b); }
 	constexpr bool HasUsage(BufferUsage set, BufferUsage flag) { return ((uint8_t)set & (uint8_t)flag) != 0; }
@@ -42,30 +44,51 @@ namespace hearth::rhi {
 		BufferUsage Usage = BufferUsage::None; // must be set (CreateBuffer asserts)
 	};
 
+	// What a texture is made for: exactly these uses (the default suits a
+	// texture filled from the CPU and sampled).
+	enum class TextureUsage : uint8_t
+	{
+		None        = 0,
+		Sampled     = 1 << 0,
+		ColorTarget = 1 << 1, // a colour attachment
+		DepthTarget = 1 << 2, // a depth attachment (D32_SFLOAT)
+		CopySrc     = 1 << 3, // CopyTexture's source, a readback
+		CopyDst     = 1 << 4, // CopyTexture's destination, an upload
+		Storage     = 1 << 5, // a compute shader's storage image
+	};
+	constexpr TextureUsage operator|(TextureUsage a, TextureUsage b) { return (TextureUsage)((uint8_t)a | (uint8_t)b); }
+	constexpr TextureUsage& operator|=(TextureUsage& a, TextureUsage b) { return a = a | b; }
+	constexpr bool HasUsage(TextureUsage set, TextureUsage flag) { return ((uint8_t)set & (uint8_t)flag) != 0; }
+
 	struct TextureDesc
 	{
 		uint32_t Width = 1;
 		uint32_t Height = 1;
 		uint32_t MipLevels = 1;
 		Format   PixelFormat = Format::R8G8B8A8_UNORM;
-		bool     RenderTarget = false; // colour-attachment usage
-		bool     DepthTarget = false;  // depth-attachment usage
+		TextureUsage Usage = TextureUsage::Sampled | TextureUsage::CopySrc | TextureUsage::CopyDst;
+		// More than one: an array of that many layers (or, with Cube, of
+		// that many cubes).
+		uint32_t ArrayLayers = 1;
 		// A cube: six square layers, +X -X +Y -Y +Z -Z, sampled as one
-		// cube (colour formats only). A cube, and a render target with more
-		// than one mip, is created in the sampled state, its contents
-		// undefined until written (SetTextureSubresource, or a pass
-		// rendering into a view of it); its default view is the cube, or
-		// every mip.
+		// cube (colour formats only). A cube, an array, and a colour target
+		// with more than one mip, is created in the sampled state, its
+		// contents undefined until written (SetTextureSubresource, a copy,
+		// or a pass rendering into a view of it); its default view is the
+		// whole texture (a cube, a cube array, a 2D array) with every mip.
 		bool     Cube = false;
 		SamplerKind Sampler = SamplerKind::Linear;
+
+		// Layers in all (a cube's six faces each).
+		uint32_t Layers() const { return ArrayLayers * (Cube ? 6u : 1u); }
 
 		// The TransientTexturePool's key-hit comparison (a changed desc
 		// recreates the texture) - plain fieldwise equality.
 		bool operator==(const TextureDesc& other) const
 		{
 			return Width == other.Width && Height == other.Height && MipLevels == other.MipLevels &&
-				PixelFormat == other.PixelFormat && RenderTarget == other.RenderTarget &&
-				DepthTarget == other.DepthTarget && Cube == other.Cube && Sampler == other.Sampler;
+				PixelFormat == other.PixelFormat && Usage == other.Usage && ArrayLayers == other.ArrayLayers &&
+				Cube == other.Cube && Sampler == other.Sampler;
 		}
 		bool operator!=(const TextureDesc& other) const { return !(*this == other); }
 	};
@@ -73,7 +96,8 @@ namespace hearth::rhi {
 	// A part of a texture seen as a texture of its own (CreateTextureView):
 	// mips [BaseMip, BaseMip + MipCount) of layers [BaseLayer, BaseLayer +
 	// LayerCount). A colour attachment is one mip of one layer; a sampled
-	// cube is six layers.
+	// cube is six layers (of a cube or cube array, at a multiple of six); a
+	// cube array a multiple of six; a 2D array any number.
 	struct TextureViewDesc
 	{
 		uint32_t BaseMip = 0;
@@ -165,6 +189,11 @@ namespace hearth::rhi {
 		const ShaderIdentity* Identity = nullptr;
 	};
 
+	// A readback's result: the texels in tightly packed rows of the
+	// texture's format (or the buffer's bytes), or ok = false.
+	using TextureReadCallback = std::function<void(bool ok, std::vector<uint8_t> pixels, uint32_t width, uint32_t height)>;
+	using BufferReadCallback = std::function<void(bool ok, std::vector<uint8_t> bytes)>;
+
 	class Device
 	{
 	public:
@@ -225,6 +254,10 @@ namespace hearth::rhi {
 		virtual uint32_t ResourceSetEntry(TextureHandle texture, SamplerHandle sampler, uint32_t position) = 0;
 
 		virtual DeviceLimits GetLimits() const = 0;
+		// Whether a texture of `format` can be made for every use in
+		// `usage` (WebGPU's R16G16_UNORM needs the adapter's
+		// texture-formats-tier1, which the device asks for when offered).
+		virtual bool SupportsFormat(Format format, TextureUsage usage) const = 0;
 
 		virtual SamplerHandle CreateSampler(const SamplerDesc& desc, const char* debugName) = 0;
 		virtual void DestroySampler(SamplerHandle handle) = 0;
@@ -240,10 +273,12 @@ namespace hearth::rhi {
 
 		// Every live shader created with
 		// `name` as its debug name (its source file name, "post.frag") takes
-		// `spirv` in place, and every cached pipeline baking one is rebuilt
-		// in place - every shader and pipeline handle stays valid. Identical
-		// SPIR-V is a no-op; a changed push-constant block or sampler binding
-		// is refused (the CPU side would have to change with it). Callers
+		// the new code in place - the SPIR-V on Vulkan, the WGSL on WebGPU -
+		// and every pipeline baking one is rebuilt in place: every shader and
+		// pipeline handle stays valid. Identical code is a no-op. Vulkan
+		// refuses a changed push-constant block or sampler binding (the CPU
+		// side would have to change with it); WebGPU checks no layout, so a
+		// pipeline that no longer builds keeps its old one, logged. Callers
 		// hold the renderer idle (the hot-reload park).
 		struct ShaderReloadResult
 		{
@@ -252,7 +287,7 @@ namespace hearth::rhi {
 			uint32_t Pipelines = 0; // rebuilt
 			std::string Refusal;    // why nothing changed ("" = not refused)
 		};
-		virtual ShaderReloadResult ReloadShader(std::string_view name, std::span<const uint32_t> spirv) = 0;
+		virtual ShaderReloadResult ReloadShader(std::string_view name, const ShaderDesc& code) = 0;
 
 		// Destroys + evicts every cached pipeline that references
 		// a shader from `source` (shader hot reload calls this
@@ -289,6 +324,23 @@ namespace hearth::rhi {
 			std::span<const TimelineWait> waits, std::span<const TimelineSignal> signals) = 0;
 
 		virtual void WaitIdle() = 0; // public use is dev-only; the device idles internally on shutdown
+
+		// Reads level 0 of a texture's first layer back - or, for a 2D view,
+		// the view's level of its layer (one face of a cube, one layer of an
+		// array) - after the work submitted so far, and calls `done` with it
+		// later (never inside the call): on Vulkan at the Poll after the GPU
+		// has finished the copy, on WebGPU once the browser has the bytes. A
+		// view of a cube or an array is refused (ok = false). `current` is
+		// the state the texture is in, and stays in (Vulkan's copy needs the
+		// layout; WebGPU ignores it). Loop thread only.
+		virtual void ReadTextureAsync(TextureHandle texture, TextureState current, TextureReadCallback done) = 0;
+		// The same for `size` bytes of a buffer (made with
+		// BufferUsage::TransferSrc) from `offset`.
+		virtual void ReadBufferAsync(BufferHandle buffer, uint64_t offset, uint64_t size, BufferReadCallback done) = 0;
+		// Delivers the readbacks the GPU has finished. The program calls it
+		// once a frame on the loop thread (a no-op on WebGPU, whose results
+		// arrive from the browser).
+		virtual void Poll() = 0;
 
 		virtual SwapchainHandle CreateSwapchain(void* window) = 0;
 		virtual void DestroySwapchain(SwapchainHandle handle) = 0;

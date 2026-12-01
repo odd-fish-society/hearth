@@ -38,7 +38,25 @@ namespace hearth::rhi {
 		TextureHandle Depth;               // invalid = no depth attachment
 		bool   DepthReadOnly = false;
 		bool   LoadColor = true;           // true = clear (the per-attachment values above)
-		bool   LoadDepth = true;
+		bool   LoadDepth = true;           // true = clear to DepthClearValue
+		// What a depth clear writes: 1 for a pass testing less-than, 0 for a
+		// reversed-depth one.
+		float  DepthClearValue = 1.0f;
+	};
+
+	// One texture-to-texture copy: `LayerCount` layers of one mip, a
+	// Width x Height rectangle (0: the source mip's whole size) from
+	// (SrcX, SrcY) of the source to (DstX, DstY) of the destination. Both
+	// textures share a format; the source is in TransferSrc, the
+	// destination in TransferDst.
+	struct TextureCopy
+	{
+		uint32_t SrcMip = 0, SrcLayer = 0;
+		uint32_t DstMip = 0, DstLayer = 0;
+		uint32_t LayerCount = 1;
+		uint32_t SrcX = 0, SrcY = 0;
+		uint32_t DstX = 0, DstY = 0;
+		uint32_t Width = 0, Height = 0;
 	};
 
 	class CommandList
@@ -96,6 +114,10 @@ namespace hearth::rhi {
 			uint32_t width, uint32_t height) = 0;
 		virtual void CopyTextureToBuffer(TextureHandle src, BufferHandle dst,
 			uint32_t width, uint32_t height) = 0;
+		// Outside BeginRendering. A depth copy of part of a subresource
+		// draws on WebGPU (which copies depth whole only); either way the
+		// destination holds the source's values.
+		virtual void CopyTexture(TextureHandle src, TextureHandle dst, const TextureCopy& copy) = 0;
 
 		// timed = false: a debug label only (RenderDoc/Nsight), no GPU
 		// timestamp pair - for fine-grained labels whose individual timing

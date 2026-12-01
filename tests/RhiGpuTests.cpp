@@ -10,6 +10,7 @@
 
 #include "hamr/test.h"
 
+#include "shaders/rhi_selftest_arrays.frag.h"
 #include "shaders/rhi_selftest_compare.frag.h"
 #include "shaders/rhi_selftest_cube.frag.h"
 #include "shaders/rhi_selftest_fill.comp.h"
@@ -17,6 +18,7 @@
 #include "shaders/rhi_selftest_resources.comp.h"
 #include "shaders/rhi_selftest_resources.frag.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <span>
 #include <vector>
@@ -196,13 +198,13 @@ namespace hearth::rhi_gpu_tests {
 		depthDesc.Width = kSize;
 		depthDesc.Height = kSize;
 		depthDesc.PixelFormat = Format::D32_SFLOAT;
-		depthDesc.DepthTarget = true;
+		depthDesc.Usage |= rhi::TextureUsage::DepthTarget;
 		const TextureHandle depth = device.CreateTexture(depthDesc, nullptr, 0, "compare depth");
 		TextureDesc colourDesc;
 		colourDesc.Width = kSize;
 		colourDesc.Height = kSize;
 		colourDesc.PixelFormat = Format::R8G8B8A8_UNORM;
-		colourDesc.RenderTarget = true;
+		colourDesc.Usage |= rhi::TextureUsage::ColorTarget;
 		const TextureHandle colour = device.CreateTexture(colourDesc, nullptr, 0, "compare results");
 
 		const SamplerHandle less = device.CreateSampler({ .Linear = false, .Repeat = false, .CompareEnable = true, .Compare = CompareOp::Less }, "less");
@@ -325,7 +327,7 @@ namespace hearth::rhi_gpu_tests {
 		cubeDesc.Height = kSize;
 		cubeDesc.MipLevels = 2;
 		cubeDesc.PixelFormat = Format::R16G16B16A16_SFLOAT;
-		cubeDesc.RenderTarget = true;
+		cubeDesc.Usage |= rhi::TextureUsage::ColorTarget;
 		cubeDesc.Cube = true;
 		const TextureHandle cube = device.CreateTexture(cubeDesc, nullptr, 0, "cube");
 		const float faces[6][4] = { { 1.0f, 0.25f, 0.0f, 1.0f }, {}, {}, {}, {}, {} };
@@ -349,7 +351,7 @@ namespace hearth::rhi_gpu_tests {
 		colourDesc.Width = 3;
 		colourDesc.Height = 1;
 		colourDesc.PixelFormat = Format::R8G8B8A8_UNORM;
-		colourDesc.RenderTarget = true;
+		colourDesc.Usage |= rhi::TextureUsage::ColorTarget;
 		const TextureHandle colour = device.CreateTexture(colourDesc, nullptr, 0, "cube results");
 		BufferDesc bufferDesc;
 		bufferDesc.Size = 3 * 4;
@@ -463,7 +465,7 @@ namespace hearth::rhi_gpu_tests {
 		const TextureHandle setSecond = solid(150, "set entry 1");
 		TextureDesc depthDesc;
 		depthDesc.PixelFormat = Format::D32_SFLOAT;
-		depthDesc.DepthTarget = true;
+		depthDesc.Usage |= rhi::TextureUsage::DepthTarget;
 		const TextureHandle depth = device.CreateTexture(depthDesc, nullptr, 0, "depth");
 		TextureDesc cubeDesc;
 		cubeDesc.PixelFormat = Format::R16G16B16A16_SFLOAT;
@@ -477,7 +479,7 @@ namespace hearth::rhi_gpu_tests {
 		TextureDesc targetDesc;
 		targetDesc.Width = kWidth;
 		targetDesc.PixelFormat = Format::R8G8B8A8_UNORM;
-		targetDesc.RenderTarget = true;
+		targetDesc.Usage |= rhi::TextureUsage::ColorTarget;
 		const TextureHandle target = device.CreateTexture(targetDesc, nullptr, 0, "results");
 
 		BufferDesc valuesDesc;
@@ -670,5 +672,237 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyShader(shader);
 		device.DestroyBuffer(in);
 		device.DestroyBuffer(out);
+	}
+	// A readback, delivered at the Poll after the GPU is done (never inside
+	// the call).
+	static std::vector<uint8_t> ReadBack(VulkanRhiDevice& device, TextureHandle texture, TextureState state, uint32_t& width, uint32_t& height)
+	{
+		bool done = false, ok = false;
+		std::vector<uint8_t> pixels;
+		device.ReadTextureAsync(texture, state, [&](bool success, std::vector<uint8_t> texels, uint32_t w, uint32_t h) {
+			done = true;
+			ok = success;
+			pixels = std::move(texels);
+			width = w;
+			height = h;
+		});
+		CHECK_FALSE(done);
+		device.WaitIdle();
+		device.Poll();
+		CHECK(done);
+		CHECK(ok);
+		return pixels;
+	}
+
+	TEST_CASE("rhi gpu: a 2D array and a cube array sample a chosen layer through their resource slots")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+
+		// Three layers, red 50, 100, 150; two cubes, cube 1's +X red 0.5.
+		TextureDesc arrayDesc;
+		arrayDesc.ArrayLayers = 3;
+		const TextureHandle array = device.CreateTexture(arrayDesc, nullptr, 0, "array");
+		for (uint32_t layer = 0; layer < 3; layer++)
+		{
+			const uint8_t texel[4] = { (uint8_t)(50 * (layer + 1)), 0, 0, 255 };
+			device.SetTextureSubresource(array, 0, layer, texel, sizeof texel);
+		}
+		TextureDesc cubesDesc;
+		cubesDesc.PixelFormat = Format::R16G16B16A16_SFLOAT;
+		cubesDesc.Cube = true;
+		cubesDesc.ArrayLayers = 2;
+		const TextureHandle cubes = device.CreateTexture(cubesDesc, nullptr, 0, "cube array");
+		for (uint32_t layer = 0; layer < 12; layer++)
+		{
+			const uint16_t texel[4] = { ToHalf(layer == 6 ? 0.5f : 0.0f), 0, 0, ToHalf(1.0f) };
+			device.SetTextureSubresource(cubes, 0, layer, texel, sizeof texel);
+		}
+		// A view of cube 1 alone is a cube; a 2D view of one layer of each.
+		const TextureHandle cubeOne = device.CreateTextureView(cubes, { .BaseLayer = 6, .LayerCount = 6, .Dimension = TextureDimension::Cube }, "cube 1");
+		CHECK(IsValid(cubeOne));
+		TextureDesc targetDesc;
+		targetDesc.Width = 2;
+		targetDesc.Usage |= TextureUsage::ColorTarget;
+		const TextureHandle target = device.CreateTexture(targetDesc, nullptr, 0, "results");
+
+		const ShaderHandle vertex = device.CreateShader(std::span<const uint32_t>(kRhiSelftestFullscreenSpirv), ShaderStage::Vertex, "rhi_selftest_fullscreen.vert");
+		const ShaderHandle fragment = device.CreateShader(std::span<const uint32_t>(kRhiSelftestArraysFragSpirv), ShaderStage::Fragment, "rhi_selftest_arrays.frag");
+		const ResourceSlot slots[] = {
+			{ .Kind = ResourceKind::Texture, .Dimension = TextureDimension::Texture2DArray, .Name = "array" },
+			{ .Kind = ResourceKind::Texture, .Dimension = TextureDimension::CubeArray, .Name = "cube array" },
+		};
+		PipelineStateDesc desc;
+		desc.VertexShader = vertex;
+		desc.FragmentShader = fragment;
+		desc.EnableBlend = false;
+		desc.ColorAttachmentFormats[0] = Format::R8G8B8A8_UNORM;
+		desc.PushConstantSize = 2 * sizeof(uint32_t);
+		desc.PushConstantStages = kPushStageFragment;
+		desc.Resources = { slots, 0 };
+		const PipelineHandle pipeline = device.CreatePipeline(desc, "arrays");
+		gpu.BeginFrame(1);
+		gpu.BeginFrame(2);
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGTexture colourTarget = graph.Import(target, TextureState::Undefined);
+		auto& draw = graph.AddPass("Arrays");
+		draw.Write(colourTarget, TextureState::RenderTarget);
+		draw.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.Colors[0] = target;
+			list.BeginRendering({ &attachments, 1 });
+			list.SetViewport(0.0f, 0.0f, 2.0f, 1.0f, 0.0f, 1.0f);
+			list.SetScissor(0, 0, 2, 1);
+			list.BindPipeline(pipeline);
+			const ResourceBinding bindings[] = { ResourceBinding::Of(array), ResourceBinding::Of(cubes) };
+			list.SetResources(bindings);
+			list.Draw(3, 1, 0, 0);
+			list.EndRendering();
+		});
+		graph.Compile();
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		uint32_t width = 0, height = 0;
+		const std::vector<uint8_t> pixels = ReadBack(device, target, TextureState::RenderTarget, width, height);
+		REQUIRE(pixels.size() == 8u);
+		CHECK(width == 2u);
+		CHECK(pixels[0] == 150);
+		// 0.5 converts to 127 or 128 (UNORM rounding is the driver's).
+		CAPTURE((int)pixels[4]);
+		CHECK(std::abs((int)pixels[4] - 128) <= 1);
+
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(vertex);
+		device.DestroyShader(fragment);
+		device.DestroyTexture(cubeOne);
+		for (const TextureHandle texture : { array, cubes, target })
+			device.DestroyTexture(texture);
+	}
+
+	TEST_CASE("rhi gpu: copies move texture regions (colour and part of a depth texture), a depth clear value lands, async reads return texels and bytes")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		CHECK(device.SupportsFormat(Format::R8G8B8A8_UNORM, TextureUsage::Sampled | TextureUsage::ColorTarget | TextureUsage::CopySrc));
+		CHECK(device.SupportsFormat(Format::D32_SFLOAT, TextureUsage::DepthTarget));
+		CHECK_FALSE(device.SupportsFormat(Format::D32_SFLOAT, TextureUsage::ColorTarget));
+
+		// A 4x4 source whose texel (x, y) is red 16x + 4y; a cleared target.
+		std::vector<uint8_t> texels(4 * 4 * 4);
+		for (uint32_t y = 0; y < 4; y++)
+			for (uint32_t x = 0; x < 4; x++)
+			{
+				uint8_t* t = &texels[(y * 4 + x) * 4];
+				t[0] = (uint8_t)(16 * x + 4 * y), t[1] = 0, t[2] = 0, t[3] = 255;
+			}
+		TextureDesc sourceDesc;
+		sourceDesc.Width = 4;
+		sourceDesc.Height = 4;
+		const TextureHandle source = device.CreateTexture(sourceDesc, texels.data(), texels.size(), "copy source");
+		TextureDesc colourDesc = sourceDesc;
+		colourDesc.Usage |= TextureUsage::ColorTarget;
+		const TextureHandle colour = device.CreateTexture(colourDesc, nullptr, 0, "copy target");
+		TextureDesc depthDesc;
+		depthDesc.Width = 2;
+		depthDesc.Height = 2;
+		depthDesc.PixelFormat = Format::D32_SFLOAT;
+		depthDesc.Usage |= TextureUsage::DepthTarget;
+		const TextureHandle depthA = device.CreateTexture(depthDesc, nullptr, 0, "depth a");
+		const TextureHandle depthB = device.CreateTexture(depthDesc, nullptr, 0, "depth b");
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGTexture src = graph.Import(source, TextureState::ShaderRead);
+		const rg::RGTexture dst = graph.Import(colour, TextureState::Undefined);
+		const rg::RGTexture a = graph.Import(depthA, TextureState::Undefined);
+		const rg::RGTexture b = graph.Import(depthB, TextureState::Undefined);
+		auto& clearColour = graph.AddPass("Clear colour");
+		clearColour.Write(dst, TextureState::RenderTarget);
+		clearColour.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.Colors[0] = colour;
+			list.BeginRendering({ &attachments, 1 });
+			list.EndRendering();
+		});
+		auto& clearA = graph.AddPass("Clear depth a to 0.25");
+		clearA.Write(a, TextureState::DepthWrite);
+		clearA.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.ColorCount = 0;
+			attachments.Depth = depthA;
+			attachments.DepthClearValue = 0.25f;
+			list.BeginRendering({ &attachments, 1 });
+			list.EndRendering();
+		});
+		auto& clearB = graph.AddPass("Clear depth b to 1");
+		clearB.Write(b, TextureState::DepthWrite);
+		clearB.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.ColorCount = 0;
+			attachments.Depth = depthB;
+			list.BeginRendering({ &attachments, 1 });
+			list.EndRendering();
+		});
+		auto& copyColour = graph.AddPass("Copy a colour region");
+		copyColour.Read(src, TextureState::TransferSrc);
+		copyColour.Write(dst, TextureState::TransferDst);
+		copyColour.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			list.CopyTexture(source, colour, { .SrcX = 1, .SrcY = 1, .DstX = 2, .DstY = 0, .Width = 2, .Height = 2 });
+		});
+		auto& copyDepth = graph.AddPass("Copy one depth texel");
+		copyDepth.Read(a, TextureState::TransferSrc);
+		copyDepth.Write(b, TextureState::TransferDst);
+		copyDepth.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			list.CopyTexture(depthA, depthB, { .DstX = 1, .DstY = 1, .Width = 1, .Height = 1 });
+		});
+		graph.Compile();
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		uint32_t width = 0, height = 0;
+		const std::vector<uint8_t> copied = ReadBack(device, colour, TextureState::TransferDst, width, height);
+		REQUIRE(copied.size() == 64u);
+		// (2, 0) <- (1, 1) = 20, (3, 0) <- (2, 1) = 36, (2, 1) <- (1, 2) = 24, (3, 1) <- (2, 2) = 40;
+		// the rest stays cleared (0).
+		CHECK(copied[(0 * 4 + 2) * 4] == 20);
+		CHECK(copied[(0 * 4 + 3) * 4] == 36);
+		CHECK(copied[(1 * 4 + 2) * 4] == 24);
+		CHECK(copied[(1 * 4 + 3) * 4] == 40);
+		CHECK(copied[(0 * 4 + 0) * 4] == 0);
+		CHECK(copied[(3 * 4 + 3) * 4] == 0);
+
+		const std::vector<uint8_t> depthBytes = ReadBack(device, depthB, TextureState::TransferDst, width, height);
+		REQUIRE(depthBytes.size() == 16u);
+		float depth[4];
+		std::memcpy(depth, depthBytes.data(), sizeof depth);
+		CHECK(depth[0] == 1.0f);
+		CHECK(depth[3] == 0.25f);
+
+		BufferDesc bufferDesc;
+		bufferDesc.Size = 16;
+		bufferDesc.HostVisible = true;
+		bufferDesc.Usage = BufferUsage::Storage | BufferUsage::TransferSrc;
+		const BufferHandle buffer = device.CreateBuffer(bufferDesc, "read me");
+		const uint32_t words[4] = { 11, 22, 33, 44 };
+		device.SetBufferData(buffer, words, sizeof words);
+		bool done = false;
+		std::vector<uint8_t> bytes;
+		device.ReadBufferAsync(buffer, 4, 8, [&](bool ok, std::vector<uint8_t> read) {
+			done = ok;
+			bytes = std::move(read);
+		});
+		device.WaitIdle();
+		device.Poll();
+		REQUIRE(done);
+		REQUIRE(bytes.size() == 8u);
+		uint32_t read[2];
+		std::memcpy(read, bytes.data(), sizeof read);
+		CHECK(read[0] == 22u);
+		CHECK(read[1] == 33u);
+
+		device.DestroyBuffer(buffer);
+		for (const TextureHandle texture : { source, colour, depthA, depthB })
+			device.DestroyTexture(texture);
 	}
 } // namespace hearth::rhi_gpu_tests

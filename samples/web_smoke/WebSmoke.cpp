@@ -18,11 +18,18 @@
 // its textures and buffers through a resource table (SetResources): one
 // quad samples a two-entry texture set (each entry with its own sampler),
 // and another reads a storage buffer that a compute dispatch wrote from
-// another (a read-only and a read-write slot).
+// another (a read-only and a read-write slot). Offscreen checks, read back
+// with ReadTextureAsync / ReadBufferAsync on a read request and reported in
+// `hearthSmoke.checks` (name, ok, what was read): a 2D array's and a cube
+// array's chosen layer, a colour copy of a region, a depth copy of part of a
+// texture (WebGPU's draw path) onto one cleared to a depth clear value, a
+// buffer read, a line-fill quad's edges, a shader reloaded in place, and (with
+// texture-formats-tier1) an rg16unorm target. The main pass is a timed label:
+// `hearthSmoke.timedPasses` counts the GPU times the device reported.
 //
 // What it does is reported to the page for a test to check: `hearthSmoke`
 // holds the frame count, the last clear colour, the resource bind groups
-// the device has cached (eight, however many frames), the input events seen and
+// the device has cached (nine, however many frames), the input events seen and
 // `expected`, the pixels to check (`clear` for the clear colour); setting
 // `hearthSmoke.paused = true` holds the clear colour, and
 // `hearthSmoke.readRequest = true` reads the next frame back through
@@ -46,6 +53,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -103,6 +111,19 @@ EM_JS(void, smoke_report_read_done, (int ok, int width, int height), {
 // (half floats) and whether that is the uploaded colour.
 EM_JS(void, smoke_report_face_read, (int ok, int r, int g, int b, int a, int match), {
 	globalThis.hearthSmoke.faceRead = { ok: ok != 0, texel: [r, g, b, a], match: match != 0 };
+});
+
+EM_JS(void, smoke_report_check, (const char* name, int ok, const char* detail), {
+	const s = globalThis.hearthSmoke;
+	s.checks = s.checks || {};
+	s.checks[UTF8ToString(Number(name))] = { ok: ok != 0, detail: UTF8ToString(Number(detail)) };
+});
+
+EM_JS(void, smoke_report_timing, (int count, int tier1, int timestamps), {
+	const s = globalThis.hearthSmoke;
+	s.timedPasses = count;
+	s.tier1 = tier1 != 0;
+	s.timestampQuery = timestamps != 0;
 });
 
 EM_JS(int, smoke_offscreen, (), {
@@ -337,6 +358,64 @@ struct Values {
 }
 )";
 
+	// The offscreen checks' full-screen shaders (no vertex buffer).
+	constexpr const char* kFullscreenVertex = R"(
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+	let corner = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+	return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+	// Pixel 0: layer 2 of a 2D array; pixel 1: cube 1's +X of a cube array.
+	constexpr const char* kArraysShader = R"(
+@group(0) @binding(0) var layers : texture_2d_array<f32>;
+@group(0) @binding(1) var layersSampler : sampler;
+@group(0) @binding(2) var cubes : texture_cube_array<f32>;
+@group(0) @binding(3) var cubesSampler : sampler;
+
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+	let corner = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+	return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment fn fs(@builtin(position) at : vec4f) -> @location(0) vec4f {
+	if (at.x < 1.0) {
+		return vec4f(textureSampleLevel(layers, layersSampler, vec2f(0.5), 2, 0.0).r, 0.0, 0.0, 1.0);
+	}
+	return vec4f(textureSampleLevel(cubes, cubesSampler, vec3f(1.0, 0.0, 0.0), 1, 0.0).r, 0.0, 0.0, 1.0);
+}
+)";
+	// White lines: a line-fill pipeline's quad edges.
+	constexpr const char* kLinesShader = R"(
+@vertex fn vs(@location(0) position : vec2f) -> @builtin(position) vec4f {
+	return vec4f(position, 0.0, 1.0);
+}
+
+@fragment fn fs() -> @location(0) vec4f {
+	return vec4f(1.0);
+}
+)";
+	// A colour the reload replaces.
+	constexpr const char* kReloadBefore = R"(
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+	let corner = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+	return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment fn fs() -> @location(0) vec4f {
+	return vec4f(1.0, 0.0, 0.0, 1.0);
+}
+)";
+	constexpr const char* kReloadAfter = R"(
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+	let corner = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+	return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment fn fs() -> @location(0) vec4f {
+	return vec4f(10.0 / 255.0, 200.0 / 255.0, 30.0 / 255.0, 1.0);
+}
+)";
+
 	struct Push
 	{
 		float Color[4];
@@ -495,6 +574,16 @@ struct Values {
 		return probes;
 	}
 
+	// Counts the GPU times the device reports for timed labels.
+	struct SmokeTiming final : rhi::GpuTimingSink
+	{
+		explicit SmokeTiming(int* count) : Count(count) {}
+		int* Count = nullptr;
+		uint32_t CurrentFrameIndex() const override { return 0; }
+		void PlotValue(const char*, double) override {}
+		void GpuPassPair(uint64_t, uint64_t, uint32_t, const char*, bool) override { ++*Count; }
+	};
+
 	struct Smoke
 	{
 		std::unique_ptr<platform::Platform> Platform;
@@ -521,6 +610,17 @@ struct Values {
 		rhi::PipelineHandle SetPipeline;
 		rhi::PipelineHandle ComputePipeline;
 		rhi::PipelineHandle ComputedPipeline;
+		// The offscreen checks.
+		rhi::TextureHandle Layers, CubeLayers, ArraysTarget;
+		rhi::PipelineHandle ArraysPipeline;
+		rhi::TextureHandle CopySource, CopyTarget, DepthA, DepthB;
+		rhi::TextureHandle LinesTarget;
+		rhi::BufferHandle LinesVertices, LinesIndices;
+		rhi::PipelineHandle LinesPipeline;
+		rhi::TextureHandle ReloadTarget;
+		rhi::PipelineHandle ReloadPipeline;
+		rhi::TextureHandle Rg16Target;
+		std::string ReloadResult;
 		rhi::BufferHandle ComputeSource;
 		rhi::BufferHandle ComputeResult;
 		rhi::CommandListHandle List;
@@ -530,6 +630,8 @@ struct Values {
 		Loop Frames;
 		float Clear[3] = { 0.0f, 0.0f, 0.0f };
 		int Drawn = 0;
+		int TimedPasses = 0;
+		SmokeTiming Timing{ &TimedPasses };
 	};
 
 	void Report(const char* text)
@@ -563,6 +665,230 @@ struct Values {
 			default: std::snprintf(line, sizeof line, "other %d", (int)e.Type); break;
 			}
 			Report(line);
+		}
+	}
+
+	rhi::PipelineHandle FullscreenPipeline(webgpu::WebGpuDevice& device, const char* wgsl, const char* name, rhi::Format format,
+		std::span<const rhi::ResourceSlot> slots)
+	{
+		rhi::ShaderDesc vertex;
+		vertex.Wgsl = wgsl;
+		vertex.Stage = rhi::ShaderStage::Vertex;
+		vertex.DebugName = name;
+		rhi::ShaderDesc fragment = vertex;
+		fragment.Stage = rhi::ShaderStage::Fragment;
+		rhi::PipelineStateDesc desc;
+		desc.VertexShader = device.CreateShaderFromDesc(vertex);
+		desc.FragmentShader = device.CreateShaderFromDesc(fragment);
+		desc.EnableBlend = false;
+		desc.ColorAttachmentFormats[0] = format;
+		desc.Resources.Slots = slots;
+		return device.CreatePipeline(desc, name);
+	}
+
+	void CreateChecks(Smoke& smoke)
+	{
+		webgpu::WebGpuDevice& device = *smoke.Device;
+		rhi::TextureDesc colour1x1;
+		colour1x1.Usage |= rhi::TextureUsage::ColorTarget;
+
+		// Three layers, red 50, 100, 150; two cubes, cube 1's +X red 0.5.
+		rhi::TextureDesc layers;
+		layers.ArrayLayers = 3;
+		smoke.Layers = device.CreateTexture(layers, nullptr, 0, "smoke.layers");
+		for (uint32_t layer = 0; layer < 3; ++layer)
+		{
+			const uint8_t texel[4] = { (uint8_t)(50 * (layer + 1)), 0, 0, 255 };
+			device.SetTextureSubresource(smoke.Layers, 0, layer, texel, sizeof texel);
+		}
+		rhi::TextureDesc cubes;
+		cubes.PixelFormat = rhi::Format::R16G16B16A16_SFLOAT;
+		cubes.Cube = true;
+		cubes.ArrayLayers = 2;
+		smoke.CubeLayers = device.CreateTexture(cubes, nullptr, 0, "smoke.cubeLayers");
+		for (uint32_t layer = 0; layer < 12; ++layer)
+		{
+			const uint16_t texel[4] = { ToHalf(layer == 6 ? 0.5f : 0.0f), 0, 0, ToHalf(1.0f) };
+			device.SetTextureSubresource(smoke.CubeLayers, 0, layer, texel, sizeof texel);
+		}
+		rhi::TextureDesc arraysTarget = colour1x1;
+		arraysTarget.Width = 2;
+		smoke.ArraysTarget = device.CreateTexture(arraysTarget, nullptr, 0, "smoke.arraysTarget");
+		static const rhi::ResourceSlot arraySlots[] = {
+			{ .Kind = rhi::ResourceKind::Texture, .Dimension = rhi::TextureDimension::Texture2DArray, .Name = "layers" },
+			{ .Kind = rhi::ResourceKind::Texture, .Dimension = rhi::TextureDimension::CubeArray, .Name = "cubes" },
+		};
+		smoke.ArraysPipeline = FullscreenPipeline(device, kArraysShader, "smoke_arrays", rhi::Format::R8G8B8A8_UNORM, arraySlots);
+
+		// A 4x4 source whose texel (x, y) is red 16x + 4y; a cleared target;
+		// two depth textures cleared to 0.25 and 1.
+		std::vector<uint8_t> texels(4 * 4 * 4);
+		for (uint32_t y = 0; y < 4; ++y)
+			for (uint32_t x = 0; x < 4; ++x)
+			{
+				uint8_t* t = &texels[(y * 4 + x) * 4];
+				t[0] = (uint8_t)(16 * x + 4 * y), t[1] = 0, t[2] = 0, t[3] = 255;
+			}
+		rhi::TextureDesc copy;
+		copy.Width = copy.Height = 4;
+		smoke.CopySource = device.CreateTexture(copy, texels.data(), texels.size(), "smoke.copySource");
+		copy.Usage |= rhi::TextureUsage::ColorTarget;
+		smoke.CopyTarget = device.CreateTexture(copy, nullptr, 0, "smoke.copyTarget");
+		rhi::TextureDesc depth;
+		depth.Width = depth.Height = 2;
+		depth.PixelFormat = rhi::Format::D32_SFLOAT;
+		depth.Usage |= rhi::TextureUsage::DepthTarget;
+		smoke.DepthA = device.CreateTexture(depth, nullptr, 0, "smoke.depthA");
+		smoke.DepthB = device.CreateTexture(depth, nullptr, 0, "smoke.depthB");
+
+		// A quad of corners at +-0.375 of an 8x8 target: its edges run
+		// through texel centres (row 2 at the top, a diagonal from (2, 2)).
+		rhi::TextureDesc lines = colour1x1;
+		lines.Width = lines.Height = 8;
+		smoke.LinesTarget = device.CreateTexture(lines, nullptr, 0, "smoke.linesTarget");
+		const float corners[] = { -0.375f, 0.375f, 0.375f, 0.375f, 0.375f, -0.375f, -0.375f, -0.375f };
+		const uint32_t indices[] = { 0, 1, 2, 2, 3, 0 };
+		smoke.LinesVertices = device.CreateBuffer({ sizeof corners, false, rhi::BufferUsage::Vertex }, "smoke.linesVertices");
+		device.SetBufferData(smoke.LinesVertices, corners, sizeof corners, 0);
+		smoke.LinesIndices = device.CreateBuffer({ sizeof indices, false, rhi::BufferUsage::Index }, "smoke.linesIndices");
+		device.SetBufferData(smoke.LinesIndices, indices, sizeof indices, 0);
+		rhi::ShaderDesc linesVertex;
+		linesVertex.Wgsl = kLinesShader;
+		linesVertex.Stage = rhi::ShaderStage::Vertex;
+		linesVertex.DebugName = "smoke_lines";
+		rhi::ShaderDesc linesFragment = linesVertex;
+		linesFragment.Stage = rhi::ShaderStage::Fragment;
+		const rhi::PipelineStateDesc::Attribute lineAttributes[] = { { 0, rhi::Format::R32G32_SFLOAT, 0 } };
+		rhi::PipelineStateDesc linesDesc;
+		linesDesc.VertexShader = device.CreateShaderFromDesc(linesVertex);
+		linesDesc.FragmentShader = device.CreateShaderFromDesc(linesFragment);
+		linesDesc.VertexStride = 2 * sizeof(float);
+		linesDesc.VertexAttributes = lineAttributes;
+		linesDesc.EnableBlend = false;
+		linesDesc.ColorAttachmentFormats[0] = rhi::Format::R8G8B8A8_UNORM;
+		linesDesc.PolygonMode = rhi::PolygonFillMode::Line;
+		smoke.LinesPipeline = device.CreatePipeline(linesDesc, "smoke_lines");
+
+		smoke.ReloadTarget = device.CreateTexture(colour1x1, nullptr, 0, "smoke.reloadTarget");
+		smoke.ReloadPipeline = FullscreenPipeline(device, kReloadBefore, "smoke_reload", rhi::Format::R8G8B8A8_UNORM, {});
+
+		if (device.SupportsFormat(rhi::Format::R16G16_UNORM, rhi::TextureUsage::ColorTarget))
+		{
+			rhi::TextureDesc rg16 = colour1x1;
+			rg16.PixelFormat = rhi::Format::R16G16_UNORM;
+			smoke.Rg16Target = device.CreateTexture(rg16, nullptr, 0, "smoke.rg16");
+		}
+	}
+
+	void RecordChecks(Smoke& smoke, rhi::CommandList& list)
+	{
+		list.BeginLabel("smoke.checks", true);
+		rhi::AttachmentDesc colour;
+		colour.Colors[0] = smoke.ArraysTarget;
+		list.BeginRendering({ &colour, 1 });
+		list.SetViewport(0.0f, 0.0f, 2.0f, 1.0f);
+		list.SetScissor(0, 0, 2, 1);
+		list.BindPipeline(smoke.ArraysPipeline);
+		const rhi::ResourceBinding arrays[] = { rhi::ResourceBinding::Of(smoke.Layers), rhi::ResourceBinding::Of(smoke.CubeLayers) };
+		list.SetResources(arrays);
+		list.Draw(3);
+		list.EndRendering();
+
+		colour.Colors[0] = smoke.CopyTarget;
+		list.BeginRendering({ &colour, 1 });
+		list.EndRendering();
+		list.CopyTexture(smoke.CopySource, smoke.CopyTarget, { .SrcX = 1, .SrcY = 1, .DstX = 2, .DstY = 0, .Width = 2, .Height = 2 });
+		rhi::AttachmentDesc depth;
+		depth.ColorCount = 0;
+		depth.Depth = smoke.DepthA;
+		depth.DepthClearValue = 0.25f;
+		list.BeginRendering({ &depth, 1 });
+		list.EndRendering();
+		depth.Depth = smoke.DepthB;
+		depth.DepthClearValue = 1.0f;
+		list.BeginRendering({ &depth, 1 });
+		list.EndRendering();
+		list.CopyTexture(smoke.DepthA, smoke.DepthB, { .DstX = 1, .DstY = 1, .Width = 1, .Height = 1 });
+
+		colour.Colors[0] = smoke.LinesTarget;
+		list.BeginRendering({ &colour, 1 });
+		list.SetViewport(0.0f, 0.0f, 8.0f, 8.0f);
+		list.SetScissor(0, 0, 8, 8);
+		list.BindPipeline(smoke.LinesPipeline);
+		list.BindVertexBuffer(smoke.LinesVertices);
+		list.BindIndexBuffer(smoke.LinesIndices);
+		list.DrawIndexed(6);
+		list.EndRendering();
+
+		colour.Colors[0] = smoke.ReloadTarget;
+		list.BeginRendering({ &colour, 1 });
+		list.SetViewport(0.0f, 0.0f, 1.0f, 1.0f);
+		list.SetScissor(0, 0, 1, 1);
+		list.BindPipeline(smoke.ReloadPipeline);
+		list.Draw(3);
+		list.EndRendering();
+
+		if (rhi::IsValid(smoke.Rg16Target))
+		{
+			colour.Colors[0] = smoke.Rg16Target;
+			colour.ClearValues[0][0] = 0.5f;
+			colour.ClearValues[0][1] = 0.25f;
+			list.BeginRendering({ &colour, 1 });
+			list.EndRendering();
+		}
+		list.EndLabel();
+	}
+
+	void Check(const char* name, bool ok, const std::string& detail)
+	{
+		smoke_report_check(name, ok ? 1 : 0, detail.c_str());
+	}
+
+	void ReadChecks(Smoke& smoke)
+	{
+		webgpu::WebGpuDevice& device = *smoke.Device;
+		device.ReadTextureAsync(smoke.ArraysTarget, rhi::TextureState::RenderTarget, [](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+			const bool good = ok && px.size() == 8 && px[0] == 150 && std::abs((int)px[4] - 128) <= 1;
+			Check("arrays", good, ok && px.size() == 8 ? std::to_string(px[0]) + "," + std::to_string(px[4]) : "no read");
+		});
+		device.ReadTextureAsync(smoke.CopyTarget, rhi::TextureState::TransferDst, [](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+			const auto at = [&px](uint32_t x, uint32_t y) { return (int)px[(y * 4 + x) * 4]; };
+			const bool good = ok && px.size() == 64 && at(2, 0) == 20 && at(3, 0) == 36 && at(2, 1) == 24 && at(3, 1) == 40 && at(0, 0) == 0;
+			Check("copy", good, ok && px.size() == 64 ? std::to_string(at(2, 0)) + "," + std::to_string(at(3, 0)) + "," + std::to_string(at(2, 1)) + ","
+				+ std::to_string(at(3, 1)) : "no read");
+		});
+		device.ReadTextureAsync(smoke.DepthB, rhi::TextureState::TransferDst, [](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+			float depth[4] = {};
+			if (ok && px.size() == sizeof depth)
+				std::memcpy(depth, px.data(), sizeof depth);
+			const bool good = ok && depth[0] == 1.0f && depth[1] == 1.0f && depth[2] == 1.0f && depth[3] == 0.25f;
+			Check("depthCopy", good, std::to_string(depth[0]) + "," + std::to_string(depth[3]));
+		});
+		device.ReadBufferAsync(smoke.ComputeResult, 4, 8, [](bool ok, std::vector<uint8_t> bytes) {
+			uint32_t words[2] = {};
+			if (ok && bytes.size() == sizeof words)
+				std::memcpy(words, bytes.data(), sizeof words);
+			const bool good = ok && words[0] == kComputeSource[1] * 2 + 1 && words[1] == kComputeSource[2] * 2 + 1;
+			Check("bufferRead", good, std::to_string(words[0]) + "," + std::to_string(words[1]));
+		});
+		device.ReadTextureAsync(smoke.LinesTarget, rhi::TextureState::RenderTarget, [](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+			const auto at = [&px](uint32_t x, uint32_t y) { return (int)px[(y * 8 + x) * 4]; };
+			const bool good = ok && px.size() == 256 && at(4, 2) == 255 && at(4, 4) == 255 && at(4, 3) == 0 && at(0, 0) == 0;
+			Check("lines", good, ok && px.size() == 256 ? std::to_string(at(4, 2)) + "," + std::to_string(at(4, 4)) + "," + std::to_string(at(4, 3)) : "no read");
+		});
+		device.ReadTextureAsync(smoke.ReloadTarget, rhi::TextureState::RenderTarget, [result = smoke.ReloadResult](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+			const bool good = ok && px.size() == 4 && px[0] == 10 && px[1] == 200 && px[2] == 30;
+			Check("reload", good, (ok && px.size() == 4 ? std::to_string(px[0]) + "," + std::to_string(px[1]) + "," + std::to_string(px[2]) : "no read") + " " + result);
+		});
+		if (rhi::IsValid(smoke.Rg16Target))
+		{
+			device.ReadTextureAsync(smoke.Rg16Target, rhi::TextureState::RenderTarget, [](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+				uint16_t rg[2] = {};
+				if (ok && px.size() == sizeof rg)
+					std::memcpy(rg, px.data(), sizeof rg);
+				const bool good = ok && std::abs((int)rg[0] - 32768) <= 1 && std::abs((int)rg[1] - 16384) <= 1;
+				Check("rg16", good, std::to_string(rg[0]) + "," + std::to_string(rg[1]));
+			});
 		}
 	}
 
@@ -619,6 +945,7 @@ struct Values {
 		target.ClearValues[0][1] = smoke.Clear[1];
 		target.ClearValues[0][2] = smoke.Clear[2];
 		target.ClearValues[0][3] = 1.0f;
+		list.BeginLabel("smoke.main", true);
 		list.BeginRendering({ &target, 1 });
 		// Vulkan's y-up viewport: the device draws it the same on WebGPU.
 		const float w = (float)smoke.Width, h = (float)smoke.Height;
@@ -667,12 +994,15 @@ struct Values {
 		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kComputedQuad, sizeof kComputedQuad);
 		list.Draw(6);
 		list.EndRendering();
+		list.EndLabel();
+		RecordChecks(smoke, list);
 		list.End();
 		const rhi::CommandListHandle lists[] = { smoke.List };
 		smoke.Device->Submit(smoke.Device->GetQueue(rhi::QueueKind::Graphics), lists, {}, {});
 		if (smoke_take_read_request())
 		{
-			smoke.Device->ReadTextureAsync(smoke.CubeXView, [](bool ok, std::vector<uint8_t> texels, uint32_t width, uint32_t) {
+			ReadChecks(smoke);
+			smoke.Device->ReadTextureAsync(smoke.CubeXView, rhi::TextureState::ShaderRead, [](bool ok, std::vector<uint8_t> texels, uint32_t width, uint32_t) {
 				uint16_t texel[4] = {};
 				const bool read = ok && width == kCubeSize && texels.size() >= sizeof texel;
 				if (read)
@@ -684,7 +1014,7 @@ struct Values {
 			});
 			const int clear[3] = { (int)std::lround(smoke.Clear[0] * 255), (int)std::lround(smoke.Clear[1] * 255), (int)std::lround(smoke.Clear[2] * 255) };
 			const bool bgra = smoke.Device->GetTexture(frameTarget) && wgpuTextureGetFormat(smoke.Device->GetTexture(frameTarget)) == WGPUTextureFormat_BGRA8Unorm;
-			smoke.Device->ReadTextureAsync(frameTarget, [clear, bgra](bool ok, std::vector<uint8_t> pixels, uint32_t width, uint32_t height) {
+			smoke.Device->ReadTextureAsync(frameTarget, rhi::TextureState::RenderTarget, [clear, bgra](bool ok, std::vector<uint8_t> pixels, uint32_t width, uint32_t height) {
 				if (ok)
 				{
 					for (const Probe& p : Probes(width, height))
@@ -699,6 +1029,17 @@ struct Values {
 		}
 		if (!offscreen)
 			smoke.Presenter->EndFrame();
+		// The reload lands at frame 30: what the checks' read shows after.
+		if (smoke.Drawn + 1 == 30)
+		{
+			rhi::ShaderDesc after;
+			after.Wgsl = kReloadAfter;
+			after.Stage = rhi::ShaderStage::Fragment;
+			const rhi::Device::ShaderReloadResult result = smoke.Device->ReloadShader("smoke_reload", after);
+			smoke.ReloadResult = "matched " + std::to_string(result.Matched) + " shaders " + std::to_string(result.Shaders) + " pipelines "
+				+ std::to_string(result.Pipelines);
+		}
+		smoke_report_timing(smoke.TimedPasses, smoke.Device->HasTextureFormatsTier1() ? 1 : 0, smoke.Device->HasTimestampQuery() ? 1 : 0);
 		smoke_report_frame(++smoke.Drawn, smoke.Clear[0], smoke.Clear[1], smoke.Clear[2], (int)smoke.Device->CachedResourceGroups());
 	}
 
@@ -730,7 +1071,7 @@ struct Values {
 			offscreen.Width = smoke.Width;
 			offscreen.Height = smoke.Height;
 			offscreen.PixelFormat = rhi::Format::R8G8B8A8_UNORM;
-			offscreen.RenderTarget = true;
+			offscreen.Usage |= rhi::TextureUsage::ColorTarget;
 			smoke.Offscreen = device.CreateTexture(offscreen, nullptr, 0, "smoke.offscreen");
 		}
 		desc.ColorAttachmentFormats[0] = rhi::IsValid(smoke.Offscreen) ? rhi::Format::R8G8B8A8_UNORM : smoke.Presenter->TargetFormat();
@@ -816,7 +1157,7 @@ struct Values {
 		depthTexture.Width = kDepthSize;
 		depthTexture.Height = kDepthSize;
 		depthTexture.PixelFormat = rhi::Format::D32_SFLOAT;
-		depthTexture.DepthTarget = true;
+		depthTexture.Usage |= rhi::TextureUsage::DepthTarget;
 		smoke.Depth = device.CreateTexture(depthTexture, nullptr, 0, "smoke.depth");
 		smoke.CompareSampler = device.CreateSampler({ .Linear = false, .Repeat = false, .CompareEnable = true, .Compare = rhi::CompareOp::Less },
 			"smoke.compareSampler");
@@ -856,7 +1197,7 @@ struct Values {
 		cubeTexture.Height = kCubeSize;
 		cubeTexture.MipLevels = 2;
 		cubeTexture.PixelFormat = rhi::Format::R16G16B16A16_SFLOAT;
-		cubeTexture.RenderTarget = true;
+		cubeTexture.Usage |= rhi::TextureUsage::ColorTarget;
 		cubeTexture.Cube = true;
 		smoke.Cube = device.CreateTexture(cubeTexture, nullptr, 0, "smoke.cube");
 		for (uint32_t face = 0; face < 6; ++face)
@@ -869,6 +1210,7 @@ struct Values {
 		}
 		smoke.CubeFaceView = device.CreateTextureView(smoke.Cube, { .BaseMip = 1, .MipCount = 1, .BaseLayer = 2, .LayerCount = 1 }, "smoke.cube.+Y.1");
 		smoke.CubeXView = device.CreateTextureView(smoke.Cube, { .BaseMip = 0, .MipCount = 1, .BaseLayer = 0, .LayerCount = 1 }, "smoke.cube.+X.0");
+		CreateChecks(smoke);
 
 		rhi::ShaderDesc setVertex;
 		setVertex.Wgsl = kSetShader;
@@ -944,6 +1286,7 @@ int main()
 		if (!device)
 			return;
 		smoke->Device = std::move(device);
+		smoke->Device->SetGpuTimingSink(&smoke->Timing);
 		Start(*smoke);
 	});
 	return 0;
