@@ -4,6 +4,51 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.12.0
+
+Resource tables: one way to bind textures, samplers and storage buffers on
+both devices. Callers change where they bound resources by hand.
+
+- `hearth/rhi/Resources.h`: a pipeline declares its resources slot by slot
+  (`ResourceLayout` on `PipelineStateDesc::Resources` and
+  `ComputePipelineDesc::Resources`: `Texture`, `TextureUnfilterable`,
+  `ShadowTexture`, `Buffer`, `BufferRW`, `TextureSet`, 2D or cube), and
+  `CommandList::SetResources` binds one `ResourceBinding` per slot after
+  `BindPipeline`. A binding that does not suit its slot is an error on both
+  devices. `Device::ResourceSetCapacity` and `ResourceSetEntry` say how many
+  entries a set binds and what a shader receives for one; `GetLimits`
+  reports the per-stage limits.
+- Vulkan: the bindless set gains a sampled-image array (binding 2, the
+  texture's own index) and a sampler array (binding 3) beside the combined
+  one, so any texture pairs with any sampler. A slot's index is pushed at
+  the layout's `PushOffset`; a texture's packs its image (low 20 bits) and
+  its sampler. Samplers come from a cache keyed by their description
+  (`VulkanRhiDevice::AcquireSampler`) and live as long as the device:
+  `QueueTextureForDestruction` no longer takes a sampler, and a program
+  that made its own `VkSampler` for a descriptor gets it from the cache.
+- WebGPU: group 0 comes from the resource layout, for compute pipelines
+  too (read-write storage buffers included); a texture without a sampler
+  of its own binds the one its Vulkan descriptor would name. The device
+  asks for the adapter's limits, and a layout over them is refused.
+  `webgpu::BindingLayout`, `TextureBinding`, `BindTextures`,
+  `BindStorageBuffers` and the `CreatePipeline` overloads taking them are
+  gone: describe the same group 0 as a `ResourceLayout` (textures, then
+  buffers, keeps the old numbering) and call `SetResources`.
+  `CachedTextureGroups` is `CachedResourceGroups`.
+- Storage buffers get their bindless index at `CreateBuffer`
+  (`Device::GetBindlessIndex(BufferHandle)`); `WriteBindlessBuffer` and
+  `AllocateBindlessBufferIndex` are gone.
+- The WebGPU device logs the adapter it was given (vendor, architecture,
+  device, kind), so a check can tell a GPU from SwiftShader.
+- The render graph labels every pass, and a GPU scope's timing carries its
+  nesting depth (`GpuPassTiming::Depth`): a frame's GPU time is the sum of
+  its depth-0 scopes.
+- Tests: the GPU suite binds every slot kind through a resource table (a
+  cube, a set and an explicit sampler among them) and runs a compute table
+  of a read-only and a read-write buffer; the web smoke sample draws
+  through `SetResources`, samples a two-entry set and shows a buffer a
+  compute pass wrote (eight cached groups).
+
 ## 0.11.0
 
 A WebGPU unfilterable pair reads a depth texture: existing callers don't
