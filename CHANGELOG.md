@@ -4,6 +4,20 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.11.0
+
+A WebGPU unfilterable pair reads a depth texture: existing callers don't
+need to change.
+
+- WebGPU: a `TextureBindingKind::Unfilterable` pair accepts a depth texture
+  (`D32_SFLOAT`), read as its stored values (`texture_2d<f32>` and
+  `textureLoad`, WebGPU's unfilterable-float view of `depth32float`) - what
+  a pass that copies or inspects depth needs, since WebGPU copies a depth
+  texture only whole and a `Depth` pair only compares. It was refused at
+  bind. The web smoke sample reads its depth texture back through one (the
+  drawn half's 0.25 and the cleared half's 1.0), and caches five texture
+  groups.
+
 ## 0.10.1
 
 A fix: existing callers don't need to change.
