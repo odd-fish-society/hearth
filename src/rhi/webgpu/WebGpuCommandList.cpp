@@ -17,6 +17,8 @@ namespace hearth::rhi::webgpu {
 	{
 		m_Commands.clear();
 		m_Bytes.clear();
+		m_Resources.clear();
+		m_SetEntries.clear();
 		m_WorkCount = 0;
 	}
 
@@ -85,32 +87,27 @@ namespace hearth::rhi::webgpu {
 		m_Commands.emplace_back(cmd::PushConstants{ offset, size, at });
 	}
 
-	void WebGpuCommandList::BindTextures(std::span<const TextureHandle> textures, std::span<const SamplerHandle> samplers)
+	void WebGpuCommandList::SetResources(std::span<const ResourceBinding> bindings)
 	{
-		static_assert(sizeof(cmd::BindTextures::Textures) / sizeof(TextureHandle) == kMaxBoundTextures);
-		cmd::BindTextures bind;
-		bind.Count = (uint32_t)std::min<size_t>(std::min(textures.size(), samplers.size()), kMaxBoundTextures);
-		if (textures.size() != samplers.size() || textures.size() > kMaxBoundTextures)
-			HEARTH_LOG_ERROR(LogWebGpu, "BindTextures: {} textures and {} samplers (pairs, at most {}): {} pairs bound",
-				textures.size(), samplers.size(), kMaxBoundTextures, bind.Count);
-		for (uint32_t i = 0; i < bind.Count; ++i)
+		const uint32_t first = (uint32_t)m_Resources.size();
+		for (const ResourceBinding& binding : bindings)
 		{
-			bind.Textures[i] = textures[i];
-			bind.Samplers[i] = samplers[i];
+			cmd::ResourceBinding copy;
+			copy.Texture = binding.Texture;
+			copy.Sampler = binding.Sampler;
+			copy.Buffer = binding.Buffer;
+			copy.FirstEntry = (uint32_t)m_SetEntries.size();
+			copy.EntryCount = (uint32_t)binding.Set.size();
+			for (size_t i = 0; i < binding.Set.size(); ++i)
+			{
+				const SamplerHandle sampler = binding.SetSamplers.empty() ? SamplerHandle{}
+					: binding.SetSamplers.size() == 1                     ? binding.SetSamplers[0]
+																		  : (i < binding.SetSamplers.size() ? binding.SetSamplers[i] : SamplerHandle{});
+				m_SetEntries.push_back({ binding.Set[i], sampler });
+			}
+			m_Resources.push_back(copy);
 		}
-		m_Commands.emplace_back(bind);
-	}
-
-	void WebGpuCommandList::BindStorageBuffers(std::span<const BufferHandle> buffers)
-	{
-		static_assert(sizeof(cmd::BindStorageBuffers::Buffers) / sizeof(BufferHandle) == kMaxBoundStorageBuffers);
-		cmd::BindStorageBuffers bind;
-		bind.Count = (uint32_t)std::min<size_t>(buffers.size(), kMaxBoundStorageBuffers);
-		if (buffers.size() > kMaxBoundStorageBuffers)
-			HEARTH_LOG_ERROR(LogWebGpu, "BindStorageBuffers: {} buffers (at most {}): {} bound", buffers.size(), kMaxBoundStorageBuffers, bind.Count);
-		for (uint32_t i = 0; i < bind.Count; ++i)
-			bind.Buffers[i] = buffers[i];
-		m_Commands.emplace_back(bind);
+		m_Commands.emplace_back(cmd::SetResources{ first, (uint32_t)bindings.size() });
 	}
 
 	void WebGpuCommandList::BindVertexBuffer(BufferHandle buffer, uint64_t offset) { m_Commands.emplace_back(cmd::BindVertexBuffer{ buffer, offset }); }

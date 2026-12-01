@@ -317,7 +317,7 @@ namespace hearth::rhi {
 		depthSamplerCreateInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 		depthSamplerCreateInfo.minLod = 0.0f;
 		depthSamplerCreateInfo.maxLod = 0.0f;
-		VK_CHECK(vkCreateSampler(m_Device->GetDevice(), &depthSamplerCreateInfo, nullptr, &m_DepthSampler));
+		m_DepthSampler = m_RhiDevice->AcquireSampler(depthSamplerCreateInfo, "Swapchain Depth Sampler");
 
 		rhi::VulkanRhiDevice& rhiDevice = *m_RhiDevice;
 		m_DepthBindlessIndex = rhiDevice.AllocateBindlessTextureIndex();
@@ -514,7 +514,7 @@ namespace hearth::rhi {
 			// (two full slot cycles), and the startup/rapid-resize
 			// double-recreate freed it one generation early at the +1/+2
 			// (the vkDestroyImage-image-01000).
-			rhiDevice.QueueTextureForDestruction(m_DepthImage, m_DepthAllocation, m_DepthImageView, m_DepthSampler, m_DepthBindlessIndex);
+			rhiDevice.QueueTextureForDestruction(m_DepthImage, m_DepthAllocation, m_DepthImageView, m_DepthBindlessIndex);
 		}
 		m_DepthSampler = VK_NULL_HANDLE;
 		m_DepthBindlessIndex = 0;

@@ -267,8 +267,7 @@ namespace hearth::presenter_gpu_tests {
 		const BufferHandle buffer = rhi.CreateBuffer(bufferDesc, "fill target");
 		const std::vector<uint32_t> zeros(kCount, 0u);
 		rhi.SetBufferData(buffer, zeros.data(), bufferDesc.Size);
-		const uint32_t bindlessIndex = rhi.AllocateBindlessBufferIndex();
-		rhi.WriteBindlessBuffer(bindlessIndex, buffer);
+		const uint32_t bindlessIndex = rhi.GetBindlessIndex(buffer);
 
 		FillClient client(pipeline, buffer, bindlessIndex);
 		{

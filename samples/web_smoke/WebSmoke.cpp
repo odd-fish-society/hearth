@@ -14,11 +14,15 @@
 // left half and +Y at level 1 on its right; a read-back of the +X face
 // through a 2D view reports its first texel (`faceRead`). A last quad reads
 // the depth texture's stored values through an unfilterable pair (the drawn
-// depth on its left half, the cleared one on its right).
+// depth on its left half, the cleared one on its right). Every draw binds
+// its textures and buffers through a resource table (SetResources): one
+// quad samples a two-entry texture set (each entry with its own sampler),
+// and another reads a storage buffer that a compute dispatch wrote from
+// another (a read-only and a read-write slot).
 //
 // What it does is reported to the page for a test to check: `hearthSmoke`
-// holds the frame count, the last clear colour, the texture bind groups the
-// device has cached (five, however many frames), the input events seen and
+// holds the frame count, the last clear colour, the resource bind groups
+// the device has cached (eight, however many frames), the input events seen and
 // `expected`, the pixels to check (`clear` for the clear colour); setting
 // `hearthSmoke.paused = true` holds the clear colour, and
 // `hearthSmoke.readRequest = true` reads the next frame back through
@@ -53,10 +57,10 @@ EM_JS(void, smoke_init, (), {
 	globalThis.hearthSmoke = { frames: 0, clear: [0, 0, 0], expected: [], events: [], paused: false, ready: false };
 });
 
-EM_JS(void, smoke_report_frame, (int frames, float r, float g, float b, int textureGroups), {
+EM_JS(void, smoke_report_frame, (int frames, float r, float g, float b, int resourceGroups), {
 	const s = globalThis.hearthSmoke;
 	s.frames = frames;
-	s.textureGroups = textureGroups;
+	s.resourceGroups = resourceGroups;
 	s.clear = [r, g, b];
 	s.ready = true;
 });
@@ -128,8 +132,8 @@ struct Push {
 }
 )";
 
-	// Group 0's one texture and sampler, as WebGpuDevice::CreatePipeline
-	// lays them out (texture 2i, sampler 2i + 1). The push block places
+	// Group 0's one texture and sampler, as a one-slot resource layout
+	// numbers them (the texture, then its sampler). The push block places
 	// the unit quad: offset.xy its centre, offset.zw its half size.
 	constexpr const char* kTexturedShader = R"(
 struct Push {
@@ -172,7 +176,7 @@ struct Push {
 
 	// The depth texture through a comparison sampler (LESS against the
 	// reference color.x) and the colours from a storage buffer: group 0 is
-	// a Depth pair, then one storage buffer.
+	// a ShadowTexture slot, then a Buffer slot.
 	constexpr const char* kCompareShader = R"(
 struct Push {
 	color : vec4f,
@@ -267,11 +271,84 @@ struct Varyings {
 }
 )";
 
+	// A two-entry texture set: the left half reads entry 0, the right half
+	// entry 1, each through its own sampler (the textures' own).
+	constexpr const char* kSetShader = R"(
+struct Push {
+	color : vec4f,
+	offset : vec4f,
+}
+@group(1) @binding(0) var<storage, read> pc : Push;
+@group(0) @binding(0) var t0 : texture_2d<f32>;
+@group(0) @binding(1) var s0 : sampler;
+@group(0) @binding(2) var t1 : texture_2d<f32>;
+@group(0) @binding(3) var s1 : sampler;
+
+struct Varyings {
+	@builtin(position) position : vec4f,
+	@location(0) uv : vec2f,
+}
+
+@vertex fn vs(@location(0) position : vec2f, @location(1) uv : vec2f) -> Varyings {
+	var out : Varyings;
+	out.position = vec4f(position * pc.offset.zw + pc.offset.xy, 0.0, 1.0);
+	out.uv = uv;
+	return out;
+}
+
+@fragment fn fs(in : Varyings) -> @location(0) vec4f {
+	if (in.uv.x < 0.5) {
+		return textureSampleLevel(t0, s0, vec2f(0.25, 0.25), 0.0);
+	}
+	return textureSampleLevel(t1, s1, vec2f(0.75, 0.25), 0.0);
+}
+)";
+
+	// A compute pass doubles a read-only buffer into a read-write one
+	// (2v + 1); a quad shows the result as its colour.
+	constexpr const char* kComputeShader = R"(
+struct Values {
+	v : array<u32>,
+}
+@group(0) @binding(0) var<storage, read> source : Values;
+@group(0) @binding(1) var<storage, read_write> result : Values;
+
+@compute @workgroup_size(4) fn main(@builtin(global_invocation_id) id : vec3u) {
+	result.v[id.x] = source.v[id.x] * 2u + 1u;
+}
+)";
+	constexpr const char* kComputedShader = R"(
+struct Push {
+	color : vec4f,
+	offset : vec4f,
+}
+struct Values {
+	v : array<u32>,
+}
+@group(1) @binding(0) var<storage, read> pc : Push;
+@group(0) @binding(0) var<storage, read> values : Values;
+
+@vertex fn vs(@location(0) position : vec2f, @location(1) uv : vec2f) -> @builtin(position) vec4f {
+	return vec4f(position * pc.offset.zw + pc.offset.xy, 0.0, 1.0);
+}
+
+@fragment fn fs() -> @location(0) vec4f {
+	return vec4f(f32(values.v[0]), f32(values.v[1]), f32(values.v[2]), 255.0) / 255.0;
+}
+)";
+
 	struct Push
 	{
 		float Color[4];
 		float Offset[4];
 	};
+
+	// The set quad, bottom right (x 256..304, y 150..180), and the computed
+	// quad, right of centre (x 272..304, y 90..110), with the values the
+	// dispatch doubles.
+	constexpr Push kSetQuad = { {}, { 0.75f, -0.65f, 0.15f, 0.15f } };
+	constexpr Push kComputedQuad = { {}, { 0.85f, 0.0f, 0.1f, 0.1f } };
+	constexpr uint32_t kComputeSource[4] = { 50, 100, 20, 0 };
 
 	// The cube quad, top right (x 256..304, y 10..40 of 320x200); its faces'
 	// colours at level 0, and what the clear writes into +Y's level 1.
@@ -410,6 +487,11 @@ struct Varyings {
 		probes.push_back({ 294, 25, { byte(kCubeClear[0]), byte(kCubeClear[1]), byte(kCubeClear[2]) }, false });
 		probes.push_back({ 28, 165, { byte(kDepthQuad.Color[0]), byte(kDepthQuad.Color[0]), byte(kDepthQuad.Color[0]) }, false });
 		probes.push_back({ 52, 165, { 255, 255, 255 }, false });
+		// The set: entry 0 is the level-coloured texture at level 0, entry 1
+		// the quadrants' top right (decoded to linear).
+		probes.push_back({ 266, 165, { kLevelColours[0][0], kLevelColours[0][1], kLevelColours[0][2] }, false });
+		probes.push_back({ 294, 165, { SrgbToLinearByte(kQuadrants[1][0]), SrgbToLinearByte(kQuadrants[1][1]), SrgbToLinearByte(kQuadrants[1][2]) }, false });
+		probes.push_back({ 288, 100, { (int)kComputeSource[0] * 2 + 1, (int)kComputeSource[1] * 2 + 1, (int)kComputeSource[2] * 2 + 1 }, false });
 		return probes;
 	}
 
@@ -436,6 +518,11 @@ struct Varyings {
 		rhi::TextureHandle Cube;
 		rhi::TextureHandle CubeFaceView; // +Y, level 1
 		rhi::TextureHandle CubeXView;    // +X, level 0 (read back)
+		rhi::PipelineHandle SetPipeline;
+		rhi::PipelineHandle ComputePipeline;
+		rhi::PipelineHandle ComputedPipeline;
+		rhi::BufferHandle ComputeSource;
+		rhi::BufferHandle ComputeResult;
 		rhi::CommandListHandle List;
 		// The offscreen target, with ?offscreen.
 		rhi::TextureHandle Offscreen;
@@ -495,8 +582,12 @@ struct Varyings {
 		smoke.Width = offscreen ? smoke.Width : smoke.Presenter->Width();
 		smoke.Height = offscreen ? smoke.Height : smoke.Presenter->Height();
 		rhi::CommandList& list = *smoke.Device->GetCommandList(smoke.List);
-		auto& webList = static_cast<webgpu::WebGpuCommandList&>(list);
 		list.Begin();
+
+		list.BindPipeline(smoke.ComputePipeline);
+		const rhi::ResourceBinding compute[] = { rhi::ResourceBinding::Of(smoke.ComputeSource), rhi::ResourceBinding::Of(smoke.ComputeResult) };
+		list.SetResources(compute);
+		list.Dispatch(1, 1, 1);
 
 		rhi::AttachmentDesc cubeFace;
 		cubeFace.Colors[0] = smoke.CubeFaceView;
@@ -544,22 +635,36 @@ struct Varyings {
 		list.BindVertexBuffer(smoke.Quad);
 		for (uint32_t i = 0; i < 2; ++i)
 		{
-			webList.BindTextures({ &smoke.Textures[i], 1 }, { &smoke.Sampler, 1 });
+			const rhi::ResourceBinding texture[] = { rhi::ResourceBinding::Of(smoke.Textures[i], smoke.Sampler) };
+			list.SetResources(texture);
 			list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kQuads[i], sizeof kQuads[i]);
 			list.Draw(6);
 		}
 		list.BindPipeline(smoke.ComparePipeline);
-		webList.BindTextures({ &smoke.Depth, 1 }, { &smoke.CompareSampler, 1 });
-		webList.BindStorageBuffers({ &smoke.Colours, 1 });
+		const rhi::ResourceBinding compareResources[] = { rhi::ResourceBinding::Of(smoke.Depth, smoke.CompareSampler), rhi::ResourceBinding::Of(smoke.Colours) };
+		list.SetResources(compareResources);
 		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kCompareQuad, sizeof kCompareQuad);
 		list.Draw(6);
 		list.BindPipeline(smoke.CubePipeline);
-		webList.BindTextures({ &smoke.Cube, 1 }, { &smoke.Sampler, 1 });
+		const rhi::ResourceBinding cube[] = { rhi::ResourceBinding::Of(smoke.Cube, smoke.Sampler) };
+		list.SetResources(cube);
 		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kCubeQuad, sizeof kCubeQuad);
 		list.Draw(6);
 		list.BindPipeline(smoke.DepthReadPipeline);
-		webList.BindTextures({ &smoke.Depth, 1 }, { &smoke.NearestSampler, 1 });
+		const rhi::ResourceBinding depthValues[] = { rhi::ResourceBinding::Of(smoke.Depth, smoke.NearestSampler) };
+		list.SetResources(depthValues);
 		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kDepthReadQuad, sizeof kDepthReadQuad);
+		list.Draw(6);
+		list.BindPipeline(smoke.SetPipeline);
+		const rhi::TextureHandle setEntries[] = { smoke.Textures[1], smoke.Textures[0] };
+		const rhi::ResourceBinding set[] = { rhi::ResourceBinding::OfSet(setEntries) };
+		list.SetResources(set);
+		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kSetQuad, sizeof kSetQuad);
+		list.Draw(6);
+		list.BindPipeline(smoke.ComputedPipeline);
+		const rhi::ResourceBinding computed[] = { rhi::ResourceBinding::Of(smoke.ComputeResult) };
+		list.SetResources(computed);
+		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kComputedQuad, sizeof kComputedQuad);
 		list.Draw(6);
 		list.EndRendering();
 		list.End();
@@ -594,7 +699,7 @@ struct Varyings {
 		}
 		if (!offscreen)
 			smoke.Presenter->EndFrame();
-		smoke_report_frame(++smoke.Drawn, smoke.Clear[0], smoke.Clear[1], smoke.Clear[2], (int)smoke.Device->CachedTextureGroups());
+		smoke_report_frame(++smoke.Drawn, smoke.Clear[0], smoke.Clear[1], smoke.Clear[2], (int)smoke.Device->CachedResourceGroups());
 	}
 
 	void Start(Smoke& smoke)
@@ -655,7 +760,9 @@ struct Varyings {
 		textured.FragmentShader = device.CreateShaderFromDesc(texturedFragment);
 		textured.VertexStride = 4 * sizeof(float);
 		textured.VertexAttributes = quadAttributes;
-		smoke.TexturedPipeline = device.CreatePipeline(textured, 1, "smoke_textured");
+		const rhi::ResourceSlot texturedSlots[] = { { .Kind = rhi::ResourceKind::Texture, .Name = "texture" } };
+		textured.Resources.Slots = texturedSlots;
+		smoke.TexturedPipeline = device.CreatePipeline(textured, "smoke_textured");
 
 		// Two triangles; the top of the quad (clip-space y = 1) is the
 		// texture's first row.
@@ -698,8 +805,12 @@ struct Varyings {
 		rhi::PipelineStateDesc compare = textured;
 		compare.VertexShader = device.CreateShaderFromDesc(compareVertex);
 		compare.FragmentShader = device.CreateShaderFromDesc(compareFragment);
-		const webgpu::TextureBinding compareTextures[] = { { webgpu::TextureBindingKind::Depth } };
-		smoke.ComparePipeline = device.CreatePipeline(compare, webgpu::BindingLayout{ compareTextures, 1 }, "smoke_compare");
+		const rhi::ResourceSlot compareSlots[] = {
+			{ .Kind = rhi::ResourceKind::ShadowTexture, .Name = "depth" },
+			{ .Kind = rhi::ResourceKind::Buffer, .Name = "colours" },
+		};
+		compare.Resources.Slots = compareSlots;
+		smoke.ComparePipeline = device.CreatePipeline(compare, "smoke_compare");
 
 		rhi::TextureDesc depthTexture;
 		depthTexture.Width = kDepthSize;
@@ -719,8 +830,9 @@ struct Varyings {
 		rhi::PipelineStateDesc depthRead = textured;
 		depthRead.VertexShader = device.CreateShaderFromDesc(depthReadVertex);
 		depthRead.FragmentShader = device.CreateShaderFromDesc(depthReadFragment);
-		const webgpu::TextureBinding depthReadTextures[] = { { webgpu::TextureBindingKind::Unfilterable } };
-		smoke.DepthReadPipeline = device.CreatePipeline(depthRead, webgpu::BindingLayout{ depthReadTextures, 0 }, "smoke_depth_read");
+		const rhi::ResourceSlot depthReadSlots[] = { { .Kind = rhi::ResourceKind::TextureUnfilterable, .Name = "depth values" } };
+		depthRead.Resources.Slots = depthReadSlots;
+		smoke.DepthReadPipeline = device.CreatePipeline(depthRead, "smoke_depth_read");
 		smoke.NearestSampler = device.CreateSampler({ .Linear = false, .Repeat = false }, "smoke.nearestSampler");
 		smoke.Colours = device.CreateBuffer({ sizeof kCompareColours, false, rhi::BufferUsage::Storage }, "smoke.colours");
 		device.SetBufferData(smoke.Colours, kCompareColours, sizeof kCompareColours, 0);
@@ -735,8 +847,9 @@ struct Varyings {
 		rhi::PipelineStateDesc cubeDesc = textured;
 		cubeDesc.VertexShader = device.CreateShaderFromDesc(cubeVertex);
 		cubeDesc.FragmentShader = device.CreateShaderFromDesc(cubeFragment);
-		const webgpu::TextureBinding cubeTextures[] = { { webgpu::TextureBindingKind::Filterable, rhi::TextureDimension::Cube } };
-		smoke.CubePipeline = device.CreatePipeline(cubeDesc, webgpu::BindingLayout{ cubeTextures, 0 }, "smoke_cube");
+		const rhi::ResourceSlot cubeSlots[] = { { .Kind = rhi::ResourceKind::Texture, .Dimension = rhi::TextureDimension::Cube, .Name = "cube" } };
+		cubeDesc.Resources.Slots = cubeSlots;
+		smoke.CubePipeline = device.CreatePipeline(cubeDesc, "smoke_cube");
 
 		rhi::TextureDesc cubeTexture;
 		cubeTexture.Width = kCubeSize;
@@ -756,6 +869,51 @@ struct Varyings {
 		}
 		smoke.CubeFaceView = device.CreateTextureView(smoke.Cube, { .BaseMip = 1, .MipCount = 1, .BaseLayer = 2, .LayerCount = 1 }, "smoke.cube.+Y.1");
 		smoke.CubeXView = device.CreateTextureView(smoke.Cube, { .BaseMip = 0, .MipCount = 1, .BaseLayer = 0, .LayerCount = 1 }, "smoke.cube.+X.0");
+
+		rhi::ShaderDesc setVertex;
+		setVertex.Wgsl = kSetShader;
+		setVertex.Stage = rhi::ShaderStage::Vertex;
+		setVertex.DebugName = "smoke_set.vert";
+		rhi::ShaderDesc setFragment = setVertex;
+		setFragment.Stage = rhi::ShaderStage::Fragment;
+		setFragment.DebugName = "smoke_set.frag";
+		rhi::PipelineStateDesc setDesc = textured;
+		setDesc.VertexShader = device.CreateShaderFromDesc(setVertex);
+		setDesc.FragmentShader = device.CreateShaderFromDesc(setFragment);
+		const rhi::ResourceSlot setSlots[] = { { .Kind = rhi::ResourceKind::TextureSet, .Capacity = 2, .Name = "set" } };
+		setDesc.Resources.Slots = setSlots;
+		smoke.SetPipeline = device.CreatePipeline(setDesc, "smoke_set");
+		if (device.ResourceSetCapacity(setSlots[0]) != 2 || device.ResourceSetEntry(smoke.Textures[0], {}, 1) != 1)
+			HEARTH_LOG_ERROR(LogSmoke, "a set slot's capacity or entry index is not WebGPU's");
+
+		rhi::ShaderDesc computeShader;
+		computeShader.Wgsl = kComputeShader;
+		computeShader.Stage = rhi::ShaderStage::Compute;
+		computeShader.DebugName = "smoke_double.comp";
+		rhi::ComputePipelineDesc computeDesc;
+		computeDesc.ComputeShader = device.CreateShaderFromDesc(computeShader);
+		const rhi::ResourceSlot computeSlots[] = {
+			{ .Kind = rhi::ResourceKind::Buffer, .Name = "source" },
+			{ .Kind = rhi::ResourceKind::BufferRW, .Name = "result" },
+		};
+		computeDesc.Resources.Slots = computeSlots;
+		smoke.ComputePipeline = device.CreateComputePipeline(computeDesc, "smoke_double");
+		smoke.ComputeSource = device.CreateBuffer({ sizeof kComputeSource, false, rhi::BufferUsage::Storage }, "smoke.computeSource");
+		device.SetBufferData(smoke.ComputeSource, kComputeSource, sizeof kComputeSource, 0);
+		smoke.ComputeResult = device.CreateBuffer({ sizeof kComputeSource, false, rhi::BufferUsage::Storage }, "smoke.computeResult");
+		rhi::ShaderDesc computedVertex;
+		computedVertex.Wgsl = kComputedShader;
+		computedVertex.Stage = rhi::ShaderStage::Vertex;
+		computedVertex.DebugName = "smoke_computed.vert";
+		rhi::ShaderDesc computedFragment = computedVertex;
+		computedFragment.Stage = rhi::ShaderStage::Fragment;
+		computedFragment.DebugName = "smoke_computed.frag";
+		rhi::PipelineStateDesc computedDesc = textured;
+		computedDesc.VertexShader = device.CreateShaderFromDesc(computedVertex);
+		computedDesc.FragmentShader = device.CreateShaderFromDesc(computedFragment);
+		const rhi::ResourceSlot computedSlots[] = { { .Kind = rhi::ResourceKind::Buffer, .Name = "values" } };
+		computedDesc.Resources.Slots = computedSlots;
+		smoke.ComputedPipeline = device.CreatePipeline(computedDesc, "smoke_computed");
 
 		for (const Probe& p : Probes(320, 200))
 			smoke_report_expected((int)p.X, (int)p.Y, p.Rgb[0], p.Rgb[1], p.Rgb[2], p.Clear ? 1 : 0);

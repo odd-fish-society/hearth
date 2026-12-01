@@ -9,6 +9,7 @@
 #include "hearth/rhi/States.h"
 #include "hearth/rhi/Format.h"
 #include "hearth/rhi/BarrierDesc.h"
+#include "hearth/rhi/Resources.h"
 
 #include <cstdint>
 #include <span>
@@ -67,14 +68,6 @@ namespace hearth::rhi {
 				DepthTarget == other.DepthTarget && Cube == other.Cube && Sampler == other.Sampler;
 		}
 		bool operator!=(const TextureDesc& other) const { return !(*this == other); }
-	};
-
-	// How a view samples: one 2D level range of one layer, or a cube (six
-	// layers).
-	enum class TextureDimension : uint8_t
-	{
-		Texture2D,
-		Cube,
 	};
 
 	// A part of a texture seen as a texture of its own (CreateTextureView):
@@ -141,15 +134,21 @@ namespace hearth::rhi {
 
 		uint32_t PushConstantSize = 0;
 		uint32_t PushConstantStages = 1; // vertex = 1; VERTEX|FRAGMENT = 1 | 16
+
+		// The resources the shaders read (Resources.h), bound per draw with
+		// CommandList::SetResources. On Vulkan the slots' uints take
+		// [Resources.PushOffset, + 4 x slots) of the push range.
+		ResourceLayout Resources;
 	};
 
 	// A compute pipeline: one shader, the global bindless set at set 0 (as
-	// every pipeline), and a push-constant range for the compute stage
-	// (kPushStageCompute).
+	// every pipeline), a push-constant range for the compute stage
+	// (kPushStageCompute) and its resources, as a graphics pipeline's.
 	struct ComputePipelineDesc
 	{
 		ShaderHandle ComputeShader;
 		uint32_t PushConstantSize = 0;
+		ResourceLayout Resources;
 	};
 
 	enum class ShaderStage : uint8_t { Vertex, Fragment, Compute };
@@ -179,10 +178,10 @@ namespace hearth::rhi {
 		virtual void DestroyBuffer(BufferHandle handle) = 0;
 		virtual void SetBufferData(BufferHandle handle, const void* data, uint64_t size, uint64_t offset = 0) = 0;
 		virtual void UploadBufferViaStaging(BufferHandle handle, const void* data, uint64_t size) = 0;
-		// Bind a storage buffer into the bindless storage binding (binding
-		// 1) at `index` (the per-frame/per-material SSBOs' descriptor write;
-		// the handle remembers the slot so DestroyBuffer retires it).
-		virtual void WriteBindlessBuffer(uint32_t index, BufferHandle handle) = 0;
+		// A storage buffer's slot in the bindless storage array (binding 1),
+		// given at CreateBuffer to every buffer made with
+		// BufferUsage::Storage and retired with it (~0u for any other).
+		virtual uint32_t GetBindlessIndex(BufferHandle handle) = 0;
 
 		virtual TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) = 0;
 		// The baked-mip path: every level already carries final pixels (the
@@ -215,6 +214,17 @@ namespace hearth::rhi {
 		virtual void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) = 0;
 		// The texture's slot in the global bindless set (the per-draw push).
 		virtual uint32_t GetBindlessIndex(TextureHandle handle) = 0;
+
+		// How many entries a TextureSet slot may bind at once: Vulkan's
+		// bindless table, or on WebGPU the slot's Capacity. A batch that
+		// fills a set starts another.
+		virtual uint32_t ResourceSetCapacity(const ResourceSlot& slot) = 0;
+		// What a shader receives for the set entry at `position` holding
+		// `texture` and `sampler` (invalid: the texture's own): on Vulkan
+		// the packed global index (Resources.h), on WebGPU the position.
+		virtual uint32_t ResourceSetEntry(TextureHandle texture, SamplerHandle sampler, uint32_t position) = 0;
+
+		virtual DeviceLimits GetLimits() const = 0;
 
 		virtual SamplerHandle CreateSampler(const SamplerDesc& desc, const char* debugName) = 0;
 		virtual void DestroySampler(SamplerHandle handle) = 0;

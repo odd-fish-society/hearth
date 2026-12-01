@@ -3,6 +3,10 @@
 #include "hearth/rhi/vulkan/VulkanCommon.h"
 #include "hearth/rhi/vulkan/VulkanDevice.h"
 #include "hearth/rhi/vulkan/VulkanShaderModule.h"
+#include "hearth/rhi/Resources.h"
+
+#include <string>
+#include <vector>
 
 namespace hearth::rhi {
 
@@ -47,6 +51,12 @@ namespace hearth::rhi {
 		// against that layout then uses the combined stage flags.
 		uint32_t PushConstantSize = 0;
 		VkShaderStageFlags PushConstantStages = VK_SHADER_STAGE_VERTEX_BIT;
+
+		// The resource layout (Resources.h): its slots (names held apart, so
+		// the spec owns them) and where their uints go in the push range.
+		std::vector<ResourceSlot> ResourceSlots;
+		std::vector<std::string> ResourceNames;
+		uint32_t ResourcePushOffset = 0;
 
 		VkFormat ColorAttachmentFormats[8] = {};
 		uint32_t ColorAttachmentCount = 1;
@@ -102,6 +112,11 @@ namespace hearth::rhi {
 		VkPipeline GetHandle() const { return m_Pipeline; }
 		VkPipelineLayout GetLayout() const { return m_Layout; }
 		VkPipelineBindPoint GetBindPoint() const { return m_BindPoint; }
+		// The resource layout CommandList::SetResources binds against.
+		const std::vector<ResourceSlot>& GetResourceSlots() const { return m_ResourceSlots; }
+		const std::string& GetResourceName(size_t slot) const { return m_ResourceNames[slot]; }
+		uint32_t GetResourcePushOffset() const { return m_ResourcePushOffset; }
+		VkShaderStageFlags GetPushConstantStages() const { return m_PushConstantStages; }
 
 		// The in-place rebuild's swap (`other` is left holding the old
 		// objects for the retire queue).
@@ -116,6 +131,10 @@ namespace hearth::rhi {
 		VkPipelineLayout m_Layout = VK_NULL_HANDLE;
 		VkPipeline m_Pipeline = VK_NULL_HANDLE;
 		VkPipelineBindPoint m_BindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+		std::vector<ResourceSlot> m_ResourceSlots;
+		std::vector<std::string> m_ResourceNames;
+		uint32_t m_ResourcePushOffset = 0;
+		VkShaderStageFlags m_PushConstantStages = 0;
 	};
 
 }

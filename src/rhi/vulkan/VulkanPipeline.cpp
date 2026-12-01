@@ -6,6 +6,10 @@ namespace hearth::rhi {
 	                          VkPipelineCache cache)
 	{
 		m_Device = &device;
+		m_ResourceSlots = spec.ResourceSlots;
+		m_ResourceNames = spec.ResourceNames;
+		m_ResourcePushOffset = spec.ResourcePushOffset;
+		m_PushConstantStages = spec.PushConstantStages;
 
 		// A single push-constant range. Stage flags default to VERTEX_BIT;
 		// a pipeline may set VERTEX_BIT | FRAGMENT_BIT so the fragment stage

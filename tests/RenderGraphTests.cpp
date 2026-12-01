@@ -25,7 +25,7 @@ namespace hearth::rg_tests {
 		void DestroyBuffer(rhi::BufferHandle) override {}
 		void SetBufferData(rhi::BufferHandle, const void*, uint64_t, uint64_t) override {}
 		void UploadBufferViaStaging(rhi::BufferHandle, const void*, uint64_t) override {}
-		void WriteBindlessBuffer(uint32_t, rhi::BufferHandle) override {}
+		uint32_t GetBindlessIndex(rhi::BufferHandle) override { return ~0u; }
 
 		rhi::TextureHandle CreateTexture(const rhi::TextureDesc&, const void*, uint64_t, const char*) override
 		{
@@ -60,6 +60,9 @@ namespace hearth::rg_tests {
 		rhi::TextureHandle CreateTextureView(rhi::TextureHandle, const rhi::TextureViewDesc&, const char*) override { return {}; }
 		void UpdateTextureBakedMips(rhi::TextureHandle, const std::vector<std::vector<uint8_t>>&) override {}
 		uint32_t GetBindlessIndex(rhi::TextureHandle) override { return 0; }
+		uint32_t ResourceSetCapacity(const rhi::ResourceSlot&) override { return 0; }
+		uint32_t ResourceSetEntry(rhi::TextureHandle, rhi::SamplerHandle, uint32_t position) override { return position; }
+		rhi::DeviceLimits GetLimits() const override { return {}; }
 
 		rhi::SamplerHandle CreateSampler(const rhi::SamplerDesc&, const char*) override { return {}; }
 		void DestroySampler(rhi::SamplerHandle) override {}
@@ -118,6 +121,7 @@ namespace hearth::rg_tests {
 		void BindPipeline(rhi::PipelineHandle) override {}
 		void BindGlobalSet() override {}
 		void PushConstants(uint32_t, uint32_t, const void*, uint32_t) override {}
+		void SetResources(std::span<const rhi::ResourceBinding>) override {}
 		void BindVertexBuffer(rhi::BufferHandle, uint64_t) override {}
 		void BindIndexBuffer(rhi::BufferHandle, uint64_t) override {}
 		void Draw(uint32_t, uint32_t, uint32_t, uint32_t) override {}

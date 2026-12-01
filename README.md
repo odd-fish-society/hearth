@@ -147,16 +147,27 @@ auto& fill = graph.AddPass("Fill");
 fill.Write(target, rhi::BufferState::ComputeWrite);
 fill.SetExecute([&](rhi::CommandList& list, const rg::PassResources&) {
     list.BindPipeline(pipeline);
-    list.BindGlobalSet();
+    const rhi::ResourceBinding resources[] = { rhi::ResourceBinding::Of(buffer) };
+    list.SetResources(resources);
     list.Dispatch(groups, 1, 1);
 });
 graph.Compile();
 graph.Execute(device, list);
 ```
 
-- **One bindless set per frame slot.** Every texture and storage buffer
-  has an index in it; a write reaches a slot's set when that slot next
-  starts recording, so writing a live index is always safe.
+- **Resource tables** (`hearth/rhi/Resources.h`): a pipeline declares the
+  resources its shaders read, slot by slot (textures and their samplers,
+  depth by value or by comparison, read-only and read-write storage
+  buffers, cubes, sets of textures), and `CommandList::SetResources` binds
+  them in that order on either device. Vulkan pushes each slot's index into
+  the bindless set (a texture's packs its image and its sampler); WebGPU
+  builds and caches the bind group. A slot that gets the wrong kind of
+  resource is an error, the same on both.
+- **One bindless set per frame slot.** Every texture, sampler and storage
+  buffer has an index in it (sampled images and samplers apart, so any
+  texture pairs with any sampler); a write reaches a slot's set when that
+  slot next starts recording, so writing a live index is always safe.
+  Samplers are cached by their description and live as long as the device.
 - **Cubes, mip chains and views.** `TextureDesc::Cube` makes six square
   faces (+X -X +Y -Y +Z -Z) sampled as one cube; a cube, or a render
   target with `MipLevels` > 1, starts in the sampled state.

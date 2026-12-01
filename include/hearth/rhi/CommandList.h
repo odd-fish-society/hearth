@@ -12,6 +12,7 @@
 #include "hearth/rhi/States.h"
 #include "hearth/rhi/Format.h"
 #include "hearth/rhi/BarrierDesc.h"
+#include "hearth/rhi/Resources.h"
 
 #include <cstdint>
 #include <span>
@@ -70,6 +71,14 @@ namespace hearth::rhi {
 		// BindPipeline (the set layout lives in the pipeline layout).
 		virtual void BindGlobalSet() = 0;
 		virtual void PushConstants(uint32_t stages, uint32_t offset, const void* data, uint32_t size) = 0;
+		// The bound pipeline's resources (its ResourceLayout) for the draws
+		// or dispatches that follow: one binding per slot, in slot order.
+		// After BindPipeline; a later BindPipeline needs its own call. A
+		// binding that does not suit its slot (a missing or dead resource, a
+		// texture of another dimension, a comparison sampler on a plain
+		// slot or none on a shadow one, a buffer made without Storage) is an
+		// error: logged, and asserted in debug builds.
+		virtual void SetResources(std::span<const ResourceBinding> bindings) = 0;
 		virtual void BindVertexBuffer(BufferHandle buffer, uint64_t offset = 0) = 0;
 		virtual void BindIndexBuffer(BufferHandle buffer, uint64_t offset = 0) = 0;
 

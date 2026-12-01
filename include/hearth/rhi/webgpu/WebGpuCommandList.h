@@ -41,24 +41,26 @@ namespace hearth::rhi::webgpu {
 		struct CopyBufferToBuffer { BufferHandle Src, Dst; uint64_t SrcOffset, DstOffset, Size; };
 		struct CopyBufferToTexture { BufferHandle Src; TextureHandle Dst; uint32_t Width, Height; };
 		struct CopyTextureToBuffer { TextureHandle Src; BufferHandle Dst; uint32_t Width, Height; };
-		// Group 0's textures and samplers for the draws that follow.
-		struct BindTextures
+		// One slot's binding (CommandList::SetResources): a set's entries
+		// are [FirstEntry, FirstEntry + EntryCount) of the list's entries.
+		struct ResourceBinding
 		{
-			TextureHandle Textures[16];
-			SamplerHandle Samplers[16];
-			uint32_t Count = 0;
+			TextureHandle Texture;
+			SamplerHandle Sampler;
+			BufferHandle Buffer;
+			uint32_t FirstEntry = 0, EntryCount = 0;
 		};
-		// Group 0's read-only storage buffers for the draws that follow
-		// (whole buffers).
-		struct BindStorageBuffers
+		struct ResourceSetEntry
 		{
-			BufferHandle Buffers[4];
-			uint32_t Count = 0;
+			TextureHandle Texture;
+			SamplerHandle Sampler;
 		};
+		// Bindings [First, First + Count) of the list's bindings.
+		struct SetResources { uint32_t First, Count; };
 
 		using Command = std::variant<BeginRendering, EndRendering, SetViewport, SetScissor, BindPipeline, PushConstants,
 			BindVertexBuffer, BindIndexBuffer, Draw, DrawIndexed, Dispatch, CopyBufferToBuffer, CopyBufferToTexture, CopyTextureToBuffer,
-			BindTextures, BindStorageBuffers>;
+			SetResources>;
 
 	} // namespace cmd
 
@@ -92,22 +94,10 @@ namespace hearth::rhi::webgpu {
 		// push-constant buffer at each draw or dispatch that follows a
 		// change, bound at group 1 with a dynamic offset.
 		void PushConstants(uint32_t stages, uint32_t offset, const void* data, uint32_t size) override;
-		// The textures and samplers of group 0 for the draws that follow
-		// (WebGPU only: a pipeline made with a binding layout, see
-		// WebGpuDevice::CreatePipeline). Texture i pairs with sampler i;
-		// at most kMaxBoundTextures, and as many as the pipeline declares
-		// (extra pairs are ignored, too few - or one that does not suit its
-		// pair's kind - skip the draw with an error). Like the rest of a
-		// list's state, they stay bound across pipelines and render passes
-		// until the next call.
-		void BindTextures(std::span<const TextureHandle> textures, std::span<const SamplerHandle> samplers);
-		// WebGPU's default per-stage limit of sampled textures and samplers.
-		static constexpr uint32_t kMaxBoundTextures = 16;
-		// Group 0's read-only storage buffers for the draws that follow, the
-		// same way: buffer j is the pipeline's storage buffer j, made with
-		// BufferUsage::Storage; at most kMaxBoundStorageBuffers.
-		void BindStorageBuffers(std::span<const BufferHandle> buffers);
-		static constexpr uint32_t kMaxBoundStorageBuffers = 4;
+		// Group 0 for the draws or dispatches that follow, built (and cached)
+		// by the device when they replay; a binding that does not suit its
+		// slot skips them with an error.
+		void SetResources(std::span<const ResourceBinding> bindings) override;
 
 		void BindVertexBuffer(BufferHandle buffer, uint64_t offset) override;
 		// 32-bit indices, as on Vulkan.
@@ -132,6 +122,8 @@ namespace hearth::rhi::webgpu {
 
 		const std::vector<cmd::Command>& Commands() const { return m_Commands; }
 		const std::vector<uint8_t>& Bytes() const { return m_Bytes; }
+		const std::vector<cmd::ResourceBinding>& Resources() const { return m_Resources; }
+		const std::vector<cmd::ResourceSetEntry>& SetEntries() const { return m_SetEntries; }
 		// Draws and dispatches in the stream: an upper bound on the
 		// push-constant snapshots its replay writes.
 		uint32_t WorkCount() const { return m_WorkCount; }
@@ -141,6 +133,8 @@ namespace hearth::rhi::webgpu {
 	private:
 		std::vector<cmd::Command> m_Commands;
 		std::vector<uint8_t> m_Bytes;
+		std::vector<cmd::ResourceBinding> m_Resources;
+		std::vector<cmd::ResourceSetEntry> m_SetEntries;
 		uint32_t m_WorkCount = 0;
 	};
 

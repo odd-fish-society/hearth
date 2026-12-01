@@ -26,18 +26,22 @@ namespace hearth::platform { class Window; }
 
 namespace hearth::rhi {
 
-	// The standalone sampler (a VulkanImage2D bakes its own
-	// internally; this is the RHI's general form, behind CreateSampler).
+	// The RHI's sampler (CreateSampler): one of the device's cached
+	// samplers (VulkanRhiDevice::AcquireSampler), which the device owns.
+	class VulkanRhiDevice;
 	class VulkanSampler
 	{
 	public:
-		void Init(VulkanDevice& device, const SamplerDesc& desc, const std::string& debugName);
-		void Shutdown();
+		void Init(VulkanRhiDevice& device, const SamplerDesc& desc, const std::string& debugName);
 		VkSampler GetHandle() const;
+		bool IsComparison() const { return m_Comparison; }
+		// Its slot in the sampler array (binding 3).
+		uint32_t GetIndex() const { return m_Index; }
 
 	private:
-		VulkanDevice* m_Device = nullptr;
 		VkSampler m_Sampler = VK_NULL_HANDLE;
+		uint32_t m_Index = 0;
+		bool m_Comparison = false;
 	};
 
 	// The command-list implementation: wraps one VkCommandBuffer and
@@ -65,6 +69,7 @@ namespace hearth::rhi {
 		void SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
 		void SetDepthBias(float constantFactor, float clamp, float slopeFactor) override;
 		void PushConstants(uint32_t stages, uint32_t offset, const void* data, uint32_t size) override;
+		void SetResources(std::span<const ResourceBinding> bindings) override;
 		void BindVertexBuffer(BufferHandle buffer, uint64_t offset = 0) override;
 		void BindIndexBuffer(BufferHandle buffer, uint64_t offset = 0) override;
 		void Draw(uint32_t vertexCount, uint32_t instanceCount = 1,
@@ -89,6 +94,10 @@ namespace hearth::rhi {
 		VkCommandBuffer m_CommandBuffer = VK_NULL_HANDLE;
 		VkPipelineLayout m_BoundLayout = VK_NULL_HANDLE;
 		VkPipelineBindPoint m_BoundBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+		PipelineHandle m_BoundPipeline;
+		// The layout the global set was last bound with (SetResources binds
+		// it when the bound layout has not had it).
+		VkPipelineLayout m_GlobalSetLayoutBound = VK_NULL_HANDLE;
 	};
 
 	// A wrapped external image (CreateTextureFromNativeImage) - the caller owns the
@@ -123,6 +132,7 @@ namespace hearth::rhi {
 		uint32_t BindlessIndex = 0;
 		VkImageSubresourceRange Range{};
 		uint32_t Width = 1, Height = 1;
+		bool Cube = false;
 	};
 
 	// One TextureHandle space: an entry is EXACTLY one of an owned
@@ -171,18 +181,36 @@ namespace hearth::rhi {
 		// write has been applied to EVERY slot's set.
 		static constexpr uint32_t kBindlessTextures = 16384;
 		static constexpr uint32_t kBindlessBuffers = 4096;
+		// The sampler array (binding 3): the device's distinct samplers.
+		static constexpr uint32_t kBindlessSamplers = 1024;
+		// The set's bindings: the combined image + sampler array (every
+		// shader written before resource tables), the storage buffers, the
+		// sampled images (the same index as the combined entry) and the
+		// samplers.
+		static constexpr uint32_t kBindingCombined = 0;
+		static constexpr uint32_t kBindingBuffers = 1;
+		static constexpr uint32_t kBindingImages = 2;
+		static constexpr uint32_t kBindingSamplers = 3;
 
 		VkDescriptorSet GetGlobalDescriptorSet(uint32_t slot) const { return m_GlobalSets[slot]; }
 		VkDescriptorSetLayout GetGlobalSetLayout() const { return m_GlobalSetLayout; }
 
 		uint32_t AllocateBindlessTextureIndex();
+		// Writes the index's combined entry (binding 0) and its sampled
+		// image (binding 2); `sampler` (one of AcquireSampler's) becomes the
+		// index's default sampler, the one a resource binding without a
+		// sampler of its own uses.
 		void WriteTextureDescriptor(uint32_t index, VkImageView imageView, VkSampler sampler, VkImageLayout layout);
-		// The buffer side of the bindless set (binding 1, STORAGE_BUFFER).
-		// The same contract as textures: write once
-		// through the log, recycle the index only after every slot applied
-		// its tombstone.
-		uint32_t AllocateBindlessBufferIndex();
-		void WriteBufferDescriptor(uint32_t index, VkBuffer buffer);
+		// The device's samplers: one per distinct create info (pNext must
+		// be null), alive until the device shuts down, each with its slot in
+		// the sampler array (binding 3). Every sampler the device or its
+		// images use comes from here; nothing destroys one.
+		VkSampler AcquireSampler(const VkSamplerCreateInfo& info, const char* debugName);
+		// A cached sampler's slot in the sampler array.
+		uint32_t GetSamplerIndex(VkSampler sampler) const;
+		// A texture's packed resource index (Resources.h): its slot and the
+		// sampler's (invalid: the texture's default sampler).
+		uint32_t PackedTextureIndex(TextureHandle texture, SamplerHandle sampler);
 		// Applies every logged write with Seq > this slot's last
 		// applied seq to the slot's set in one vkUpdateDescriptorSets batch
 		// (idempotent; called from VulkanCommandList::BindGlobalSet).
@@ -193,7 +221,7 @@ namespace hearth::rhi {
 		void NoteSlotExpected(uint32_t base);
 		void DeactivateWindowSlots(uint32_t base);
 		void QueueTextureForDestruction(VkImage image, VmaAllocation allocation,
-			VkImageView imageView, VkSampler sampler, uint32_t bindlessIndex);
+			VkImageView imageView, uint32_t bindlessIndex);
 		// The submit thread's record-start reset notification - the slot's
 		// command buffers (the last reference to the frame's resources)
 		// are freed here, so the retire entries tagged for this reset can
@@ -206,7 +234,6 @@ namespace hearth::rhi {
 		static constexpr uint64_t kRetireResetDistance = 2;
 		void QueuePipelineForDestruction(VkPipeline pipeline, VkPipelineLayout layout);
 		void QueueShaderForDestruction(VkShaderModule shader);
-		void QueueSamplerForDestruction(VkSampler sampler);
 
 		// Frees every entry whose slot's record-start resets reached its tag
 		// (called once per frame by the program's window frame, after the
@@ -265,8 +292,7 @@ namespace hearth::rhi {
 		void SetBufferData(BufferHandle handle, const void* data, uint64_t size, uint64_t offset = 0) override;
 		// A host-visible buffer's mapped data, for a readback (null otherwise).
 		const void* GetBufferMappedData(BufferHandle handle);
-		// The bindless storage-buffer write (binding 1).
-		void WriteBindlessBuffer(uint32_t index, BufferHandle handle) override;
+		uint32_t GetBindlessIndex(BufferHandle handle) override;
 		void UploadBufferViaStaging(BufferHandle handle, const void* data, uint64_t size) override;
 
 		TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) override;
@@ -280,6 +306,9 @@ namespace hearth::rhi {
 		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
 		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
 		uint32_t GetBindlessIndex(TextureHandle handle) override;
+		uint32_t ResourceSetCapacity(const ResourceSlot& slot) override;
+		uint32_t ResourceSetEntry(TextureHandle texture, SamplerHandle sampler, uint32_t position) override;
+		DeviceLimits GetLimits() const override;
 
 		SamplerHandle CreateSampler(const SamplerDesc& desc, const char* debugName) override;
 		void DestroySampler(SamplerHandle handle) override;
@@ -331,6 +360,12 @@ namespace hearth::rhi {
 		VkPipeline GetPipelineHandle(PipelineHandle handle) const;
 		VkPipelineLayout GetPipelineLayout(PipelineHandle handle) const;
 		VkPipelineBindPoint GetPipelineBindPoint(PipelineHandle handle) const;
+		// The pipeline's resource layout (null for an invalid handle).
+		const VulkanPipeline* GetPipeline(PipelineHandle handle) const { return m_Pipelines.Get(handle); }
+		// One slot's uint for SetResources (Resources.h), or false with the
+		// reason in `error` when the binding does not suit the slot.
+		bool ResolveResource(const ResourceSlot& slot, const ResourceBinding& binding, uint32_t& value, std::string& error);
+		bool ResolveTexture(const ResourceSlot& slot, const ResourceBinding& binding, uint32_t& value, std::string& error);
 
 	private:
 		// `slot` (DestroyBuffer's) is the RHI handle whose table slot
@@ -365,12 +400,14 @@ namespace hearth::rhi {
 		// (ApplyDescriptorLog).
 		struct DescriptorWriteLogEntry
 		{
-			enum class Kind : uint8_t { Texture, Buffer, Tombstone };
+			// A Texture or Tombstone entry writes binding 0 and binding 2 at
+			// its index; a Sampler entry writes binding 3.
+			enum class Kind : uint8_t { Texture, Buffer, Tombstone, Sampler };
 
 			Kind           Kind_ = Kind::Texture;
 			uint64_t       Seq = 0;
 			uint32_t       Index = 0; // array element in the bindless binding
-			uint32_t       Binding = 0; // the bindless binding (0 = textures, 1 = buffers)
+			uint32_t       Binding = 0; // the bindless binding (0 = textures, 1 = buffers, 3 = samplers)
 			VkImageView    ImageView = VK_NULL_HANDLE;
 			VkSampler      Sampler = VK_NULL_HANDLE;
 			VkImageLayout  ImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -390,7 +427,7 @@ namespace hearth::rhi {
 
 		struct RetireEntry
 		{
-			enum class Kind : uint8_t { Texture, Buffer, Pipeline, Shader, Sampler };
+			enum class Kind : uint8_t { Texture, Buffer, Pipeline, Shader };
 
 			Kind        Kind_ = Kind::Texture;
 			// The frame-boundary tag - the entry frees once the SLOT's
@@ -403,7 +440,6 @@ namespace hearth::rhi {
 			VkImage     Image = VK_NULL_HANDLE;
 			VmaAllocation Allocation = VK_NULL_HANDLE;
 			VkImageView ImageView = VK_NULL_HANDLE;
-			VkSampler   Sampler = VK_NULL_HANDLE;
 			VkBuffer    Buffer = VK_NULL_HANDLE;
 			VkPipeline  Pipeline = VK_NULL_HANDLE;
 			VkPipelineLayout Layout = VK_NULL_HANDLE;
@@ -671,6 +707,10 @@ namespace hearth::rhi {
 		// tail. Guarded by m_DescriptorLogMutex.
 		std::vector<DescriptorWriteLogEntry> m_CurrentTextureDescriptors;
 		std::vector<DescriptorWriteLogEntry> m_CurrentBufferDescriptors;
+		std::vector<DescriptorWriteLogEntry> m_CurrentSamplerDescriptors;
+		// Each texture index's default sampler slot (WriteTextureDescriptor),
+		// read lock-free by the record threads (SetResources).
+		std::unique_ptr<std::atomic<uint32_t>[]> m_TextureDefaultSampler = std::make_unique<std::atomic<uint32_t>[]>(kBindlessTextures);
 		// False until a slot's first apply (and again from NoteSlotExpected):
 		// that apply is the full re-seed from the tables above.
 		bool m_SlotSeeded[VulkanDevice::TotalFrameSlots] = {};
@@ -694,6 +734,19 @@ namespace hearth::rhi {
 		std::vector<std::pair<uint32_t, uint64_t>> m_PendingBufferIndexReuse;
 		std::vector<uint32_t> m_FreeBindlessBufferIndices;
 		uint32_t m_NextBindlessBufferIndex = 0;
+		uint32_t AllocateBindlessBufferIndex();
+		void WriteBufferDescriptor(uint32_t index, VkBuffer buffer);
+
+		// The sampler cache (AcquireSampler): the create info each sampler
+		// was made from, in slot order. Guarded by m_SamplerMutex.
+		struct CachedSampler
+		{
+			VkSamplerCreateInfo Info{};
+			VkSampler Sampler = VK_NULL_HANDLE;
+		};
+		std::vector<CachedSampler> m_SamplerCache;
+		mutable std::mutex m_SamplerMutex;
+		void DestroySamplerCache();
 		// Loop-thread-owned, unlocked by design (AssertRetireQueueOwner).
 		std::vector<RetireEntry> m_RetireQueue;
 		// The per-slot record-start reset counts (the submit thread's

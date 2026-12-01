@@ -63,48 +63,29 @@ namespace hearth::rhi::webgpu {
 	// reason logged. Returns at once.
 	void RequestDevice(const char* canvasSelector, DeviceCallback done);
 
-	// What a texture pair of a pipeline's group 0 holds (BindingLayout).
-	enum class TextureBindingKind : uint8_t
-	{
-		// `texture_2d<f32>` and a filtering `sampler`: the 8-bit and
-		// half-float colour formats, filtered or not.
-		Filterable,
-		// `texture_2d<f32>` and a non-filtering `sampler` (a nearest one):
-		// any colour format, the 32-bit float ones included, or a depth
-		// format read as its stored values (`textureLoad`; WebGPU cannot
-		// sample depth through a filtering or plain sampler otherwise).
-		Unfilterable,
-		// `texture_depth_2d` and a `sampler_comparison`: a depth format
-		// through a comparison sampler (SamplerDesc::CompareEnable).
-		Depth,
-	};
-
-	// One texture pair of a pipeline's group 0: its kind, and whether the
-	// texture is sampled as a 2D texture or a cube (`texture_cube<f32>`,
-	// `texture_depth_cube`) - the bound texture or view must be one.
-	struct TextureBinding
-	{
-		TextureBindingKind Kind = TextureBindingKind::Filterable;
-		TextureDimension Dimension = TextureDimension::Texture2D;
-	};
-
-	// A pipeline's group 0: the texture pairs (texture i at binding 2i, its
-	// sampler at 2i + 1, visible to the fragment stage), then the read-only
-	// storage buffers (buffer j at binding 2 * Textures.size() + j, visible
-	// to the vertex and fragment stages):
+	// A pipeline's group 0 is its ResourceLayout (Resources.h), numbered in
+	// slot order: a texture slot is its texture then its sampler, a buffer
+	// slot one binding, a set of capacity C its C textures and samplers,
+	// pairwise. A layout of a Texture, a ShadowTexture, a Buffer, a cube and
+	// a TextureSet of 2:
 	//
-	//     @group(0) @binding(0) var t0 : texture_2d<f32>;        // Filterable
+	//     @group(0) @binding(0) var t0 : texture_2d<f32>;        // Texture
 	//     @group(0) @binding(1) var s0 : sampler;
-	//     @group(0) @binding(2) var t1 : texture_depth_2d;       // Depth
+	//     @group(0) @binding(2) var t1 : texture_depth_2d;       // ShadowTexture
 	//     @group(0) @binding(3) var s1 : sampler_comparison;
-	//     @group(0) @binding(4) var t2 : texture_cube<f32>;      // Filterable, Cube
-	//     @group(0) @binding(5) var s2 : sampler;
-	//     @group(0) @binding(6) var<storage, read> b0 : Block;   // buffer 0
-	struct BindingLayout
-	{
-		std::span<const TextureBinding> Textures; // at most WebGpuCommandList::kMaxBoundTextures
-		uint32_t StorageBuffers = 0;              // at most WebGpuCommandList::kMaxBoundStorageBuffers
-	};
+	//     @group(0) @binding(4) var<storage, read> b2 : Block;   // Buffer (read_write: BufferRW)
+	//     @group(0) @binding(5) var t3 : texture_cube<f32>;      // Texture, Cube
+	//     @group(0) @binding(6) var s3 : sampler;
+	//     @group(0) @binding(7) var t4_0 : texture_2d<f32>;      // TextureSet, entry 0
+	//     @group(0) @binding(8) var s4_0 : sampler;
+	//     @group(0) @binding(9) var t4_1 : texture_2d<f32>;      // entry 1
+	//     @group(0) @binding(10) var s4_1 : sampler;
+	//
+	// A TextureUnfilterable slot is `texture_2d<f32>` (unfilterable-float)
+	// with a non-filtering sampler. Textures and read-only buffers are
+	// visible to the vertex and fragment stages, a read-write buffer to the
+	// fragment stage, everything in a compute pipeline to the compute stage.
+	// Unbound set entries take the first entry.
 
 	class WebGpuDevice final : public Device
 	{
@@ -120,7 +101,9 @@ namespace hearth::rhi::webgpu {
 		// are 4-byte multiples.
 		void SetBufferData(BufferHandle handle, const void* data, uint64_t size, uint64_t offset) override;
 		void UploadBufferViaStaging(BufferHandle handle, const void* data, uint64_t size) override;
-		void WriteBindlessBuffer(uint32_t index, BufferHandle handle) override;
+		// Buffers have no bindless slot on WebGPU (~0u): SetResources binds
+		// them.
+		uint32_t GetBindlessIndex(BufferHandle handle) override;
 
 		TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) override;
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
@@ -142,6 +125,12 @@ namespace hearth::rhi::webgpu {
 		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
 		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
 		uint32_t GetBindlessIndex(TextureHandle handle) override;
+		// A TextureSet slot binds its Capacity entries; an entry's index is
+		// its position.
+		uint32_t ResourceSetCapacity(const ResourceSlot& slot) override;
+		uint32_t ResourceSetEntry(TextureHandle texture, SamplerHandle sampler, uint32_t position) override;
+		// The adapter's limits, which the device asked for at creation.
+		DeviceLimits GetLimits() const override;
 
 		SamplerHandle CreateSampler(const SamplerDesc& desc, const char* debugName) override;
 		void DestroySampler(SamplerHandle handle) override;
@@ -155,17 +144,11 @@ namespace hearth::rhi::webgpu {
 		void InvalidatePipelines(const ShaderSourceId& source) override;
 
 		// Triangle lists, no culling, counter-clockwise front faces (as on
-		// Vulkan); group 0 is an empty set (the bindless set's place) and
-		// group 1 the push constants when PushConstantSize > 0.
+		// Vulkan); group 0 is the resource layout (see above; an empty set
+		// without one) and group 1 the push constants when PushConstantSize
+		// > 0. A pipeline without a fragment shader is depth-only. A layout
+		// over the adapter's per-stage limits is refused.
 		PipelineHandle CreatePipeline(const PipelineStateDesc& desc, const char* debugName) override;
-		// The same with group 0 laid out as `layout` says (WebGPU only),
-		// bound per draw with WebGpuCommandList::BindTextures and
-		// BindStorageBuffers. A pipeline without a fragment shader is
-		// depth-only.
-		PipelineHandle CreatePipeline(const PipelineStateDesc& desc, const BindingLayout& layout, const char* debugName);
-		// The same with `textureCount` Filterable texture pairs and no
-		// storage buffer (0 is the plain form).
-		PipelineHandle CreatePipeline(const PipelineStateDesc& desc, uint32_t textureCount, const char* debugName);
 		PipelineHandle CreateComputePipeline(const ComputePipelineDesc& desc, const char* debugName) override;
 		void DestroyPipeline(PipelineHandle handle) override;
 
@@ -203,8 +186,8 @@ namespace hearth::rhi::webgpu {
 		WGPUSurface GetCanvasSurface() const { return m_Surface; }
 		const std::string& CanvasSelector() const { return m_CanvasSelector; }
 		const WGPULimits& Limits() const { return m_Limits; }
-		// The group-0 texture bind groups cached (one per distinct set bound).
-		size_t CachedTextureGroups() const { return m_TextureGroups.size(); }
+		// The group-0 bind groups cached (one per distinct set bound).
+		size_t CachedResourceGroups() const { return m_ResourceGroups.size(); }
 
 		// The texture's WebGPU objects, for code that works with them
 		// directly (null for an invalid handle).
@@ -309,16 +292,17 @@ namespace hearth::rhi::webgpu {
 			bool Linear = false;
 			bool Compare = false;
 		};
-		// A pipeline's group 0 (BindingLayout, held by value).
+		// A pipeline's group 0: its resource layout's slots (names held
+		// apart), and whether the pipeline is a compute one (the bindings'
+		// visibility).
 		struct GroupLayout
 		{
-			uint32_t TextureCount = 0;
-			uint32_t BufferCount = 0;
-			TextureBindingKind Kinds[WebGpuCommandList::kMaxBoundTextures] = {};
-			TextureDimension Dimensions[WebGpuCommandList::kMaxBoundTextures] = {};
-			bool Empty() const { return TextureCount == 0 && BufferCount == 0; }
+			std::vector<ResourceSlot> Slots;
+			std::vector<std::string> Names;
+			bool Compute = false;
+			bool Empty() const { return Slots.empty(); }
 			// Names the layout among the cached ones.
-			uint64_t Key() const;
+			std::string Key() const;
 		};
 		struct TextureEntry
 		{
@@ -330,6 +314,10 @@ namespace hearth::rhi::webgpu {
 			// How the view samples (a cube texture's default view is the
 			// cube).
 			TextureDimension Dimension = TextureDimension::Texture2D;
+			// The sampler a resource binding without one uses (the device's,
+			// DefaultSampler): the one the texture's Vulkan descriptor names.
+			WGPUSampler DefaultSampler = nullptr;
+			bool DefaultLinear = false;
 			uint32_t BindlessIndex = ~0u;
 			bool Owned = false; // the device made the texture (else only the view is ours)
 			bool Retiring = false;
@@ -370,14 +358,21 @@ namespace hearth::rhi::webgpu {
 		void EnsurePushCapacity(uint64_t bytes);
 		void ReplayList(Replay& replay, const WebGpuCommandList& list);
 		WGPUBindGroupLayout Group0Layout(const GroupLayout& layout);
-		// Group 0 for a pipeline's textures and buffers: one bind group per
-		// distinct (layout, views, samplers, buffers), reused by every draw
-		// and frame that binds the same set; null (logged) when one is not
-		// live or does not suit its binding.
-		WGPUBindGroup MakeGroup0(const GroupLayout& layout, const cmd::BindTextures& textures, const cmd::BindStorageBuffers& buffers);
+		// The pipeline's group 0 from its resource layout, or false (logged)
+		// when the layout is over the adapter's limits.
+		bool MakeGroupLayout(const ResourceLayout& resources, bool compute, const char* debugName, GroupLayout& layout) const;
+		// Group 0 for a pipeline's resources: one bind group per distinct
+		// (layout, views, samplers, buffers), reused by every draw and frame
+		// that binds the same set; null (logged) when one is not live or
+		// does not suit its slot.
+		WGPUBindGroup MakeGroup0(const GroupLayout& layout, std::span<const cmd::ResourceBinding> bindings,
+			std::span<const cmd::ResourceSetEntry> entries);
 		// Drops the cached groups naming a view, sampler or buffer about to
 		// go.
-		void ForgetTextureGroups(const void* object);
+		void ForgetResourceGroups(const void* object);
+		// The device's own samplers, the textures' defaults: one per
+		// (filter, address, mipmaps), alive with the device.
+		WGPUSampler DefaultSampler(bool linear, bool repeat, bool mipmaps);
 
 		WGPUInstance m_Instance = nullptr;
 		WGPUAdapter m_Adapter = nullptr;
@@ -400,13 +395,14 @@ namespace hearth::rhi::webgpu {
 		uint32_t m_NextBindless = 0;
 		std::vector<uint32_t> m_FreeBindless;
 
-		// Group 0 (empty, the bindless set's place) and the push-constant
+		// Group 0 (empty without a resource layout) and the push-constant
 		// group 1 (graphics and compute visibility), over one storage
 		// buffer written per Submit.
-		// Group 0's layouts by texture count (index 0 unused), and the cached
-		// texture groups keyed by layout, then each pair's view and sampler.
-		std::map<uint64_t, WGPUBindGroupLayout> m_GroupLayouts;
-		std::map<std::vector<const void*>, WGPUBindGroup> m_TextureGroups;
+		// Group 0's layouts by GroupLayout::Key, and the cached groups keyed
+		// by layout, then each binding's view, sampler or buffer.
+		std::map<std::string, WGPUBindGroupLayout> m_GroupLayouts;
+		std::map<std::vector<const void*>, WGPUBindGroup> m_ResourceGroups;
+		std::map<uint32_t, WGPUSampler> m_DefaultSamplers;
 		WGPUBindGroupLayout m_EmptyLayout = nullptr;
 		WGPUBindGroup m_EmptyGroup = nullptr;
 		WGPUBindGroupLayout m_PushLayout[2] = {};

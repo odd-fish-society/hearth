@@ -1,0 +1,31 @@
+#version 450
+#extension GL_EXT_nonuniform_qualifier : require
+
+// The RHI self-test's compute resource-table check: reads a read-only
+// storage buffer slot and writes a read-write one (out[i] = in[i] * 2 + 1).
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform PushConstants
+{
+	uint u_Count;
+	uint u_Pad[3];
+	uint r_Out;  // BufferRW
+	uint r_In;   // Buffer
+} pc;
+
+layout(set = 0, binding = 1) readonly buffer InBlock
+{
+	uint values[];
+} u_In[];
+layout(set = 0, binding = 1) buffer OutBlock
+{
+	uint values[];
+} u_Out[];
+
+void main()
+{
+	const uint i = gl_GlobalInvocationID.x;
+	if (i < pc.u_Count)
+		u_Out[pc.r_Out].values[i] = u_In[pc.r_In].values[i] * 2u + 1u;
+}

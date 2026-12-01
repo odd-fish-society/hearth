@@ -127,7 +127,7 @@ namespace hearth::rhi {
 		samplerCreateInfo.compareOp = VK_COMPARE_OP_ALWAYS;
 		samplerCreateInfo.minLod = 0.0f;
 		samplerCreateInfo.maxLod = (float)m_MipLevels;
-		VK_CHECK(vkCreateSampler(device.GetDevice(), &samplerCreateInfo, nullptr, &m_Sampler));
+		m_Sampler = m_RhiDevice->AcquireSampler(samplerCreateInfo, "Image Sampler");
 		AcquireBindlessSlot();
 
 		// Created in the sampled layout, so the bindless entry's promise
@@ -283,12 +283,12 @@ namespace hearth::rhi {
 		// and the slot's recycle both wait for the retire queue to observe
 		// the graphics timeline pass the next submit.
 		if (m_Image != VK_NULL_HANDLE)
-			m_RhiDevice->QueueTextureForDestruction(m_Image, m_Allocation, m_ImageView, m_Sampler, m_BindlessIndex);
+			m_RhiDevice->QueueTextureForDestruction(m_Image, m_Allocation, m_ImageView, m_BindlessIndex);
 		// The sRGB view's own entry retires too (a second entry carrying
 		// only the view + its bindless slot - the image/allocation are
 		// already queued above).
 		if (m_ImageViewSrgb != VK_NULL_HANDLE)
-			m_RhiDevice->QueueTextureForDestruction(VK_NULL_HANDLE, VK_NULL_HANDLE, m_ImageViewSrgb, VK_NULL_HANDLE, m_BindlessIndexSrgb);
+			m_RhiDevice->QueueTextureForDestruction(VK_NULL_HANDLE, VK_NULL_HANDLE, m_ImageViewSrgb, m_BindlessIndexSrgb);
 	}
 
 	void VulkanImage2D::CreateImage(uint32_t width, uint32_t height, uint32_t mipCount)
@@ -422,7 +422,7 @@ namespace hearth::rhi {
 		samplerCreateInfo.maxLod = (float)m_MipLevels;
 		samplerCreateInfo.mipLodBias = 0.0f;
 
-		VK_CHECK(vkCreateSampler(device.GetDevice(), &samplerCreateInfo, nullptr, &m_Sampler));
+		m_Sampler = m_RhiDevice->AcquireSampler(samplerCreateInfo, "Image Sampler");
 	}
 
 	void VulkanImage2D::UploadAndGenerateMips(const void* pixels)
