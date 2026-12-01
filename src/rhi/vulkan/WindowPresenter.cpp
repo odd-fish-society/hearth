@@ -41,37 +41,6 @@ namespace hearth::rhi {
 
 	} // namespace
 
-	rg::RGTexture SwapchainGraph::Depth()
-	{
-		if (!m_DepthImported)
-		{
-			m_Depth = m_Presenter.ImportDepth(m_Graph);
-			m_DepthImported = true;
-		}
-		return m_Depth;
-	}
-
-	hearth::platform::Window* SwapchainGraph::Window() const
-	{
-		return m_Presenter.GetWindow();
-	}
-
-	VkExtent2D SwapchainGraph::Extent() const
-	{
-		return m_Presenter.GetTargetExtent();
-	}
-
-	void SwapchainGraph::BeginRendering(VulkanCommandList& list, bool clear) const
-	{
-		m_Presenter.BeginSwapchainRendering(list, m_ImageIndex, clear);
-	}
-
-	void SwapchainGraph::BeginRendering(CommandList& list, bool clear) const
-	{
-		// Every list a presenter's record hands out is the Vulkan one.
-		m_Presenter.BeginSwapchainRendering(static_cast<VulkanCommandList&>(list), m_ImageIndex, clear);
-	}
-
 	WindowPresenter::WindowPresenter(VulkanRhiDevice& device, const WindowPresenterDesc& desc)
 		: m_RhiDevice(device)
 		, m_Device(device.GetVulkan())
@@ -241,16 +210,6 @@ namespace hearth::rhi {
 		return m_Swapchain.GetFrameSubmitValue(frameIndex);
 	}
 
-	WindowFrame WindowPresenter::MakeWindowFrame(uint32_t slot) const
-	{
-		WindowFrame frame;
-		frame.WindowIndex = GetWindowIndex();
-		frame.Slot = slot;
-		frame.SlotBase = m_WindowSlotBase;
-		frame.IsMain = m_IsMainWindow;
-		return frame;
-	}
-
 	void WindowPresenter::ParkForClients()
 	{
 		// A reload swaps pipelines or code under every window's records, so
@@ -349,6 +308,8 @@ namespace hearth::rhi {
 			}
 			WaitForSlot();
 			Enqueue();
+			for (TargetReadCallback& read : std::exchange(m_TargetReads, {}))
+				ReadOffscreenImageAsync(std::move(read));
 			return;
 		}
 
@@ -430,7 +391,7 @@ namespace hearth::rhi {
 		m_AdoptedDepthGeneration = m_Swapchain.GetDepthGeneration();
 	}
 
-	rg::RGTexture WindowPresenter::ImportDepth(rg::RenderGraph& graph)
+	rg::RGTexture WindowPresenter::ImportSwapchainDepth(rg::RenderGraph& graph)
 	{
 		HEARTH_ASSERT(IsValid(m_DepthHandle), "the swapchain depth handle is missing at record (Present adopts it)");
 		return graph.Import(m_DepthHandle, DepthLayoutToState(m_DepthLayout));
@@ -685,11 +646,10 @@ namespace hearth::rhi {
 		const uint32_t imageIndex = record.ImageIndex;
 		clearPass.SetExecute([this, imageIndex](CommandList& list, const rg::PassResources&)
 		{
-			VulkanCommandList& vkList = static_cast<VulkanCommandList&>(list);
 			// Each pass records into its own list, so each opens and closes
 			// the rendering scope itself; this one clears.
-			BeginSwapchainRendering(vkList, imageIndex, true);
-			vkCmdEndRendering(vkList.GetCommandBuffer());
+			BeginSwapchainRendering(list, imageIndex, true);
+			list.EndRendering();
 		});
 
 		for (FrameClient* client : m_Clients)
@@ -741,8 +701,10 @@ namespace hearth::rhi {
 		}
 	}
 
-	void WindowPresenter::BeginSwapchainRendering(VulkanCommandList& list, uint32_t imageIndex, bool clear)
+	void WindowPresenter::BeginSwapchainRendering(CommandList& rhiList, uint32_t imageIndex, bool clear)
 	{
+		// Every list a presenter's record hands out is the Vulkan one.
+		VulkanCommandList& list = static_cast<VulkanCommandList&>(rhiList);
 		VkCommandBuffer commandBuffer = list.GetCommandBuffer();
 		float clearColour[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 		for (FrameClient* client : m_Clients)
@@ -857,6 +819,46 @@ namespace hearth::rhi {
 		}
 		vmaDestroyBuffer(m_Device->GetAllocator(), staging, stagingAllocation);
 		return true;
+	}
+
+	void WindowPresenter::ReadTargetAsync(TargetReadCallback done)
+	{
+		HEARTH_ASSERT(IsLoopThread(), "a presenter's target is read on the loop thread");
+		if (!IsValid(m_OffscreenColour))
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReadTargetAsync on a windowed presenter (its swapchain images are not copy sources)");
+			done(false, {}, 0, 0);
+			return;
+		}
+		m_TargetReads.push_back(std::move(done));
+	}
+
+	void WindowPresenter::ReadOffscreenImageAsync(TargetReadCallback done)
+	{
+		// Every enqueued frame submitted: the read's submit queues after them.
+		WaitForSubmitIdle();
+		if (m_OffscreenColourState == TextureState::Undefined)
+		{
+			done(false, {}, 0, 0);
+			return;
+		}
+		m_RhiDevice.ReadTextureAsync(m_OffscreenColour, m_OffscreenColourState,
+			[done = std::move(done)](bool ok, std::vector<uint8_t> bgra, uint32_t width, uint32_t height) {
+				if (!ok)
+				{
+					done(false, {}, width, height);
+					return;
+				}
+				std::vector<uint8_t> rgba(bgra.size());
+				for (size_t i = 0; i + 3 < bgra.size(); i += 4)
+				{
+					rgba[i + 0] = bgra[i + 2];
+					rgba[i + 1] = bgra[i + 1];
+					rgba[i + 2] = bgra[i + 0];
+					rgba[i + 3] = 255; // a window presents opaque pixels
+				}
+				done(true, std::move(rgba), width, height);
+			});
 	}
 
 	void WindowPresenter::WaitForSubmitIdle()

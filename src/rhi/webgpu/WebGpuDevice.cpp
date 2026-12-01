@@ -1739,8 +1739,13 @@ namespace hearth::rhi::webgpu {
 
 	CommandListHandle WebGpuDevice::CreateCommandList(QueueHandle, uint32_t)
 	{
+		return CreateFrameCommandList(0);
+	}
+
+	CommandListHandle WebGpuDevice::CreateFrameCommandList(uint32_t frameSlot)
+	{
 		std::lock_guard lock(m_ListsMutex);
-		return m_Lists.Add<CommandListHandle>(std::make_unique<WebGpuCommandList>());
+		return m_Lists.Add<CommandListHandle>(std::make_unique<WebGpuCommandList>(frameSlot));
 	}
 
 	void WebGpuDevice::DestroyCommandList(CommandListHandle handle)
@@ -2227,6 +2232,10 @@ namespace hearth::rhi::webgpu {
 					HEARTH_LOG_ERROR(LogWebGpu, "EndLabel with no label open - ignored");
 					continue;
 				}
+				// A dispatch leaves its compute pass open for the next one; a
+				// label begun outside it ends outside it, so the pass ends first.
+				if (r.Labels.back().At == Replay::Level::Encoder)
+					endPasses();
 				Replay::OpenLabel label = std::move(r.Labels.back());
 				r.Labels.pop_back();
 				if (!label.Closed)
@@ -2774,7 +2783,7 @@ namespace hearth::rhi::webgpu {
 
 	SwapchainHandle WebGpuDevice::CreateSwapchain(void*)
 	{
-		LogOnce(s_SwapchainNotice, "CreateSwapchain (a canvas presents through webgpu::CanvasPresenter)");
+		LogOnce(s_SwapchainNotice, "CreateSwapchain (a canvas presents through webgpu::WebGpuPresenter or webgpu::CanvasSurface)");
 		return {};
 	}
 

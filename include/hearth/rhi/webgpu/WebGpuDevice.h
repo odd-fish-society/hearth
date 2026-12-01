@@ -23,7 +23,7 @@
 // What WebGPU cannot do the device says once in the log rather than
 // pretending: bindless (indices are handed out, BindGlobalSet does nothing;
 // resource tables bind instead), SPIR-V shaders (CreateShaderFromDesc with
-// WGSL is the way), swapchains (CanvasPresenter is), raw timestamp writes
+// WGSL is the way), swapchains (CanvasSurface and WebGpuPresenter are), raw timestamp writes
 // (timed labels time passes instead) and dynamic depth bias. A line-fill
 // pipeline draws each triangle's edges as a line list.
 //
@@ -166,6 +166,9 @@ namespace hearth::rhi::webgpu {
 		void DestroyPipeline(PipelineHandle handle) override;
 
 		CommandListHandle CreateCommandList(QueueHandle queue, uint32_t threadIndex) override;
+		// A list that records for a frame slot (CommandList::FrameSlot): the
+		// presenter's per-pass lists. The list records on any thread.
+		CommandListHandle CreateFrameCommandList(uint32_t frameSlot);
 		void DestroyCommandList(CommandListHandle handle) override;
 		CommandList* GetCommandList(CommandListHandle handle) override;
 
@@ -181,7 +184,7 @@ namespace hearth::rhi::webgpu {
 
 		void WaitIdle() override;
 
-		// Refused (logged): a canvas presents through CanvasPresenter.
+		// Refused (logged): a canvas presents through WebGpuPresenter (or CanvasSurface).
 		SwapchainHandle CreateSwapchain(void* window) override;
 		void DestroySwapchain(SwapchainHandle handle) override;
 

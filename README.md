@@ -199,14 +199,20 @@ graph.Execute(device, list);
   goes to the retire queue and is freed once its frame slot has been
   reset; a bindless index is reused only after every slot has seen it
   cleared.
-- **A window's frame** is a `WindowPresenter` (`hearth/rhi/vulkan/WindowPresenter.h`):
-  its swapchain (none offscreen), its frame slots, and a submit thread that
-  acquires, records, submits and presents while the loop thread builds the
-  next frame. What a frame draws comes from its `FrameClient`s, called in
-  order at fixed points: an update on the loop thread, the publish into
-  the frame's slot, then on the submit thread the client's own graphs and
-  its passes into the swapchain graph. A client that needs every window's
-  GPU work idle (a shader reload) asks for the park first.
+- **A window's frame** is a `Presenter` (`hearth/rhi/Presenter.h`), the
+  same on both devices: it takes the frame's target (a swapchain image, a
+  canvas texture or an offscreen image), and what the frame draws comes
+  from its `FrameClient`s, called in order at fixed points: an update on
+  the loop thread, the publish into the frame's slot, then the record - the
+  client's own graphs and its passes into the target's graph - and the
+  submit. A client that needs every window's GPU work idle (a shader
+  reload) asks for the park first. On Vulkan the presenter is a
+  `WindowPresenter` (`hearth/rhi/vulkan/WindowPresenter.h`), whose submit
+  thread acquires, records, submits and presents while the loop thread
+  builds the next frame; on WebGPU it is a `webgpu::WebGpuPresenter`,
+  which does all of it inside `Present` on the browser's main thread. Both
+  cycle the same frame slots (`kFramesInFlight`) and record each graph's
+  passes on loom's workers.
 
 ```cpp
 class Scene final : public rhi::FrameClient
@@ -217,10 +223,9 @@ class Scene final : public rhi::FrameClient
         auto& pass = swapchain.Graph().AddPass("Scene");
         pass.Write(swapchain.Image(), rhi::TextureState::RenderTarget);
         pass.SetExecute([&swapchain](rhi::CommandList& list, const rg::PassResources&) {
-            auto& vk = static_cast<rhi::VulkanCommandList&>(list);
-            swapchain.BeginRendering(vk, false);
+            swapchain.BeginRendering(list, false);
             // draw
-            vkCmdEndRendering(vk.GetCommandBuffer());
+            list.EndRendering();
         });
     }
 };
@@ -231,38 +236,36 @@ presenter.SetClients(clients);
 while (running)
     presenter.Present();
 ```
-- **Offscreen**, a presenter has no swapchain. Given `OffscreenImage`, it
-  draws its frames into an image of its own (colour and depth) through the
-  same swapchain graph, so its clients draw as they do into a window, and
-  `ReadOffscreenImage` reads the pixels back.
+- **Offscreen**, a presenter has no swapchain. Given an offscreen image
+  (`WindowPresenterDesc::OffscreenImage`, `WebGpuPresenterDesc::Offscreen`),
+  it draws its frames into an image of its own (colour and depth) through
+  the same target graph, so its clients draw as they do into a window.
+  `ReadTargetAsync` reads the target the next frame leaves (an offscreen
+  image on Vulkan, the canvas too on WebGPU); on Vulkan
+  `ReadOffscreenImage` reads it at once.
+- **A device is asked for** with `rhi::RequestDevice(request, ready)`
+  (`hearth/rhi/DeviceRequest.h`), defined by the platform's backend: the
+  Vulkan device is handed over before the call returns, the WebGPU one
+  from the browser's event loop once the asking thread has returned to it,
+  so a program that starts its rendering in the callback runs the same on
+  both.
 - **Developer tools** (validation layers, object names, debug labels, GPU
   timestamps for the program's profiler and frame debugger) build with
   `HEARTH_GPU_DEBUG` (`-DHEARTH_GPU_DEBUG=OFF` leaves them out).
 - **On the web** the device is WebGPU (`hearth/rhi/webgpu/`, over Dawn's
   webgpu.h for Emscripten), a second tier beside Vulkan. A program asks for
-  it and returns to the browser, which hands it over on the same thread:
-  `webgpu::RequestDevice("#canvas", [](std::unique_ptr<webgpu::WebGpuDevice> device) { ... })`.
-  Command lists record into CPU streams on any thread and `Submit` replays
-  them on the device's thread; shaders are WGSL (`ShaderDesc::Wgsl`, through
-  `CreateShaderFromDesc`), with push constants as a storage buffer at
-  `@group(1) @binding(0)`; a `webgpu::CanvasPresenter` hands out the canvas's
-  texture of each frame as a render target. Core WebGPU has no bindless
-  set, so a web-only renderer binds resources per draw instead: a pipeline
-  made with `WebGpuDevice::CreatePipeline(desc, webgpu::BindingLayout, name)`
-  has up to 16 texture/sampler pairs in group 0 (`@binding(2i)` the
-  texture, `@binding(2i + 1)` its sampler), each 2D or a cube and each
-  pair `Filterable`
-  (`texture_2d<f32>` + `sampler`), `Unfilterable` (+ a non-filtering
-  sampler, for 32-bit float formats) or `Depth` (`texture_depth_2d` +
-  `sampler_comparison`, a shadow map), then read-only storage buffers;
-  they are bound by `WebGpuCommandList::BindTextures` and
-  `BindStorageBuffers`, checked against the layout, and each distinct set
-  is one cached bind group (`CreatePipeline(desc, textureCount, name)` is
-  the all-`Filterable` form). A comparison sampler is
-  `SamplerDesc::CompareEnable` with its `Compare` operator, on both
-  devices. Bindless indices are handed out but nothing samples through them, and the
-  device says so once in the log, as it does for every other call it cannot
-  honour (shader reload, labels, timestamps, dynamic depth bias, SPIR-V).
+  it (`rhi::RequestDevice`, or `webgpu::RequestDevice` for the WebGPU type
+  itself) and returns to the browser, which hands it over on the same
+  thread. Command lists record into CPU streams on any thread and `Submit`
+  replays them on the device's thread; shaders are WGSL
+  (`ShaderDesc::Wgsl`, through `CreateShaderFromDesc`), with push constants
+  as a storage buffer at `@group(1) @binding(0)` and a pipeline's resource
+  table as group 0. A `webgpu::WebGpuPresenter` drives a canvas's frames;
+  a program recording by hand takes the canvas's texture of each frame
+  from a `webgpu::CanvasSurface`. Core WebGPU has no bindless set:
+  bindless indices are handed out but nothing samples through them, and
+  the device says so once in the log, as it does for every other call it
+  cannot honour (dynamic depth bias, SPIR-V, raw timestamp writes).
 
 ## The app
 

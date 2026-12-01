@@ -73,7 +73,7 @@ namespace hearth::rhi::webgpu {
 	class WebGpuCommandList final : public CommandList
 	{
 	public:
-		WebGpuCommandList() : CommandList(0) {}
+		explicit WebGpuCommandList(uint32_t frameSlot = 0) : CommandList(frameSlot) {}
 
 		// Clears the stream (a list is re-recorded after each submit).
 		void Begin() override;

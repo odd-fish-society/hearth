@@ -2,6 +2,7 @@
 
 #include "hearth/Assert.h"
 #include "hearth/rhi/GpuFrameDebugData.h"
+#include "hearth/rhi/WindowFrame.h"
 #include "hearth/rhi/vulkan/VulkanWindowContext.h"
 
 #include "hearth/rhi/vulkan/VulkanCommon.h"
@@ -33,7 +34,7 @@ namespace hearth::rhi {
 		// actually finish first. Two is a plain double buffer; going higher
 		// trades a little latency for smoother pacing when frame times are
 		// uneven.
-		static constexpr uint32_t FramesInFlight = 2;
+		static constexpr uint32_t FramesInFlight = kFramesInFlight;
 
 		// Multi-window slotting: the shared device hands each window a *slot*
 		// of FramesInFlight per-frame resources (command pools, timestamp

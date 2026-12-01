@@ -1,20 +1,21 @@
 #pragma once
 
-// A canvas's frames on WebGPU. Each frame takes the canvas's texture of the
-// frame, hands it out as a render target under one handle, and lets it go;
-// the browser shows it when the frame returns to the event loop (there is no
-// present call to make, and nothing waits for one).
+// A canvas's texture of the frame on WebGPU. Each frame takes the canvas's
+// texture, hands it out as a render target under one handle, and lets it
+// go; the browser shows it when the frame returns to the event loop (there
+// is no present call to make, and nothing waits for one). WebGpuPresenter
+// draws its frames into it; a program recording by hand uses it directly:
 //
-//     webgpu::CanvasPresenter presenter(*device);
+//     webgpu::CanvasSurface surface(*device);
 //     // each frame (an emscripten_set_main_loop callback):
-//     if (presenter.BeginFrame())
+//     if (surface.BeginFrame())
 //     {
 //         rhi::AttachmentDesc target;
-//         target.Colors[0] = presenter.Target();
+//         target.Colors[0] = surface.Target();
 //         list.BeginRendering({ &target, 1 });
 //         ...
 //         device->Submit(queue, lists, {}, {});
-//         presenter.EndFrame();
+//         surface.EndFrame();
 //     }
 
 #include "hearth/rhi/Format.h"
@@ -28,15 +29,15 @@ namespace hearth::rhi::webgpu {
 
 	class WebGpuDevice;
 
-	class CanvasPresenter
+	class CanvasSurface
 	{
 	public:
 		// On the canvas surface the device was requested with. The format is
 		// the browser's preferred canvas format (BGRA8 or RGBA8).
-		explicit CanvasPresenter(WebGpuDevice& device);
-		~CanvasPresenter();
-		CanvasPresenter(const CanvasPresenter&) = delete;
-		CanvasPresenter& operator=(const CanvasPresenter&) = delete;
+		explicit CanvasSurface(WebGpuDevice& device);
+		~CanvasSurface();
+		CanvasSurface(const CanvasSurface&) = delete;
+		CanvasSurface& operator=(const CanvasSurface&) = delete;
 
 		// Starts a frame: configures the surface at the canvas's
 		// drawing-buffer size when that changed, then takes its texture.

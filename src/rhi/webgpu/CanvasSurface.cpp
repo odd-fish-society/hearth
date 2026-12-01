@@ -1,4 +1,4 @@
-#include "hearth/rhi/webgpu/CanvasPresenter.h"
+#include "hearth/rhi/webgpu/CanvasSurface.h"
 
 #include "hearth/rhi/webgpu/WebGpuDevice.h"
 
@@ -11,9 +11,9 @@ namespace hearth::rhi::webgpu {
 
 	HEARTH_LOG_CATEGORY(LogWebGpu)
 
-	CanvasPresenter::CanvasPresenter(WebGpuDevice& device) : m_Device(device), m_Surface(device.GetCanvasSurface())
+	CanvasSurface::CanvasSurface(WebGpuDevice& device) : m_Device(device), m_Surface(device.GetCanvasSurface())
 	{
-		HEARTH_ASSERT(m_Surface, "a CanvasPresenter needs a device requested with a canvas");
+		HEARTH_ASSERT(m_Surface, "a CanvasSurface needs a device requested with a canvas");
 		if (!m_Surface)
 		{
 			HEARTH_LOG_ERROR(LogWebGpu, "the device was requested without a canvas: nothing to present to");
@@ -34,7 +34,7 @@ namespace hearth::rhi::webgpu {
 		m_Target = device.AdoptExternalImage(nullptr);
 	}
 
-	CanvasPresenter::~CanvasPresenter()
+	CanvasSurface::~CanvasSurface()
 	{
 		EndFrame();
 		if (IsValid(m_Target))
@@ -43,7 +43,7 @@ namespace hearth::rhi::webgpu {
 			wgpuSurfaceUnconfigure(m_Surface);
 	}
 
-	bool CanvasPresenter::BeginFrame()
+	bool CanvasSurface::BeginFrame()
 	{
 		if (!m_Surface)
 			return false;
@@ -85,7 +85,7 @@ namespace hearth::rhi::webgpu {
 		return true;
 	}
 
-	void CanvasPresenter::EndFrame()
+	void CanvasSurface::EndFrame()
 	{
 		if (!m_Texture)
 			return;

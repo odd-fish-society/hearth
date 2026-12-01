@@ -1,16 +1,17 @@
 #pragma once
 
-// One window's frame on the GPU: its swapchain (none offscreen), its frame
-// slots on the device, the dedicated submit thread that acquires, records,
-// submits and presents, and the parks a program needs around them. What a
-// frame draws comes from its FrameClients, called in registration order at
-// fixed points of the frame.
+// One window's frame on a Vulkan device (the Presenter of hearth/rhi/
+// Presenter.h): its swapchain (none offscreen), its frame slots on the
+// device, the dedicated submit thread that acquires, records, submits and
+// presents, and the parks a program needs around them. What a frame draws
+// comes from its FrameClients, called in registration order at fixed points
+// of the frame.
 
+#include "hearth/rhi/Presenter.h"
 #include "hearth/rhi/RenderGraph.h"
 #include "hearth/rhi/vulkan/VulkanDevice.h"
 #include "hearth/rhi/vulkan/VulkanSwapchain.h"
 #include "hearth/rhi/vulkan/VulkanWindowContext.h"
-#include "hearth/rhi/vulkan/VulkanWindowFrame.h"
 
 #include "loom/loom.h"
 
@@ -25,110 +26,8 @@ namespace hearth::platform { class Window; }
 
 namespace hearth::rhi {
 
-	class CommandList;
 	class VulkanCommandList;
 	class VulkanRhiDevice;
-	class WindowPresenter;
-
-	// The loop thread's update of one frame: after any swapchain rebuild,
-	// before the wait for the frame slot's previous record.
-	struct FrameUpdate
-	{
-		WindowPresenter& Presenter;
-		hearth::platform::Window* Window = nullptr; // null offscreen
-		uint32_t Width = 0;                         // the swapchain extent, or the offscreen extent
-		uint32_t Height = 0;
-		uint32_t FrameSlot = 0;                     // the slot this frame publishes into
-		uint32_t WindowIndex = 0;
-		bool Offscreen = false;
-	};
-
-	// One frame's record on the submit thread.
-	struct FrameRecord
-	{
-		const WindowFrame& Frame;
-		uint32_t ImageIndex = 0; // the acquired swapchain image (0 offscreen)
-		uint32_t Width = 0;
-		uint32_t Height = 0;
-		bool Offscreen = false;
-		// Records a graph the client built: its passes fan out to the record
-		// workers and their lists join this frame's submit, in call order.
-		const std::function<void(rg::RenderGraph&)>& RecordGraph;
-	};
-
-	// The swapchain graph a windowed frame builds: the acquired image is
-	// imported and cleared before the clients add their passes, and the
-	// presenter ends it with the present transition.
-	class SwapchainGraph
-	{
-	public:
-		SwapchainGraph(WindowPresenter& presenter, rg::RenderGraph& graph, rg::RGTexture image, uint32_t imageIndex)
-			: m_Presenter(presenter), m_Graph(graph), m_Image(image), m_ImageIndex(imageIndex) {}
-
-		rg::RenderGraph& Graph() { return m_Graph; }
-		rg::RGTexture Image() const { return m_Image; }
-		// The swapchain depth, imported on first use (a client's own imports
-		// before it keep their order in the graph).
-		rg::RGTexture Depth();
-		bool HasDepth() const { return m_DepthImported; }
-		hearth::platform::Window* Window() const;
-		VkExtent2D Extent() const;
-
-		// The target's size in pixels (the swapchain's, or the offscreen
-		// image's).
-		uint32_t Width() const { return Extent().width; }
-		uint32_t Height() const { return Extent().height; }
-
-		// Opens the swapchain's rendering scope in a pass's list (colour and
-		// depth loaded; the first pass clears them); the pass ends it
-		// (CommandList::EndRendering).
-		void BeginRendering(VulkanCommandList& list, bool clear) const;
-		void BeginRendering(CommandList& list, bool clear) const;
-
-	private:
-		WindowPresenter& m_Presenter;
-		rg::RenderGraph& m_Graph;
-		rg::RGTexture m_Image;
-		uint32_t m_ImageIndex = 0;
-		rg::RGTexture m_Depth{};
-		bool m_DepthImported = false;
-	};
-
-	// What a program adds to every frame of a window. Every call but the
-	// record ones runs on the loop thread.
-	class FrameClient
-	{
-	public:
-		virtual ~FrameClient() = default;
-
-		// Asked first each frame: work that needs every window's GPU work
-		// idle (a shader or code reload). When any client wants it, every
-		// window's records and submits are parked, then Parked() runs on
-		// each client that wanted it.
-		virtual bool WantsPark() { return false; }
-		virtual void Parked() {}
-
-		// The frame's size is final here; the slot's previous record may
-		// still be running.
-		virtual void Update(const FrameUpdate&) {}
-		// The slot's previous record is done: the frame's data goes into it.
-		virtual void Publish(const WindowFrame&) {}
-
-		// Submit thread: graphs of the client's own (offscreen targets).
-		virtual void RecordTargets(const FrameRecord&) {}
-		// Submit thread, windowed frames: passes into the swapchain graph.
-		virtual void RecordSwapchain(SwapchainGraph&, const FrameRecord&) {}
-		// Submit thread, after the swapchain graph recorded (its final
-		// states are known).
-		virtual void SwapchainRecorded(const rg::RenderGraph&, const FrameRecord&) {}
-		// Submit thread, after every record of the frame, before the slot is
-		// handed back to the loop thread.
-		virtual void FrameRecorded(uint32_t frameSlot) { (void)frameSlot; }
-
-		// The swapchain clear colour for a frame slot (any thread). The first
-		// client that answers decides.
-		virtual bool ClearColour(uint32_t frameSlot, float rgba[4]) { (void)frameSlot; (void)rgba; return false; }
-	};
 
 	struct WindowPresenterDesc
 	{
@@ -149,29 +48,25 @@ namespace hearth::rhi {
 		std::function<uint32_t(const char*)> InternName;
 	};
 
-	class WindowPresenter final : public VulkanWindowContext
+	class WindowPresenter final : public Presenter, public VulkanWindowContext
 	{
 	public:
 		// Claims a window slot on the device and starts the submit thread.
 		// Loop thread (the thread that created the device).
 		WindowPresenter(VulkanRhiDevice& device, const WindowPresenterDesc& desc);
-		~WindowPresenter();
+		~WindowPresenter() override;
 		WindowPresenter(const WindowPresenter&) = delete;
 		WindowPresenter& operator=(const WindowPresenter&) = delete;
 
-		// The clients, in call order (replaced whole; loop thread, between
-		// frames).
-		void SetClients(std::span<FrameClient* const> clients);
+		void SetClients(std::span<FrameClient* const> clients) override;
 
 		// The window's frame: park, rebuild, update, wait for the slot,
 		// publish, hand the frame to the submit thread, drain the retire
 		// queue. Loop thread.
-		void Present();
+		void Present() override;
 
 		// Stops the submit thread and waits for the window's last frame.
-		// Called before the program destroys anything the clients' records
-		// read; the destructor calls it too.
-		void Stop();
+		void Stop() override;
 
 		void SetVsync(bool enabled) { m_Swapchain.SetVsync(enabled); }
 
@@ -180,11 +75,10 @@ namespace hearth::rhi {
 		// without an offscreen image or before its first frame. Loop thread.
 		bool ReadOffscreenImage(std::vector<uint8_t>& outRgba);
 		bool HasOffscreenImage() const { return IsValid(m_OffscreenColour); }
+		void ReadTargetAsync(TargetReadCallback done) override;
 
-		// Blocks until every frame in flight is submitted (the present
-		// included) / until every frame in flight finished its record.
-		void WaitForSubmitIdle();
-		void WaitForRecordIdle();
+		void WaitForSubmitIdle() override;
+		void WaitForRecordIdle() override;
 		// The same over every live presenter on the device. Loop thread.
 		static void WaitForAllRecordIdle(VulkanDevice& device);
 		static void WaitForAllSubmitIdle(VulkanDevice& device);
@@ -192,28 +86,34 @@ namespace hearth::rhi {
 		// finishes its frames. Loop thread, after the frame loop ended.
 		static void ParkSecondaryWindowsForShutdown(VulkanDevice& device);
 
-		// VulkanWindowContext
+		// Presenter and VulkanWindowContext
 		bool IsMainWindow() const override { return m_IsMainWindow; }
 		uint32_t GetCurrentFrameSlot() const override;
 
-		uint32_t GetPreviousFrameSlot() const;
-		uint64_t GetFrameSubmitValueForSlot(uint32_t slot) const;
-		uint32_t GetWindowSlotBase() const { return m_WindowSlotBase; }
-		uint32_t GetWindowIndex() const { return m_WindowSlotBase / VulkanDevice::FramesInFlight; }
-		bool IsOffscreen() const { return m_Offscreen; }
+		uint32_t GetPreviousFrameSlot() const override;
+		uint64_t GetFrameSubmitValueForSlot(uint32_t slot) const override;
+		uint32_t GetWindowSlotBase() const override { return m_WindowSlotBase; }
+		uint32_t GetWindowIndex() const override { return m_WindowSlotBase / VulkanDevice::FramesInFlight; }
+		bool IsOffscreen() const override { return m_Offscreen; }
+		bool IsLoopThread() const override { return m_Device->IsGameThread(); }
+		hearth::platform::Window* GetWindow() const override { return m_Window; }
+		void* GetOwner() const override { return m_Owner; }
+		uint32_t TargetWidth() const override { return GetTargetExtent().width; }
+		uint32_t TargetHeight() const override { return GetTargetExtent().height; }
+		Format TargetFormat() const override { return Format::B8G8R8A8_UNORM; }
+		Format DepthFormat() const override { return Format::D32_SFLOAT; }
+
 		// The extent the swapchain graph draws into (the swapchain's, or the
 		// offscreen image's).
 		VkExtent2D GetTargetExtent() const;
-		bool IsLoopThread() const { return m_Device->IsGameThread(); }
-		void* GetOwner() const { return m_Owner; }
 		VulkanSwapchain& GetSwapchain() { return m_Swapchain; }
 		VulkanRhiDevice& GetRhiDevice() { return m_RhiDevice; }
-		hearth::platform::Window* GetWindow() const { return m_Window; }
-		WindowFrame MakeWindowFrame(uint32_t slot) const;
+
+	protected:
+		rg::RGTexture ImportSwapchainDepth(rg::RenderGraph& graph) override;
+		void BeginSwapchainRendering(CommandList& list, uint32_t imageIndex, bool clear) override;
 
 	private:
-		friend class SwapchainGraph;
-
 		struct FrameSubmission
 		{
 			WindowPresenter* Presenter = nullptr;
@@ -241,14 +141,13 @@ namespace hearth::rhi {
 		};
 
 		static void FrameSubmitTask(void* userData);
+		void ReadOffscreenImageAsync(TargetReadCallback done);
 		static void RecordPassTask(void* userData);
 		void ProcessSubmittedFrame(FrameSubmission& frame);
 		void ParkForClients();
 		void WaitForSlot();
 		void Enqueue();
 		void RecordSwapchainGraph(const FrameRecord& record, const std::function<void(rg::RenderGraph&)>& recordGraph);
-		void BeginSwapchainRendering(VulkanCommandList& list, uint32_t imageIndex, bool clear);
-		rg::RGTexture ImportDepth(rg::RenderGraph& graph);
 		void EnsureDepthHandle();
 
 		VulkanRhiDevice& m_RhiDevice;
@@ -288,6 +187,8 @@ namespace hearth::rhi {
 		// Offscreen frames' submit values (the swapchain keeps them when
 		// there is one).
 		std::atomic<uint64_t> m_FrameLastValues[VulkanDevice::FramesInFlight] = {};
+		// ReadTargetAsync's requests, read after the next frame's enqueue.
+		std::vector<TargetReadCallback> m_TargetReads;
 	};
 
 } // namespace hearth::rhi

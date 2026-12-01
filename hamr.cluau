@@ -138,7 +138,9 @@ for (_, c in configs) {
 			env = { UBSAN_OPTIONS = "halt_on_error=1:print_stacktrace=1" },
 			resources = { tags = { c.name } },
 			stepTimeout = 300,
-			budget = if (c.sanitizer != nil) 30 else 10,
+			// The GPU suite's cases each make a device, and the configs'
+			// suites share the one GPU.
+			budget = if (c.sanitizer != nil) 30 else if (binary == "hearth_rhi_gpu_tests") 15 else 10,
 			paths = kPaths,
 		})
 	}

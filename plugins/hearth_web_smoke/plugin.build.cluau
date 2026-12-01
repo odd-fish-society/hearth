@@ -15,9 +15,11 @@ plugin "hearth_web_smoke" {
 module "smoke" {
     sources = { "../../samples/web_smoke/WebSmoke.cpp" },
     deps = {
-        private = { "hearth/core", "hearth/platform", "hearth/rhi", "hearth/default_host", "emdawnwebgpu/emdawnwebgpu" },
+        private = { "hearth/core", "hearth/platform", "hearth/rhi", "hearth/default_host", "loom/loom", "emdawnwebgpu/emdawnwebgpu" },
     },
     flags = flags.flags,
-    public_link_flags = { "-sALLOW_MEMORY_GROWTH=1" },
+    // The record workers exist before main returns (a pthread started later
+    // only runs once the main thread is back in the browser's event loop).
+    public_link_flags = { "-sALLOW_MEMORY_GROWTH=1", "-sPTHREAD_POOL_SIZE=4" },
     cpp_std = "c++20",
 }

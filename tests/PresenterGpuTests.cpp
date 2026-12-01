@@ -1,7 +1,10 @@
-// WindowPresenter on a real device (Mesa's lavapipe in CI), offscreen: the
-// clients' calls and their order, the frame slots, the park, and a client's
-// graph recorded into the frame's submit.
+// WindowPresenter on a real device (Mesa's lavapipe in CI), offscreen and
+// driven through the backend-neutral Presenter: the clients' calls and their
+// order, the frame slots, the park, a client's graph recorded into the
+// frame's submit, the target read back, and the device request.
 
+#include "hearth/rhi/DeviceRequest.h"
+#include "hearth/rhi/Presenter.h"
 #include "hearth/rhi/RenderGraph.h"
 #include "hearth/rhi/vulkan/VulkanDevice.h"
 #include "hearth/rhi/vulkan/VulkanRhiDevice.h"
@@ -120,15 +123,33 @@ namespace hearth::presenter_gpu_tests {
 			desc.IsMainWindow = true;
 			desc.OffscreenWidth = 64;
 			desc.OffscreenHeight = 32;
-			WindowPresenter presenter(device.Rhi, desc);
+			WindowPresenter vulkanPresenter(device.Rhi, desc);
+			CHECK(&device.Rhi.GetVulkan()->GetMainContext() == static_cast<VulkanWindowContext*>(&vulkanPresenter));
+			// Everything below goes through the neutral interface.
+			Presenter& presenter = vulkanPresenter;
 			CHECK(presenter.IsOffscreen());
-			CHECK(&device.Rhi.GetVulkan()->GetMainContext() == static_cast<VulkanWindowContext*>(&presenter));
+			CHECK(presenter.IsMainWindow());
+			CHECK(presenter.IsLoopThread());
+			CHECK(presenter.GetWindow() == nullptr);
+			CHECK(presenter.TargetWidth() == 64u);
+			CHECK(presenter.TargetHeight() == 32u);
+			CHECK(presenter.TargetFormat() == Format::B8G8R8A8_UNORM);
+			CHECK(presenter.DepthFormat() == Format::D32_SFLOAT);
 			slotBase = presenter.GetWindowSlotBase();
+			const WindowFrame windowFrame = presenter.MakeWindowFrame(slotBase + 1);
+			CHECK(windowFrame.Slot == slotBase + 1);
+			CHECK(windowFrame.SlotBase == slotBase);
+			CHECK(windowFrame.WindowIndex == presenter.GetWindowIndex());
+			CHECK(windowFrame.IsMain);
 
 			FrameClient* clients[] = { &client };
 			presenter.SetClients(clients);
 			for (uint32_t frame = 0; frame < kFrames; frame++)
+			{
+				CHECK(presenter.GetCurrentFrameSlot() == slotBase + frame % kFramesInFlight);
 				presenter.Present();
+				CHECK(presenter.GetPreviousFrameSlot() == slotBase + frame % kFramesInFlight);
+			}
 			presenter.Stop();
 		}
 		// The main window's presenter leaves the main context on the way out.
@@ -152,7 +173,7 @@ namespace hearth::presenter_gpu_tests {
 		CHECK(Only(calls, "parked").empty());
 		for (uint32_t frame = 0; frame < kFrames; frame++)
 		{
-			const uint32_t slot = slotBase + frame % VulkanDevice::FramesInFlight;
+			const uint32_t slot = slotBase + frame % kFramesInFlight;
 			CAPTURE(frame);
 			CHECK(updates[frame].Slot == slot);
 			CHECK(publishes[frame].Slot == slot);
@@ -295,6 +316,110 @@ namespace hearth::presenter_gpu_tests {
 		rhi.DestroyPipeline(pipeline);
 		rhi.DestroyShader(shader);
 		rhi.DestroyBuffer(buffer);
+	}
+
+	// Clears the target to one colour and checks the target graph's
+	// neutral accessors.
+	class ClearClient final : public FrameClient
+	{
+	public:
+		void RecordSwapchain(SwapchainGraph& swapchain, const FrameRecord& record) override
+		{
+			Swapchains++;
+			SizeOk = swapchain.Width() == record.Width && swapchain.Height() == record.Height;
+			FormatsOk = swapchain.ColourFormat() == Format::B8G8R8A8_UNORM && swapchain.DepthFormat() == Format::D32_SFLOAT;
+			WindowOk = swapchain.Window() == nullptr;
+		}
+		bool ClearColour(uint32_t, float rgba[4]) override
+		{
+			rgba[0] = 1.0f;
+			rgba[1] = 0.5f;
+			rgba[2] = 0.0f;
+			rgba[3] = 1.0f;
+			return true;
+		}
+
+		uint32_t Swapchains = 0;
+		bool SizeOk = false, FormatsOk = false, WindowOk = false;
+	};
+
+	TEST_CASE("presenter gpu: ReadTargetAsync reads the target the next frame leaves")
+	{
+		Device device;
+		ClearClient client;
+		bool delivered = false, ok = false;
+		std::vector<uint8_t> pixels;
+		uint32_t width = 0, height = 0;
+		{
+			WindowPresenterDesc desc;
+			desc.IsMainWindow = true;
+			desc.OffscreenWidth = 8;
+			desc.OffscreenHeight = 4;
+			desc.OffscreenImage = true;
+			WindowPresenter vulkanPresenter(device.Rhi, desc);
+			Presenter& presenter = vulkanPresenter;
+			FrameClient* clients[] = { &client };
+			presenter.SetClients(clients);
+			presenter.ReadTargetAsync([&](bool readOk, std::vector<uint8_t> rgba, uint32_t w, uint32_t h) {
+				delivered = true;
+				ok = readOk;
+				pixels = std::move(rgba);
+				width = w;
+				height = h;
+			});
+			// Nothing is read before the frame that follows the request.
+			device.Rhi.Poll();
+			CHECK_FALSE(delivered);
+			presenter.Present();
+			presenter.Stop();
+			for (int i = 0; i < 100 && !delivered; i++)
+			{
+				device.Rhi.WaitIdle();
+				device.Rhi.Poll();
+			}
+		}
+		CHECK(client.Swapchains == 1u);
+		CHECK(client.SizeOk);
+		CHECK(client.FormatsOk);
+		CHECK(client.WindowOk);
+		REQUIRE(delivered);
+		REQUIRE(ok);
+		CHECK(width == 8u);
+		CHECK(height == 4u);
+		REQUIRE(pixels.size() == 8u * 4u * 4u);
+		uint32_t wrong = 0;
+		for (size_t i = 0; i < pixels.size(); i += 4)
+		{
+			// RGBA, opaque: the clear colour (0.5 rounds either way).
+			if (pixels[i] != 255 || (pixels[i + 1] != 127 && pixels[i + 1] != 128) || pixels[i + 2] != 0 || pixels[i + 3] != 255)
+				wrong++;
+		}
+		CHECK(wrong == 0u);
+	}
+
+	TEST_CASE("presenter gpu: RequestDevice hands the device over before it returns")
+	{
+		EnsurePool();
+		std::unique_ptr<rhi::Device> device;
+		bool called = false;
+		DeviceRequest request;
+		request.ApplicationName = "hearth_rhi_gpu_tests";
+		RequestDevice(request, [&](std::unique_ptr<rhi::Device> ready) {
+			called = true;
+			device = std::move(ready);
+		});
+		CHECK(called);
+		REQUIRE(device != nullptr);
+		// A usable device: a buffer round-trips through it.
+		BufferDesc desc;
+		desc.Size = 16;
+		desc.HostVisible = true;
+		desc.Usage = BufferUsage::Storage;
+		const BufferHandle buffer = device->CreateBuffer(desc, "request probe");
+		CHECK(IsValid(buffer));
+		device->DestroyBuffer(buffer);
+		device->WaitIdle();
+		static_cast<VulkanRhiDevice&>(*device).ShutdownDevice();
 	}
 
 } // namespace hearth::presenter_gpu_tests

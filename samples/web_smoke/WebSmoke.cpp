@@ -1,6 +1,13 @@
 // The web build's smoke test: the platform's canvas window, the WebGPU
-// device, and frames driven by the browser through Loop::RunFrame. Each
-// frame clears the canvas to a colour that changes with time, draws two
+// device (asked for through rhi::RequestDevice), and frames driven by the
+// browser through Loop::RunFrame, each one a WebGpuPresenter frame whose
+// one client is the smoke: its offscreen work is a graph of its own
+// (RecordTargets) and its draws a pass over the canvas (RecordSwapchain),
+// recorded on loom's workers. The presenter's own checks (`presenter.*`)
+// are the client calls' order, the frame slots cycling and reaching every
+// pass's list, the passes recorded off the main thread, and the canvas's
+// depth. Each frame clears the canvas to a colour that changes with time
+// (the presenter's clear, asked of the client), draws two
 // triangles from one vertex buffer, coloured and placed by push constants,
 // and two textured quads through group 0's per-draw textures: an sRGB
 // texture with a box-filtered mip chain, magnified (its four quadrants),
@@ -33,21 +40,24 @@
 // `expected`, the pixels to check (`clear` for the clear colour); setting
 // `hearthSmoke.paused = true` holds the clear colour, and
 // `hearthSmoke.readRequest = true` reads the next frame back through
-// WebGpuDevice::ReadTextureAsync into `hearthSmoke.probes` (each with what
-// it got and what it wants).
+// Presenter::ReadTargetAsync into `hearthSmoke.probes` (each with what it
+// got and what it wants).
 //
-// With `?offscreen` in the page's URL the frames draw into a texture of the
-// device's instead of the canvas (headless browsers whose canvas does not
+// With `?offscreen` in the page's URL the presenter draws into an image of
+// its own instead of the canvas (headless browsers whose canvas does not
 // present can still be checked that way).
 
 #include "hearth/Log.h"
 #include "hearth/Loop.h"
 #include "hearth/platform/Platform.h"
 #include "hearth/platform/Window.h"
-#include "hearth/rhi/webgpu/CanvasPresenter.h"
+#include "hearth/rhi/DeviceRequest.h"
+#include "hearth/rhi/webgpu/WebGpuPresenter.h"
 #include "hearth/rhi/webgpu/WebGpuDevice.h"
 
 #include <emscripten/emscripten.h>
+
+#include "loom/loom.h"
 
 #include <algorithm>
 #include <cmath>
@@ -57,6 +67,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 HEARTH_LOG_CATEGORY(LogSmoke)
@@ -134,6 +145,7 @@ namespace {
 
 	using namespace hearth;
 	namespace rhi = hearth::rhi;
+	namespace rg = hearth::rg;
 	namespace webgpu = hearth::rhi::webgpu;
 
 	// One module, both stages: each stage takes its own entry point.
@@ -589,7 +601,8 @@ struct Values {
 		std::unique_ptr<platform::Platform> Platform;
 		std::unique_ptr<platform::Window> Window;
 		std::unique_ptr<webgpu::WebGpuDevice> Device;
-		std::unique_ptr<webgpu::CanvasPresenter> Presenter;
+		std::unique_ptr<webgpu::WebGpuPresenter> Presenter;
+		std::unique_ptr<rhi::FrameClient> Client;
 		rhi::PipelineHandle Pipeline;
 		rhi::BufferHandle Vertices;
 		rhi::PipelineHandle TexturedPipeline;
@@ -623,9 +636,8 @@ struct Values {
 		std::string ReloadResult;
 		rhi::BufferHandle ComputeSource;
 		rhi::BufferHandle ComputeResult;
-		rhi::CommandListHandle List;
-		// The offscreen target, with ?offscreen.
-		rhi::TextureHandle Offscreen;
+		rg::TransientTexturePool Transients;
+		std::thread::id MainThread;
 		uint32_t Width = 0, Height = 0;
 		Loop Frames;
 		float Clear[3] = { 0.0f, 0.0f, 0.0f };
@@ -892,59 +904,191 @@ struct Values {
 		}
 	}
 
-	void Present(Smoke& smoke, const Frame& frame)
+	// The smoke's frames as a WebGpuPresenter client, and what it saw of the
+	// presenter: the calls' order each frame, the slot each call and each
+	// pass's list carried, and the threads the passes recorded on.
+	class SmokeClient final : public rhi::FrameClient
 	{
-		if (!smoke_paused())
+	public:
+		explicit SmokeClient(Smoke& smoke) : m_Smoke(smoke) {}
+
+		void Update(const rhi::FrameUpdate& update) override
 		{
-			const double t = frame.Time;
-			smoke.Clear[0] = (float)(0.5 + 0.5 * std::sin(t * 2.0));
-			smoke.Clear[1] = (float)(0.5 + 0.5 * std::sin(t * 2.0 + 2.0));
-			smoke.Clear[2] = (float)(0.5 + 0.5 * std::sin(t * 2.0 + 4.0));
+			m_Calls = "update";
+			m_Slot = update.FrameSlot;
+			m_SlotsOk = m_SlotsOk && update.FrameSlot < rhi::kFramesInFlight && (m_Frames == 0 || update.FrameSlot != m_PreviousSlot)
+				&& &update.Presenter == m_Smoke.Presenter.get() && update.Offscreen == m_Smoke.Presenter->IsOffscreen();
+			m_Smoke.Width = update.Width;
+			m_Smoke.Height = update.Height;
 		}
-		const bool offscreen = rhi::IsValid(smoke.Offscreen);
-		if (!offscreen && !smoke.Presenter->BeginFrame())
-			return;
-		const rhi::TextureHandle frameTarget = offscreen ? smoke.Offscreen : smoke.Presenter->Target();
-		smoke.Width = offscreen ? smoke.Width : smoke.Presenter->Width();
-		smoke.Height = offscreen ? smoke.Height : smoke.Presenter->Height();
-		rhi::CommandList& list = *smoke.Device->GetCommandList(smoke.List);
-		list.Begin();
 
-		list.BindPipeline(smoke.ComputePipeline);
-		const rhi::ResourceBinding compute[] = { rhi::ResourceBinding::Of(smoke.ComputeSource), rhi::ResourceBinding::Of(smoke.ComputeResult) };
-		list.SetResources(compute);
-		list.Dispatch(1, 1, 1);
+		void Publish(const rhi::WindowFrame& frame) override
+		{
+			m_Calls += " publish";
+			m_SlotsOk = m_SlotsOk && frame.Slot == m_Slot && frame.IsMain && frame.WindowIndex == 0 && frame.SlotBase == 0;
+		}
 
-		rhi::AttachmentDesc cubeFace;
-		cubeFace.Colors[0] = smoke.CubeFaceView;
-		cubeFace.ColorCount = 1;
-		cubeFace.LoadColor = true;
-		for (int c = 0; c < 4; ++c)
-			cubeFace.ClearValues[0][c] = kCubeClear[c];
-		list.BeginRendering({ &cubeFace, 1 });
-		list.EndRendering();
+		void RecordTargets(const rhi::FrameRecord& record) override
+		{
+			m_Calls += " targets";
+			m_SlotsOk = m_SlotsOk && record.Frame.Slot == m_Slot && record.Width == m_Smoke.Width && record.Height == m_Smoke.Height;
 
-		rhi::AttachmentDesc depthTarget;
-		depthTarget.ColorCount = 0;
-		depthTarget.Depth = smoke.Depth;
-		depthTarget.LoadDepth = true;
-		list.BeginRendering({ &depthTarget, 1 });
-		list.SetViewport(0.0f, (float)kDepthSize, (float)kDepthSize, -(float)kDepthSize);
-		list.SetScissor(0, 0, kDepthSize, kDepthSize);
-		list.BindPipeline(smoke.DepthPipeline);
-		list.BindVertexBuffer(smoke.Quad);
-		list.PushConstants(rhi::kPushStageVertex, 0, &kDepthQuad, sizeof kDepthQuad);
-		list.Draw(6);
-		list.EndRendering();
+			// The offscreen work: four passes, each declaring what it writes,
+			// recorded side by side.
+			Smoke& smoke = m_Smoke;
+			rg::RenderGraph graph(smoke.Transients, 1);
+			const rg::RGBuffer computed = graph.ImportBuffer(smoke.ComputeResult, rhi::BufferState::Undefined);
+			const rg::RGTexture cubeFace = graph.Import(smoke.CubeFaceView, rhi::TextureState::Undefined);
+			const rg::RGTexture depth = graph.Import(smoke.Depth, rhi::TextureState::Undefined);
 
+			auto& compute = graph.AddPass("smoke.compute");
+			compute.Write(computed, rhi::BufferState::Storage);
+			compute.SetExecute([this](rhi::CommandList& list, const rg::PassResources&) {
+				Note(list);
+				list.BindPipeline(m_Smoke.ComputePipeline);
+				const rhi::ResourceBinding bindings[] = { rhi::ResourceBinding::Of(m_Smoke.ComputeSource), rhi::ResourceBinding::Of(m_Smoke.ComputeResult) };
+				list.SetResources(bindings);
+				list.Dispatch(1, 1, 1);
+			});
+
+			auto& cube = graph.AddPass("smoke.cubeFace");
+			cube.Write(cubeFace, rhi::TextureState::RenderTarget);
+			cube.SetExecute([this](rhi::CommandList& list, const rg::PassResources&) {
+				Note(list);
+				rhi::AttachmentDesc face;
+				face.Colors[0] = m_Smoke.CubeFaceView;
+				face.ColorCount = 1;
+				face.LoadColor = true;
+				for (int c = 0; c < 4; ++c)
+					face.ClearValues[0][c] = kCubeClear[c];
+				list.BeginRendering({ &face, 1 });
+				list.EndRendering();
+			});
+
+			auto& depthPass = graph.AddPass("smoke.depth");
+			depthPass.Write(depth, rhi::TextureState::DepthWrite);
+			depthPass.SetExecute([this](rhi::CommandList& list, const rg::PassResources&) {
+				Note(list);
+				rhi::AttachmentDesc target;
+				target.ColorCount = 0;
+				target.Depth = m_Smoke.Depth;
+				target.LoadDepth = true;
+				list.BeginRendering({ &target, 1 });
+				list.SetViewport(0.0f, (float)kDepthSize, (float)kDepthSize, -(float)kDepthSize);
+				list.SetScissor(0, 0, kDepthSize, kDepthSize);
+				list.BindPipeline(m_Smoke.DepthPipeline);
+				list.BindVertexBuffer(m_Smoke.Quad);
+				list.PushConstants(rhi::kPushStageVertex, 0, &kDepthQuad, sizeof kDepthQuad);
+				list.Draw(6);
+				list.EndRendering();
+			});
+
+			// Its targets are its own: no declared access, kept for its effect.
+			auto& checks = graph.AddPass("smoke.checks");
+			checks.SetExecute([this](rhi::CommandList& list, const rg::PassResources&) {
+				Note(list);
+				RecordChecks(m_Smoke, list);
+			});
+
+			graph.Compile();
+			graph.PreCreateTransients(*smoke.Device);
+			record.RecordGraph(graph);
+			graph.RecordFinalStates();
+		}
+
+		void RecordSwapchain(rhi::SwapchainGraph& swapchain, const rhi::FrameRecord& record) override
+		{
+			m_Calls += " swapchain";
+			m_SlotsOk = m_SlotsOk && record.Frame.Slot == m_Slot;
+			// The canvas's depth: imported once, at the target's size.
+			const rg::RGTexture depth = swapchain.Depth();
+			m_DepthOk = swapchain.HasDepth() && swapchain.Depth() == depth && swapchain.DepthFormat() == rhi::Format::D32_SFLOAT
+				&& swapchain.Width() == m_Smoke.Width && swapchain.Height() == m_Smoke.Height
+				&& swapchain.ColourFormat() == m_Smoke.Presenter->TargetFormat();
+
+			// The presenter's own scope over the target and its depth (loaded:
+			// the presenter's clear pass cleared both).
+			auto& scope = swapchain.Graph().AddPass("smoke.scope");
+			scope.Write(swapchain.Image(), rhi::TextureState::RenderTarget);
+			scope.Write(depth, rhi::TextureState::DepthWrite);
+			rhi::SwapchainGraph* target = &swapchain;
+			scope.SetExecute([this, target](rhi::CommandList& list, const rg::PassResources&) {
+				Note(list);
+				target->BeginRendering(list, false);
+				list.EndRendering();
+			});
+
+			const rg::RGTexture image = swapchain.Image();
+			auto& main = swapchain.Graph().AddPass("smoke.main");
+			main.Write(image, rhi::TextureState::RenderTarget);
+			main.Read(swapchain.Graph().Import(m_Smoke.Depth, rhi::TextureState::DepthWrite), rhi::TextureState::DepthShaderRead);
+			main.SetExecute([this, image](rhi::CommandList& list, const rg::PassResources& resources) {
+				Note(list);
+				DrawMain(list, resources.GetTexture(image));
+			});
+		}
+
+		void SwapchainRecorded(const rg::RenderGraph&, const rhi::FrameRecord&) override { m_Calls += " recorded"; }
+
+		void FrameRecorded(uint32_t frameSlot) override
+		{
+			m_Calls += " done";
+			m_SlotsOk = m_SlotsOk && frameSlot == m_Slot;
+			m_OrderOk = m_OrderOk && m_Calls == "update publish targets swapchain recorded done";
+			m_PreviousSlot = m_Slot;
+			m_SlotsSeen |= 1u << m_Slot;
+			++m_Frames;
+		}
+
+		bool ClearColour(uint32_t, float rgba[4]) override
+		{
+			rgba[0] = m_Smoke.Clear[0];
+			rgba[1] = m_Smoke.Clear[1];
+			rgba[2] = m_Smoke.Clear[2];
+			rgba[3] = 1.0f;
+			return true;
+		}
+
+		void Report() const
+		{
+			Check("presenter.order", m_OrderOk && m_Frames > 0, m_Calls + " (" + std::to_string(m_Frames) + " frames)");
+			Check("presenter.slots", m_SlotsOk && m_ListSlotsOk.load() && m_SlotsSeen == 3u,
+				"slots seen " + std::to_string(m_SlotsSeen) + ", list slots " + (m_ListSlotsOk.load() ? "match" : "differ"));
+			const int off = m_OffMain.load(), on = m_OnMain.load();
+			Check("presenter.workers", off > 0, std::to_string(off) + " passes on workers, " + std::to_string(on) + " on the main thread");
+			Check("presenter.depth", m_DepthOk, m_DepthOk ? "D32, at the target's size" : "missing or misplaced");
+		}
+
+	private:
+		// Record threads: which thread recorded, and the slot its list had.
+		void Note(const rhi::CommandList& list)
+		{
+			if (list.FrameSlot() != m_Slot)
+				m_ListSlotsOk = false;
+			if (std::this_thread::get_id() == m_Smoke.MainThread)
+				++m_OnMain;
+			else
+				++m_OffMain;
+		}
+
+		void DrawMain(rhi::CommandList& list, rhi::TextureHandle frameTarget);
+
+		Smoke& m_Smoke;
+		std::string m_Calls;
+		uint32_t m_Slot = 0, m_PreviousSlot = 0, m_SlotsSeen = 0;
+		int m_Frames = 0;
+		bool m_OrderOk = true, m_SlotsOk = true, m_DepthOk = false;
+		std::atomic<bool> m_ListSlotsOk{ true };
+		std::atomic<int> m_OnMain{ 0 }, m_OffMain{ 0 };
+	};
+
+	void SmokeClient::DrawMain(rhi::CommandList& list, rhi::TextureHandle frameTarget)
+	{
+		Smoke& smoke = m_Smoke;
 		rhi::AttachmentDesc target;
 		target.Colors[0] = frameTarget;
 		target.ColorCount = 1;
-		target.LoadColor = true;
-		target.ClearValues[0][0] = smoke.Clear[0];
-		target.ClearValues[0][1] = smoke.Clear[1];
-		target.ClearValues[0][2] = smoke.Clear[2];
-		target.ClearValues[0][3] = 1.0f;
+		target.LoadColor = false; // the presenter cleared it to the clear colour
 		list.BeginLabel("smoke.main", true);
 		list.BeginRendering({ &target, 1 });
 		// Vulkan's y-up viewport: the device draws it the same on WebGPU.
@@ -995,13 +1139,45 @@ struct Values {
 		list.Draw(6);
 		list.EndRendering();
 		list.EndLabel();
-		RecordChecks(smoke, list);
-		list.End();
-		const rhi::CommandListHandle lists[] = { smoke.List };
-		smoke.Device->Submit(smoke.Device->GetQueue(rhi::QueueKind::Graphics), lists, {}, {});
-		if (smoke_take_read_request())
+	}
+
+	void Present(Smoke& smoke, SmokeClient& client, const Frame& frame)
+	{
+		if (!smoke_paused())
+		{
+			const double t = frame.Time;
+			smoke.Clear[0] = (float)(0.5 + 0.5 * std::sin(t * 2.0));
+			smoke.Clear[1] = (float)(0.5 + 0.5 * std::sin(t * 2.0 + 2.0));
+			smoke.Clear[2] = (float)(0.5 + 0.5 * std::sin(t * 2.0 + 4.0));
+		}
+		const bool read = smoke_take_read_request();
+		if (read)
+		{
+			// The frame's target, read right after this frame's submit.
+			const int clear[3] = { (int)std::lround(smoke.Clear[0] * 255), (int)std::lround(smoke.Clear[1] * 255), (int)std::lround(smoke.Clear[2] * 255) };
+			smoke.Presenter->ReadTargetAsync([clear](bool ok, std::vector<uint8_t> pixels, uint32_t width, uint32_t height) {
+				if (ok)
+				{
+					for (const Probe& p : Probes(width, height))
+					{
+						const uint8_t* px = pixels.data() + ((size_t)p.Y * width + p.X) * 4;
+						const int* want = p.Clear ? clear : p.Rgb;
+						smoke_report_probe((int)p.X, (int)p.Y, px[0], px[1], px[2], px[3], want[0], want[1], want[2]);
+					}
+				}
+				smoke_report_read_done(ok ? 1 : 0, (int)width, (int)height);
+			});
+		}
+
+		const uint64_t presented = smoke.Presenter->FramesPresented();
+		smoke.Presenter->Present();
+		if (smoke.Presenter->FramesPresented() == presented)
+			return;
+
+		if (read)
 		{
 			ReadChecks(smoke);
+			client.Report();
 			smoke.Device->ReadTextureAsync(smoke.CubeXView, rhi::TextureState::ShaderRead, [](bool ok, std::vector<uint8_t> texels, uint32_t width, uint32_t) {
 				uint16_t texel[4] = {};
 				const bool read = ok && width == kCubeSize && texels.size() >= sizeof texel;
@@ -1012,23 +1188,7 @@ struct Values {
 					match = match && texel[c] == ToHalf(kCubeFaces[0][c]);
 				smoke_report_face_read(read ? 1 : 0, texel[0], texel[1], texel[2], texel[3], match ? 1 : 0);
 			});
-			const int clear[3] = { (int)std::lround(smoke.Clear[0] * 255), (int)std::lround(smoke.Clear[1] * 255), (int)std::lround(smoke.Clear[2] * 255) };
-			const bool bgra = smoke.Device->GetTexture(frameTarget) && wgpuTextureGetFormat(smoke.Device->GetTexture(frameTarget)) == WGPUTextureFormat_BGRA8Unorm;
-			smoke.Device->ReadTextureAsync(frameTarget, rhi::TextureState::RenderTarget, [clear, bgra](bool ok, std::vector<uint8_t> pixels, uint32_t width, uint32_t height) {
-				if (ok)
-				{
-					for (const Probe& p : Probes(width, height))
-					{
-						const uint8_t* px = pixels.data() + ((size_t)p.Y * width + p.X) * 4;
-						const int* want = p.Clear ? clear : p.Rgb;
-						smoke_report_probe((int)p.X, (int)p.Y, bgra ? px[2] : px[0], px[1], bgra ? px[0] : px[2], px[3], want[0], want[1], want[2]);
-					}
-				}
-				smoke_report_read_done(ok ? 1 : 0, (int)width, (int)height);
-			});
 		}
-		if (!offscreen)
-			smoke.Presenter->EndFrame();
 		// The reload lands at frame 30: what the checks' read shows after.
 		if (smoke.Drawn + 1 == 30)
 		{
@@ -1046,7 +1206,12 @@ struct Values {
 	void Start(Smoke& smoke)
 	{
 		webgpu::WebGpuDevice& device = *smoke.Device;
-		smoke.Presenter = std::make_unique<webgpu::CanvasPresenter>(device);
+		webgpu::WebGpuPresenterDesc presenterDesc;
+		presenterDesc.Offscreen = smoke_offscreen() != 0;
+		presenterDesc.OffscreenWidth = 320;
+		presenterDesc.OffscreenHeight = 200;
+		smoke.Presenter = std::make_unique<webgpu::WebGpuPresenter>(device, presenterDesc);
+		smoke.MainThread = std::this_thread::get_id();
 
 		rhi::ShaderDesc vertex;
 		vertex.Wgsl = kShader;
@@ -1063,18 +1228,7 @@ struct Values {
 		desc.VertexStride = 2 * sizeof(float);
 		desc.VertexAttributes = attributes;
 		desc.EnableBlend = false;
-		if (smoke_offscreen())
-		{
-			smoke.Width = 320;
-			smoke.Height = 200;
-			rhi::TextureDesc offscreen;
-			offscreen.Width = smoke.Width;
-			offscreen.Height = smoke.Height;
-			offscreen.PixelFormat = rhi::Format::R8G8B8A8_UNORM;
-			offscreen.Usage |= rhi::TextureUsage::ColorTarget;
-			smoke.Offscreen = device.CreateTexture(offscreen, nullptr, 0, "smoke.offscreen");
-		}
-		desc.ColorAttachmentFormats[0] = rhi::IsValid(smoke.Offscreen) ? rhi::Format::R8G8B8A8_UNORM : smoke.Presenter->TargetFormat();
+		desc.ColorAttachmentFormats[0] = smoke.Presenter->TargetFormat();
 		desc.ColorAttachmentCount = 1;
 		desc.PushConstantSize = sizeof(Push);
 		desc.PushConstantStages = rhi::kPushStageVertex | rhi::kPushStageFragment;
@@ -1083,7 +1237,6 @@ struct Values {
 		const float vertices[] = { -0.25f, -0.25f, 0.25f, -0.25f, 0.0f, 0.25f };
 		smoke.Vertices = device.CreateBuffer({ sizeof vertices, false, rhi::BufferUsage::Vertex }, "smoke.vertices");
 		device.SetBufferData(smoke.Vertices, vertices, sizeof vertices, 0);
-		smoke.List = device.CreateCommandList(device.GetQueue(rhi::QueueKind::Graphics), 0);
 
 		rhi::ShaderDesc texturedVertex;
 		texturedVertex.Wgsl = kTexturedShader;
@@ -1261,13 +1414,18 @@ struct Values {
 			smoke_report_expected((int)p.X, (int)p.Y, p.Rgb[0], p.Rgb[1], p.Rgb[2], p.Clear ? 1 : 0);
 
 		smoke.Frames.Add(Phase::Pump, 100, "smoke.pump", [&smoke](const Frame&) { Pump(smoke); });
-		smoke.Frames.Add(Phase::Present, 100, "smoke.present", [&smoke](const Frame& frame) { Present(smoke, frame); });
+		auto client = std::make_unique<SmokeClient>(smoke);
+		SmokeClient& smokeClient = *client;
+		smoke.Client = std::move(client);
+		rhi::FrameClient* const clients[] = { smoke.Client.get() };
+		smoke.Presenter->SetClients(clients);
+		smoke.Frames.Add(Phase::Present, 100, "smoke.present", [&smoke, &smokeClient](const Frame& frame) { Present(smoke, smokeClient, frame); });
 		emscripten_set_main_loop_arg([](void* user) {
 			if (!static_cast<Smoke*>(user)->Frames.RunFrame())
 				emscripten_cancel_main_loop();
 		}, &smoke, 0, false);
 		HEARTH_LOG_INFO(LogSmoke, "running: {}x{} canvas, drawing into {}", smoke.Window->FramebufferSize().first,
-			smoke.Window->FramebufferSize().second, rhi::IsValid(smoke.Offscreen) ? "an offscreen texture" : "the canvas");
+			smoke.Window->FramebufferSize().second, smoke.Presenter->IsOffscreen() ? "the presenter's offscreen image" : "the canvas");
 	}
 
 } // namespace
@@ -1282,11 +1440,18 @@ int main()
 	if (!smoke->Platform)
 		return 1;
 	smoke->Window = std::make_unique<platform::Window>(*smoke->Platform, platform::WindowDesc{ .Title = "Hearth web smoke", .Width = 320, .Height = 200 });
-	webgpu::RequestDevice(smoke->Window->CanvasSelector(), [smoke](std::unique_ptr<webgpu::WebGpuDevice> device) {
+	// The passes record on loom's workers (they exist before main returns:
+	// -sPTHREAD_POOL_SIZE).
+	static loom::Pool pool(loom::PoolConfig{ .workerCount = 3 });
+	rhi::DeviceRequest request;
+	request.Canvas = smoke->Window->CanvasSelector();
+	request.TimingSink = &smoke->Timing;
+	rhi::RequestDevice(request, [smoke](std::unique_ptr<rhi::Device> device) {
 		if (!device)
 			return;
-		smoke->Device = std::move(device);
-		smoke->Device->SetGpuTimingSink(&smoke->Timing);
+		// The web build's device is WebGPU's.
+		smoke->Device.reset(static_cast<webgpu::WebGpuDevice*>(device.release()));
+		Check("device.request", true, "the device arrived through rhi::RequestDevice");
 		Start(*smoke);
 	});
 	return 0;
