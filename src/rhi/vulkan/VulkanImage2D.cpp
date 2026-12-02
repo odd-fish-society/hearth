@@ -409,6 +409,39 @@ namespace hearth::rhi {
 		}
 	}
 
+	void VulkanImage2D::TransitionAll(VkImageLayout layout, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
+	{
+		VulkanDevice& device = *m_RhiDevice->GetVulkan();
+		VkCommandBuffer cmd = device.BeginSingleTimeCommands();
+		VkImageMemoryBarrier2 barrier{};
+		barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+		barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+		barrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+		barrier.dstStageMask = dstStage;
+		barrier.dstAccessMask = dstAccess;
+		barrier.oldLayout = m_CurrentLayout;
+		barrier.newLayout = layout;
+		barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barrier.image = m_Image;
+		barrier.subresourceRange = { m_Depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 0, m_MipLevels, 0, m_Layers };
+		VkDependencyInfo dependency{};
+		dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		dependency.imageMemoryBarrierCount = 1;
+		dependency.pImageMemoryBarriers = &barrier;
+		vkCmdPipelineBarrier2(cmd, &dependency);
+		device.EndSingleTimeCommands(cmd);
+		m_CurrentLayout = layout;
+	}
+
+	void VulkanImage2D::SetSampler(VkSampler sampler, VkImageLayout layout)
+	{
+		m_Sampler = sampler;
+		m_RhiDevice->WriteTextureDescriptor(m_BindlessIndex, m_ImageView, m_Sampler, layout);
+		if (m_Srgb)
+			m_RhiDevice->WriteTextureDescriptor(m_BindlessIndexSrgb, m_ImageViewSrgb, m_Sampler, layout);
+	}
+
 	void VulkanImage2D::CreateSampler()
 	{
 		VulkanDevice& device = *m_RhiDevice->GetVulkan();

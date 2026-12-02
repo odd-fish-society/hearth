@@ -101,7 +101,14 @@ namespace hearth::rhi {
 		VkImageView GetImageView() const { return m_ImageView; }
 		VkImage GetImage() const { return m_Image; }
 		VkSampler GetSampler() const { return m_Sampler; }
+		// Rewrites the image's bindless entries with `sampler` (one of the
+		// device's AcquireSampler ones), promising `layout` at draw time;
+		// views made afterwards inherit the sampler.
+		void SetSampler(VkSampler sampler, VkImageLayout layout);
 		VkImageLayout GetCurrentLayout() const { return m_CurrentLayout; }
+		// Every subresource from the image's layout to `layout`, now (a
+		// one-off submit before the call returns).
+		void TransitionAll(VkImageLayout layout, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess);
 
 		// The image's slot in the global bindless set (assigned at
 		// creation, written immediately, recycled through the retire queue).

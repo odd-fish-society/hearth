@@ -78,6 +78,13 @@ namespace hearth::rhi {
 		// whole texture (a cube, a cube array, a 2D array) with every mip.
 		bool     Cube = false;
 		SamplerKind Sampler = SamplerKind::Linear;
+		// The state the texture is in when CreateTexture returns, every
+		// subresource (its contents undefined): Undefined for one written
+		// before it is read; a state a reader expects at once otherwise (a
+		// shadow atlas a frame may sample before anything casts into it
+		// starts in DepthRead). Vulkan moves it there at creation; WebGPU
+		// tracks no states.
+		TextureState InitialState = TextureState::Undefined;
 
 		// Layers in all (a cube's six faces each).
 		uint32_t Layers() const { return ArrayLayers * (Cube ? 6u : 1u); }
@@ -88,7 +95,7 @@ namespace hearth::rhi {
 		{
 			return Width == other.Width && Height == other.Height && MipLevels == other.MipLevels &&
 				PixelFormat == other.PixelFormat && Usage == other.Usage && ArrayLayers == other.ArrayLayers &&
-				Cube == other.Cube && Sampler == other.Sampler;
+				Cube == other.Cube && Sampler == other.Sampler && InitialState == other.InitialState;
 		}
 		bool operator!=(const TextureDesc& other) const { return !(*this == other); }
 	};
@@ -215,8 +222,12 @@ namespace hearth::rhi {
 		virtual TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) = 0;
 		// The baked-mip path: every level already carries final pixels (the
 		// cooker baked them); one buffer->image copy per level, no blits.
+		// With `firstMipCount` (above 0 and below the chain's length) only
+		// the `firstMipCount` coarsest levels upload, and every finer level
+		// starts as the finest of them scaled up - a streamed texture's
+		// stand-in until UploadTextureMip brings each finer level.
 		virtual TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName) = 0;
+			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount = 0) = 0;
 		// Wraps an image the CALLER owns (a framebuffer's colour
 		// attachment) as a samplable texture - the RHI owns only the view +
 		// bindless slot; DestroyTexture releases just those.
@@ -241,6 +252,17 @@ namespace hearth::rhi {
 		// its texture.
 		virtual TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) = 0;
 		virtual void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) = 0;
+		// One level of a baked texture's mip chain, in place (a streamed
+		// level arriving): `pixels` is the level's RGBA8 texels.
+		virtual void UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels) = 0;
+		// The sampler a texture's (or a view's) own descriptor carries - the
+		// one a resource binding without a sampler uses, and on Vulkan the
+		// combined bindless entry shaders index - and the state draws sample
+		// it in: ShaderRead for a colour texture; DepthShaderRead, or
+		// DepthRead for a depth texture that is also bound for depth testing
+		// (a shadow atlas at rest). A texture starts with the sampler its
+		// creation chose.
+		virtual void SetTextureSampler(TextureHandle texture, SamplerHandle sampler, TextureState sampledIn = TextureState::ShaderRead) = 0;
 		// The texture's slot in the global bindless set (the per-draw push).
 		virtual uint32_t GetBindlessIndex(TextureHandle handle) = 0;
 

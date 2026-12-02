@@ -183,13 +183,23 @@ graph.Execute(device, list);
   arrays of layers or of cubes (`ArrayLayers`), sampled as one slot.
   `SupportsFormat` says which formats a device can make for a use (on
   WebGPU, `R16G16_UNORM` needs the adapter's texture-formats-tier1, which
-  the device asks for when offered).
+  the device asks for when offered). `TextureDesc::InitialState` is the
+  state a new texture starts in (a shadow atlas a frame may sample before
+  anything renders into it starts in `DepthRead`), and
+  `Device::SetTextureSampler` replaces the sampler a texture or a view
+  carries - the one a resource binding without a sampler uses (on WebGPU a
+  comparison sampler lets a shadow slot bind the texture alone).
+- **Streamed textures.** `CreateTextureFromBakedMips` with a
+  `firstMipCount` uploads only the coarsest levels and starts the finer
+  ones as the finest of them scaled up; `UploadTextureMip` brings each
+  finer level when it arrives.
 - **Copies and readbacks on both devices.** `CommandList::CopyTexture`
   copies a region of a texture's layers (WebGPU draws a depth copy of less
   than a whole subresource); `Device::ReadTextureAsync` and
   `ReadBufferAsync` hand back texels or bytes later - on Vulkan at the
   `Poll` the program makes each frame once the GPU is done, on WebGPU from
-  the browser.
+  the browser - and never inside the call (a refused read fails at the
+  next `Poll`).
 - **WebGPU records what Vulkan does:** labels as debug groups, timed labels
   through pass timestamps (with `timestamp-query`) into the same
   `GpuTimingSink`, depth clear values, line-fill pipelines (as a line list

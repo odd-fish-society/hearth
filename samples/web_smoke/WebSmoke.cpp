@@ -1112,7 +1112,7 @@ struct Values {
 			list.Draw(6);
 		}
 		list.BindPipeline(smoke.ComparePipeline);
-		const rhi::ResourceBinding compareResources[] = { rhi::ResourceBinding::Of(smoke.Depth, smoke.CompareSampler), rhi::ResourceBinding::Of(smoke.Colours) };
+		const rhi::ResourceBinding compareResources[] = { rhi::ResourceBinding::Of(smoke.Depth), rhi::ResourceBinding::Of(smoke.Colours) };
 		list.SetResources(compareResources);
 		list.PushConstants(rhi::kPushStageVertex | rhi::kPushStageFragment, 0, &kCompareQuad, sizeof kCompareQuad);
 		list.Draw(6);
@@ -1314,6 +1314,9 @@ struct Values {
 		smoke.Depth = device.CreateTexture(depthTexture, nullptr, 0, "smoke.depth");
 		smoke.CompareSampler = device.CreateSampler({ .Linear = false, .Repeat = false, .CompareEnable = true, .Compare = rhi::CompareOp::Less },
 			"smoke.compareSampler");
+		// The depth's own sampler compares: the shadow slot binds it without
+		// naming one.
+		device.SetTextureSampler(smoke.Depth, smoke.CompareSampler, rhi::TextureState::DepthShaderRead);
 		rhi::ShaderDesc depthReadVertex;
 		depthReadVertex.Wgsl = kDepthReadShader;
 		depthReadVertex.Stage = rhi::ShaderStage::Vertex;

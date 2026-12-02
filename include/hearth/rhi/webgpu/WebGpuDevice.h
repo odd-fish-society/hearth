@@ -108,13 +108,16 @@ namespace hearth::rhi::webgpu {
 		uint32_t GetBindlessIndex(BufferHandle handle) override;
 
 		TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) override;
+		// A streamed prefix's finer levels start as the finest resident one
+		// repeated texel by texel (the Vulkan device filters it up), until
+		// UploadTextureMip replaces them.
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName) override;
+			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount = 0) override;
 		// The same in `format` (RGBA8 UNORM or sRGB, BGRA8 likewise): one
 		// level per entry, as many as given (a full chain is
 		// floor(log2(max(width, height))) + 1 levels).
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName);
+			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount = 0);
 		// `nativeImage` is a WGPUTexture the caller owns.
 		TextureHandle CreateTextureFromNativeImage(void* nativeImage, uint32_t width, uint32_t height, Format format) override;
 		// `nativeImage` is a WGPUTexture the caller owns; the handle has a
@@ -126,6 +129,9 @@ namespace hearth::rhi::webgpu {
 		void SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size) override;
 		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
 		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
+		void UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels) override;
+		// The state is Vulkan's (a descriptor's layout); WebGPU tracks none.
+		void SetTextureSampler(TextureHandle texture, SamplerHandle sampler, TextureState sampledIn = TextureState::ShaderRead) override;
 		uint32_t GetBindlessIndex(TextureHandle handle) override;
 		// A TextureSet slot binds its Capacity entries; an entry's index is
 		// its position.
@@ -213,7 +219,9 @@ namespace hearth::rhi::webgpu {
 		// after this call has returned to it.
 		void ReadTextureAsync(TextureHandle texture, TextureState current, TextureReadCallback done) override;
 		void ReadBufferAsync(BufferHandle buffer, uint64_t offset, uint64_t size, BufferReadCallback done) override;
-		void Poll() override {}
+		// Delivers the reads refused at their call (the browser delivers
+		// the rest itself).
+		void Poll() override;
 
 		// Points an adopted handle (AdoptExternalImage) at another texture,
 		// keeping the handle: how a presenter hands out the canvas's texture
@@ -349,6 +357,9 @@ namespace hearth::rhi::webgpu {
 			// DefaultSampler): the one the texture's Vulkan descriptor names.
 			WGPUSampler DefaultSampler = nullptr;
 			bool DefaultLinear = false;
+			bool DefaultCompare = false;
+			// SetTextureSampler's sampler holds a reference of the texture's.
+			bool OwnsDefaultSampler = false;
 			uint32_t BindlessIndex = ~0u;
 			bool Owned = false; // the device made the texture (else only the view is ours)
 			bool Retiring = false;
@@ -471,6 +482,8 @@ namespace hearth::rhi::webgpu {
 		// Lists may be looked up from any thread.
 		mutable std::mutex m_ListsMutex;
 		Table<std::unique_ptr<WebGpuCommandList>> m_Lists;
+		// Refused reads waiting for the next Poll.
+		std::vector<std::function<void()>> m_RefusedReads;
 		std::vector<Retired> m_Retired;
 		uint32_t m_NextBindless = 0;
 		std::vector<uint32_t> m_FreeBindless;

@@ -298,7 +298,7 @@ namespace hearth::rhi {
 
 		TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) override;
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName) override;
+			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount = 0) override;
 		TextureHandle CreateTextureFromNativeImage(void* nativeImage, uint32_t width, uint32_t height, Format format) override;
 		TextureHandle AdoptExternalImage(void* nativeImage) override;
 		void DestroyTexture(TextureHandle handle) override;
@@ -306,6 +306,8 @@ namespace hearth::rhi {
 		void SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size) override;
 		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
 		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
+		void UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels) override;
+		void SetTextureSampler(TextureHandle texture, SamplerHandle sampler, TextureState sampledIn = TextureState::ShaderRead) override;
 		uint32_t GetBindlessIndex(TextureHandle handle) override;
 		uint32_t ResourceSetCapacity(const ResourceSlot& slot) override;
 		uint32_t ResourceSetEntry(TextureHandle texture, SamplerHandle sampler, uint32_t position) override;
@@ -354,6 +356,9 @@ namespace hearth::rhi {
 		const float* GetClearColour() const { return m_ClearColour; }
 		VkBuffer GetBufferHandle(BufferHandle handle) const;
 		VkImage GetTextureImage(TextureHandle handle) const;
+		// Whether the texture (or a view's) is a depth image; false for an
+		// adopted image, whose aspect only its states tell.
+		bool IsDepthTexture(TextureHandle handle) const;
 		VkImageView GetTextureView(TextureHandle handle) const;
 		// A sampler's Vulkan object, to write into a descriptor with a view
 		// (WriteTextureDescriptor); null for an invalid handle.
@@ -779,8 +784,13 @@ namespace hearth::rhi {
 			uint32_t Width = 0, Height = 0; // 0 for a buffer read
 			TextureReadCallback TextureDone;
 			BufferReadCallback BufferDone;
+			// A read refused at the call: delivered as failed at the next
+			// Poll (a callback never runs inside the call).
+			bool Refused = false;
 		};
 		std::vector<PendingRead> m_PendingReads;
+		void RefuseRead(TextureReadCallback done);
+		void RefuseRead(BufferReadCallback done);
 		bool BeginRead(uint64_t size, PendingRead& read);
 		void FinishPendingReads(bool shutdown);
 		// Loop-thread-owned, unlocked by design (AssertRetireQueueOwner).

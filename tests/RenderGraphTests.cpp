@@ -34,7 +34,7 @@ namespace hearth::rg_tests {
 			handle.Index = TextureCreates; // distinct per call, never ~0u
 			return handle;
 		}
-		rhi::TextureHandle CreateTextureFromBakedMips(uint32_t, uint32_t, const std::vector<std::vector<uint8_t>>&, const char*) override
+		rhi::TextureHandle CreateTextureFromBakedMips(uint32_t, uint32_t, const std::vector<std::vector<uint8_t>>&, const char*, uint32_t) override
 		{
 			TextureCreates++;
 			rhi::TextureHandle handle;
@@ -59,6 +59,8 @@ namespace hearth::rg_tests {
 		void SetTextureSubresource(rhi::TextureHandle, uint32_t, uint32_t, const void*, uint64_t) override {}
 		rhi::TextureHandle CreateTextureView(rhi::TextureHandle, const rhi::TextureViewDesc&, const char*) override { return {}; }
 		void UpdateTextureBakedMips(rhi::TextureHandle, const std::vector<std::vector<uint8_t>>&) override {}
+		void UploadTextureMip(rhi::TextureHandle, uint32_t, const std::vector<uint8_t>&) override {}
+		void SetTextureSampler(rhi::TextureHandle, rhi::SamplerHandle, rhi::TextureState) override {}
 		uint32_t GetBindlessIndex(rhi::TextureHandle) override { return 0; }
 		uint32_t ResourceSetCapacity(const rhi::ResourceSlot&) override { return 0; }
 		uint32_t ResourceSetEntry(rhi::TextureHandle, rhi::SamplerHandle, uint32_t position) override { return position; }

@@ -230,7 +230,15 @@ namespace hearth::rhi {
 		info.addressModeV = info.addressModeU;
 		info.addressModeW = info.addressModeU;
 		info.anisotropyEnable = desc.Anisotropy && device.IsSamplerAnisotropySupported();
-		info.maxAnisotropy = info.anisotropyEnable ? 16.0f : 1.0f;
+		info.maxAnisotropy = 1.0f;
+		if (info.anisotropyEnable)
+		{
+			// 16x, or the device's limit below it (a larger request is a
+			// validation error).
+			VkPhysicalDeviceProperties properties;
+			vkGetPhysicalDeviceProperties(device.GetPhysicalDevice(), &properties);
+			info.maxAnisotropy = std::min(16.0f, properties.limits.maxSamplerAnisotropy);
+		}
 		info.minLod = 0.0f;
 		info.maxLod = VK_LOD_CLAMP_NONE;
 		info.compareEnable = desc.CompareEnable ? VK_TRUE : VK_FALSE;
@@ -342,7 +350,11 @@ namespace hearth::rhi {
 			for (uint32_t i = 0; i < barrier.TextureCount; i++)
 			{
 				const TextureBarrier& t = barrier.Textures[i];
-				bool depth = t.From == TextureState::DepthWrite || t.From == TextureState::DepthRead
+				// The aspect is the image's (a depth image's copy states are
+				// TransferSrc/TransferDst); an adopted image's comes from its
+				// states.
+				bool depth = m_Device->IsDepthTexture(t.Texture)
+					|| t.From == TextureState::DepthWrite || t.From == TextureState::DepthRead
 					|| t.From == TextureState::DepthShaderRead
 					|| t.To == TextureState::DepthWrite || t.To == TextureState::DepthRead
 					|| t.To == TextureState::DepthShaderRead;
@@ -1869,17 +1881,22 @@ namespace hearth::rhi {
 				desc.Sampler == SamplerKind::Nearest ? m_FixedSamplerNearest : m_FixedSamplerLinear,
 				VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 		}
+		if (desc.InitialState != TextureState::Undefined && ToVkLayout(desc.InitialState) != texture->GetCurrentLayout())
+		{
+			HEARTH_ASSERT(!initialData, "a texture made with initial data starts sampled");
+			texture->TransitionAll(ToVkLayout(desc.InitialState), ToVkStageMask(desc.InitialState), ToVkAccessMask(desc.InitialState));
+		}
 		(void)debugName;
 		return handle;
 	}
 
 	TextureHandle VulkanRhiDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-		const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName)
+		const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount)
 	{
 		HEARTH_ASSERT(m_Initialized, "RHI texture created before the device");
 		TextureHandle handle = m_Textures.Acquire();
 		std::unique_ptr<VulkanTextureEntry> entry = std::make_unique<VulkanTextureEntry>();
-		entry->Owned.reset(new VulkanImage2D(*this, width, height, mipLevels));
+		entry->Owned.reset(new VulkanImage2D(*this, width, height, mipLevels, firstMipCount));
 		m_Textures.Publish(handle, std::move(entry));
 		(void)debugName;
 		return handle;
@@ -2044,6 +2061,38 @@ namespace hearth::rhi {
 		{
 			if (entry->Owned)
 				entry->Owned->UpdateBakedMips(entry->Owned->GetWidth(), entry->Owned->GetHeight(), mipLevels);
+		}
+	}
+
+	void VulkanRhiDevice::UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels)
+	{
+		VulkanTextureEntry* entry = m_Textures.Get(handle);
+		HEARTH_ASSERT(entry && entry->Owned, "UploadTextureMip on a texture the device does not own (or a view)");
+		if (entry && entry->Owned)
+			entry->Owned->UploadMipLevel(mip, pixels);
+	}
+
+	void VulkanRhiDevice::SetTextureSampler(TextureHandle texture, SamplerHandle sampler, TextureState sampledIn)
+	{
+		HEARTH_ASSERT(sampledIn == TextureState::ShaderRead || sampledIn == TextureState::DepthShaderRead || sampledIn == TextureState::DepthRead,
+			"a texture is sampled in ShaderRead, DepthShaderRead or DepthRead");
+		const VulkanSampler* vulkanSampler = m_Samplers.Get(sampler);
+		VulkanTextureEntry* entry = m_Textures.Get(texture);
+		HEARTH_ASSERT(vulkanSampler && entry, "SetTextureSampler on a dead texture or sampler");
+		if (!vulkanSampler || !entry)
+			return;
+		const VkImageLayout layout = ToVkLayout(sampledIn);
+		if (entry->Owned)
+		{
+			entry->Owned->SetSampler(vulkanSampler->GetHandle(), layout);
+		}
+		else if (entry->View)
+		{
+			WriteTextureDescriptor(entry->View->BindlessIndex, entry->View->View, vulkanSampler->GetHandle(), layout);
+		}
+		else if (entry->Wrapped && entry->Wrapped->GetView() != VK_NULL_HANDLE)
+		{
+			WriteTextureDescriptor(entry->Wrapped->GetBindlessIndex(), entry->Wrapped->GetView(), vulkanSampler->GetHandle(), layout);
 		}
 	}
 
@@ -2223,6 +2272,22 @@ namespace hearth::rhi {
 		return true;
 	}
 
+	void VulkanRhiDevice::RefuseRead(TextureReadCallback done)
+	{
+		PendingRead read;
+		read.Refused = true;
+		read.TextureDone = std::move(done);
+		m_PendingReads.push_back(std::move(read));
+	}
+
+	void VulkanRhiDevice::RefuseRead(BufferReadCallback done)
+	{
+		PendingRead read;
+		read.Refused = true;
+		read.BufferDone = std::move(done);
+		m_PendingReads.push_back(std::move(read));
+	}
+
 	void VulkanRhiDevice::ReadTextureAsync(TextureHandle texture, TextureState current, TextureReadCallback done)
 	{
 		CopyTarget source;
@@ -2230,7 +2295,7 @@ namespace hearth::rhi {
 													&& source.Dimension != TextureDimension::Texture2DArray && source.Dimension != TextureDimension::CubeArray))
 		{
 			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReadTextureAsync: not a live texture - refused");
-			done(false, {}, 0, 0);
+			RefuseRead(std::move(done));
 			return;
 		}
 		// A texture reads its first layer; a view must be a 2D one.
@@ -2243,14 +2308,14 @@ namespace hearth::rhi {
 		if (isView && source.Dimension != TextureDimension::Texture2D)
 		{
 			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReadTextureAsync: a {} view is read through a 2D view of one layer - refused", DimensionName(source.Dimension));
-			done(false, {}, 0, 0);
+			RefuseRead(std::move(done));
 			return;
 		}
 		PendingRead read;
 		const uint64_t size = (uint64_t)source.Width * source.Height * TexelBytes(source.Format);
 		if (!BeginRead(size, read))
 		{
-			done(false, {}, 0, 0);
+			RefuseRead(std::move(done));
 			return;
 		}
 		read.Width = source.Width;
@@ -2297,13 +2362,13 @@ namespace hearth::rhi {
 		if (source == VK_NULL_HANDLE || size == 0 || !entry || (entry->GetUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0)
 		{
 			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReadBufferAsync: not a live buffer made with BufferUsage::TransferSrc, or nothing to read - refused");
-			done(false, {});
+			RefuseRead(std::move(done));
 			return;
 		}
 		PendingRead read;
 		if (!BeginRead(size, read))
 		{
-			done(false, {});
+			RefuseRead(std::move(done));
 			return;
 		}
 		read.BufferDone = std::move(done);
@@ -2352,6 +2417,14 @@ namespace hearth::rhi {
 		{
 			// At shutdown nothing is delivered: the program is going.
 			std::vector<uint8_t> bytes;
+			if (read.Refused)
+			{
+				if (!shutdown && read.TextureDone)
+					read.TextureDone(false, {}, 0, 0);
+				else if (!shutdown && read.BufferDone)
+					read.BufferDone(false, {});
+				continue;
+			}
 			const bool ok = !shutdown && read.Value <= completed;
 			if (ok)
 			{
@@ -2965,6 +3038,19 @@ namespace hearth::rhi {
 		if (const VulkanBuffer* buffer = m_Buffers.GetResolvableNoLock(handle))
 			return buffer->GetHandle();
 		return VK_NULL_HANDLE;
+	}
+
+	bool VulkanRhiDevice::IsDepthTexture(TextureHandle handle) const
+	{
+		std::shared_lock lock(m_Textures.Mutex);
+		if (const VulkanTextureEntry* entry = m_Textures.GetNoLock(handle))
+		{
+			if (entry->Owned)
+				return entry->Owned->IsDepth();
+			if (entry->View)
+				return entry->View->Parent->IsDepth();
+		}
+		return false;
 	}
 
 	VkImage VulkanRhiDevice::GetTextureImage(TextureHandle handle) const

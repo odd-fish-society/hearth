@@ -483,6 +483,8 @@ namespace hearth::rhi::webgpu {
 			}
 		});
 		m_Textures.ForEach([](TextureEntry& entry) {
+			if (entry.OwnsDefaultSampler && entry.DefaultSampler)
+				wgpuSamplerRelease(entry.DefaultSampler);
 			if (entry.View)
 				wgpuTextureViewRelease(entry.View);
 			if (entry.Owned && entry.Texture)
@@ -793,14 +795,35 @@ namespace hearth::rhi::webgpu {
 	}
 
 	TextureHandle WebGpuDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-		const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName)
+		const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount)
 	{
-		return CreateTextureFromBakedMips(width, height, mipLevels, Format::R8G8B8A8_UNORM, debugName);
+		return CreateTextureFromBakedMips(width, height, mipLevels, Format::R8G8B8A8_UNORM, debugName, firstMipCount);
 	}
 
 	TextureHandle WebGpuDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-		const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName)
+		const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount)
 	{
+		if (firstMipCount > 0 && firstMipCount < mipLevels.size())
+		{
+			// The resident prefix, and each finer level the finest resident
+			// one repeated (every texel of a level is a 2x2 block of the next
+			// finer one), so every level holds valid texels.
+			const uint32_t texelBytes = TexelBytes(format);
+			std::vector<std::vector<uint8_t>> filled = mipLevels;
+			for (size_t level = mipLevels.size() - firstMipCount; level-- > 0;)
+			{
+				const uint32_t w = std::max(width >> level, 1u), h = std::max(height >> level, 1u);
+				const uint32_t cw = std::max(width >> (level + 1), 1u), ch = std::max(height >> (level + 1), 1u);
+				const std::vector<uint8_t>& coarse = filled[level + 1];
+				std::vector<uint8_t>& fine = filled[level];
+				fine.assign((size_t)w * h * texelBytes, 0);
+				for (uint32_t y = 0; y < h; ++y)
+					for (uint32_t x = 0; x < w; ++x)
+						std::memcpy(&fine[((size_t)y * w + x) * texelBytes],
+							&coarse[((size_t)std::min(y / 2, ch - 1) * cw + std::min(x / 2, cw - 1)) * texelBytes], texelBytes);
+			}
+			return CreateTextureFromBakedMips(width, height, filled, format, debugName, 0);
+		}
 		AssertDeviceThread("CreateTextureFromBakedMips");
 		const uint32_t fullChain = (uint32_t)std::bit_width(std::max(width, height));
 		if (mipLevels.size() > fullChain)
@@ -994,6 +1017,29 @@ namespace hearth::rhi::webgpu {
 			HEARTH_LOG_ERROR(LogWebGpu, "{} levels for a texture of {}: the extra levels are dropped", mipLevels.size(), entry->MipLevels);
 		const std::vector<std::vector<uint8_t>> levels(mipLevels.begin(), mipLevels.begin() + std::min<size_t>(mipLevels.size(), entry->MipLevels));
 		WriteTextureLevels(entry->Texture, entry->PixelFormat, entry->Width, entry->Height, levels);
+	}
+
+	void WebGpuDevice::UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels)
+	{
+		AssertDeviceThread("UploadTextureMip");
+		SetTextureSubresource(handle, mip, 0, pixels.data(), pixels.size());
+	}
+
+	void WebGpuDevice::SetTextureSampler(TextureHandle texture, SamplerHandle sampler, TextureState)
+	{
+		AssertDeviceThread("SetTextureSampler");
+		TextureEntry* entry = m_Textures.Get(texture);
+		const SamplerEntry* samplerEntry = m_Samplers.Get(sampler);
+		HEARTH_ASSERT(entry && samplerEntry, "SetTextureSampler on a dead texture or sampler");
+		if (!entry || !samplerEntry)
+			return;
+		wgpuSamplerAddRef(samplerEntry->Sampler);
+		if (entry->OwnsDefaultSampler && entry->DefaultSampler)
+			wgpuSamplerRelease(entry->DefaultSampler);
+		entry->DefaultSampler = samplerEntry->Sampler;
+		entry->DefaultLinear = samplerEntry->Linear;
+		entry->DefaultCompare = samplerEntry->Compare;
+		entry->OwnsDefaultSampler = true;
 	}
 
 	uint32_t WebGpuDevice::GetBindlessIndex(TextureHandle handle)
@@ -1425,7 +1471,7 @@ namespace hearth::rhi::webgpu {
 			if (!texture || !texture->View)
 				return "the texture is not live";
 			WGPUSampler wgpuSampler = texture->DefaultSampler;
-			bool linear = texture->DefaultLinear, compare = false;
+			bool linear = texture->DefaultLinear, compare = texture->DefaultCompare;
 			if (IsValid(samplerHandle))
 			{
 				const SamplerEntry* sampler = m_Samplers.Get(samplerHandle);
@@ -1435,7 +1481,7 @@ namespace hearth::rhi::webgpu {
 				linear = sampler->Linear;
 				compare = sampler->Compare;
 			}
-			else if (kind == ResourceKind::ShadowTexture)
+			else if (kind == ResourceKind::ShadowTexture && !compare)
 			{
 				return "a shadow slot needs a comparison sampler";
 			}
@@ -2633,6 +2679,8 @@ namespace hearth::rhi::webgpu {
 					wgpuTextureDestroy(entry->Texture);
 					wgpuTextureRelease(entry->Texture);
 				}
+				if (entry->OwnsDefaultSampler && entry->DefaultSampler)
+					wgpuSamplerRelease(entry->DefaultSampler);
 				if (entry->BindlessIndex != ~0u)
 					m_FreeBindless.push_back(entry->BindlessIndex);
 				m_Textures.Free(retired.Which);
@@ -2651,6 +2699,15 @@ namespace hearth::rhi::webgpu {
 		m_Timeline->Done.wait(lock, [&]() { return m_Timeline->Completed.load(std::memory_order_acquire) >= target; });
 	}
 
+	void WebGpuDevice::Poll()
+	{
+		// Moved out first: a callback may start another read.
+		std::vector<std::function<void()>> refused = std::move(m_RefusedReads);
+		m_RefusedReads.clear();
+		for (const std::function<void()>& deliver : refused)
+			deliver();
+	}
+
 	void WebGpuDevice::ReadTextureAsync(TextureHandle handle, TextureState, TextureReadCallback done)
 	{
 		AssertDeviceThread("ReadTextureAsync");
@@ -2659,7 +2716,7 @@ namespace hearth::rhi::webgpu {
 		if (!entry || !entry->Texture || bpp == 0 || (IsValid(entry->Parent) && entry->Dimension != TextureDimension::Texture2D))
 		{
 			HEARTH_LOG_ERROR(LogWebGpu, "ReadTextureAsync of an invalid texture, one of an unknown format, or a view that is not 2D");
-			done(false, {}, 0, 0);
+			m_RefusedReads.push_back([done = std::move(done)] { done(false, {}, 0, 0); });
 			return;
 		}
 		struct Read
@@ -2735,7 +2792,7 @@ namespace hearth::rhi::webgpu {
 		if (!entry || entry->Retiring || size == 0 || end > ((entry->Size + 3) & ~3ull))
 		{
 			HEARTH_LOG_ERROR(LogWebGpu, "ReadBufferAsync of an invalid buffer, or a range past its end");
-			done(false, {});
+			m_RefusedReads.push_back([done = std::move(done)] { done(false, {}); });
 			return;
 		}
 		struct Read

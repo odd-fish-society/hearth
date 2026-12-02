@@ -905,4 +905,167 @@ namespace hearth::rhi_gpu_tests {
 		for (const TextureHandle texture : { source, colour, depthA, depthB })
 			device.DestroyTexture(texture);
 	}
+
+	TEST_CASE("rhi gpu: a texture's own sampler is replaced, and a view's apart from its texture's")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		TextureDesc desc;
+		desc.Width = 2;
+		desc.Height = 2;
+		const std::vector<uint8_t> texels(16, 255);
+		const TextureHandle texture = device.CreateTexture(desc, texels.data(), texels.size(), "sampled");
+		SamplerDesc nearestDesc;
+		nearestDesc.Linear = false;
+		nearestDesc.Repeat = false;
+		const SamplerHandle nearest = device.CreateSampler(nearestDesc, "nearest clamp");
+		SamplerDesc repeatDesc;
+		repeatDesc.Anisotropy = true;
+		const SamplerHandle repeat = device.CreateSampler(repeatDesc, "linear repeat");
+
+		// A set entry without a sampler of its own carries the texture's.
+		CHECK(device.ResourceSetEntry(texture, {}, 0) != device.ResourceSetEntry(texture, nearest, 0));
+		device.SetTextureSampler(texture, nearest);
+		CHECK(device.ResourceSetEntry(texture, {}, 0) == device.ResourceSetEntry(texture, nearest, 0));
+
+		// A view made afterwards starts with it; replacing the view's leaves
+		// the texture's.
+		const TextureHandle view = device.CreateTextureView(texture, {}, "view");
+		CHECK(device.ResourceSetEntry(view, {}, 0) == device.ResourceSetEntry(view, nearest, 0));
+		device.SetTextureSampler(view, repeat);
+		CHECK(device.ResourceSetEntry(view, {}, 0) == device.ResourceSetEntry(view, repeat, 0));
+		CHECK(device.ResourceSetEntry(texture, {}, 0) == device.ResourceSetEntry(texture, nearest, 0));
+
+		device.DestroyTexture(view);
+		device.DestroyTexture(texture);
+		device.DestroySampler(nearest);
+		device.DestroySampler(repeat);
+	}
+
+	TEST_CASE("rhi gpu: a streamed texture starts from its coarse levels, and a finer level uploads later")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		// 4x4, three levels; only the 1x1 level is resident.
+		std::vector<std::vector<uint8_t>> levels(3);
+		levels[2] = { 200, 100, 50, 255 };
+		const TextureHandle texture = device.CreateTextureFromBakedMips(4, 4, levels, "streamed", 1);
+		uint32_t width = 0, height = 0;
+		std::vector<uint8_t> pixels = ReadBack(device, texture, TextureState::ShaderRead, width, height);
+		REQUIRE(pixels.size() == 64u);
+		CHECK(width == 4u);
+		uint32_t wrong = 0;
+		for (size_t i = 0; i < pixels.size(); i += 4)
+			wrong += pixels[i] != 200 || pixels[i + 1] != 100 || pixels[i + 2] != 50 || pixels[i + 3] != 255;
+		CHECK(wrong == 0u);
+
+		device.UploadTextureMip(texture, 0, std::vector<uint8_t>(64, 7));
+		pixels = ReadBack(device, texture, TextureState::ShaderRead, width, height);
+		REQUIRE(pixels.size() == 64u);
+		wrong = 0;
+		for (uint8_t value : pixels)
+			wrong += value != 7;
+		CHECK(wrong == 0u);
+		device.DestroyTexture(texture);
+	}
+
+	TEST_CASE("rhi gpu: a depth layer copies onto another through copy states alone (the depth aspect from the format)")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		TextureDesc desc;
+		desc.Width = 2;
+		desc.Height = 2;
+		desc.PixelFormat = Format::D32_SFLOAT;
+		desc.ArrayLayers = 2;
+		desc.Usage = TextureUsage::Sampled | TextureUsage::DepthTarget | TextureUsage::CopySrc | TextureUsage::CopyDst;
+		const TextureHandle atlas = device.CreateTexture(desc, nullptr, 0, "two-layer depth");
+		TextureViewDesc layerDesc;
+		const TextureHandle layer0 = device.CreateTextureView(atlas, layerDesc, "layer 0");
+		layerDesc.BaseLayer = 1;
+		const TextureHandle layer1 = device.CreateTextureView(atlas, layerDesc, "layer 1");
+
+		gpu.Submit([&](VulkanCommandList& list) {
+			TextureBarrier toWrite{ .Texture = layer1, .From = TextureState::DepthShaderRead, .To = TextureState::DepthWrite };
+			const BarrierDesc writeBarrier{ .Textures = &toWrite, .TextureCount = 1 };
+			list.Barrier({ &writeBarrier, 1 });
+			AttachmentDesc attachments;
+			attachments.ColorCount = 0;
+			attachments.Depth = layer1;
+			attachments.DepthClearValue = 0.25f;
+			list.BeginRendering({ &attachments, 1 });
+			list.EndRendering();
+			TextureBarrier toCopy[2] = {
+				{ .Texture = layer1, .From = TextureState::DepthWrite, .To = TextureState::TransferSrc },
+				{ .Texture = layer0, .From = TextureState::DepthShaderRead, .To = TextureState::TransferDst },
+			};
+			const BarrierDesc copyBarrier{ .Textures = toCopy, .TextureCount = 2 };
+			list.Barrier({ &copyBarrier, 1 });
+			list.CopyTexture(layer1, layer0, {});
+			// Neither state names depth: the aspect is the image's.
+			TextureBarrier toRead{ .Texture = layer0, .From = TextureState::TransferDst, .To = TextureState::TransferSrc };
+			const BarrierDesc readBarrier{ .Textures = &toRead, .TextureCount = 1 };
+			list.Barrier({ &readBarrier, 1 });
+		});
+		uint32_t width = 0, height = 0;
+		const std::vector<uint8_t> bytes = ReadBack(device, layer0, TextureState::TransferSrc, width, height);
+		REQUIRE(bytes.size() == 16u);
+		float depth[4];
+		std::memcpy(depth, bytes.data(), sizeof depth);
+		for (float value : depth)
+			CHECK(value == 0.25f);
+		device.DestroyTexture(layer1);
+		device.DestroyTexture(layer0);
+		device.DestroyTexture(atlas);
+	}
+
+	TEST_CASE("rhi gpu: a refused read is delivered at the next Poll, never inside the call")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		bool textureDone = false, textureOk = true, bufferDone = false, bufferOk = true;
+		device.ReadTextureAsync({}, TextureState::ShaderRead, [&](bool ok, std::vector<uint8_t>, uint32_t, uint32_t) {
+			textureDone = true;
+			textureOk = ok;
+		});
+		device.ReadBufferAsync({}, 0, 4, [&](bool ok, std::vector<uint8_t>) {
+			bufferDone = true;
+			bufferOk = ok;
+		});
+		CHECK_FALSE(textureDone);
+		CHECK_FALSE(bufferDone);
+		device.Poll();
+		CHECK(textureDone);
+		CHECK_FALSE(textureOk);
+		CHECK(bufferDone);
+		CHECK_FALSE(bufferOk);
+	}
+
+
+	TEST_CASE("rhi gpu: a texture starts in the state its description names (a depth atlas readable at once)")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		TextureDesc desc;
+		desc.Width = 2;
+		desc.Height = 2;
+		desc.PixelFormat = Format::D32_SFLOAT;
+		desc.Usage = TextureUsage::Sampled | TextureUsage::DepthTarget | TextureUsage::CopySrc;
+		desc.InitialState = TextureState::DepthRead;
+		const TextureHandle atlas = device.CreateTexture(desc, nullptr, 0, "atlas");
+		desc.ArrayLayers = 2;
+		const TextureHandle layered = device.CreateTexture(desc, nullptr, 0, "layered atlas");
+		uint32_t width = 0, height = 0;
+		// A read names the state the texture is in: validation holds it to
+		// the layout the creation left.
+		CHECK(ReadBack(device, atlas, TextureState::DepthRead, width, height).size() == 16u);
+		TextureViewDesc layer;
+		layer.BaseLayer = 1;
+		const TextureHandle second = device.CreateTextureView(layered, layer, "layer 1");
+		CHECK(ReadBack(device, second, TextureState::DepthRead, width, height).size() == 16u);
+		device.DestroyTexture(second);
+		device.DestroyTexture(layered);
+		device.DestroyTexture(atlas);
+	}
+
 } // namespace hearth::rhi_gpu_tests
