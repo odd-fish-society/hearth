@@ -4,6 +4,48 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.14.0
+
+One presenter interface for Vulkan and WebGPU, a WebGPU presenter, and a
+device request that works the same on both. Programs that include
+`WindowPresenter.h` for the client types, use `SwapchainGraph::Extent()`,
+`VulkanWindowFrame.h` or `CanvasPresenter` change.
+
+- `hearth/rhi/Presenter.h` holds what a frame's clients see, for every
+  device: `FrameClient`, `FrameUpdate`, `FrameRecord`, `SwapchainGraph` and
+  the `Presenter` interface (clients, `Present`, `Stop`, the frame slots,
+  the target's size and formats, the record and submit waits). The Vulkan
+  `WindowPresenter` implements it, its behaviour unchanged.
+  `SwapchainGraph::Extent()` gives way to `Width()`/`Height()` (and
+  `ColourFormat()`/`DepthFormat()`), and `BeginRendering` takes any
+  `CommandList&`.
+- `WindowFrame` and `kFramesInFlight` move to `hearth/rhi/WindowFrame.h`
+  (`VulkanDevice::FramesInFlight` is the same value).
+- `webgpu::WebGpuPresenter`: a canvas's frames (or an offscreen image's)
+  through the same client calls, on the browser's main thread. The frame
+  slots cycle as on Vulkan, each graph's passes record on loom's workers
+  into lists carrying the frame's slot (`WebGpuDevice::CreateFrameCommandList`),
+  and the frame submits once; it owns a D32 depth at the target's size.
+  `webgpu::CanvasPresenter` is now `webgpu::CanvasSurface`.
+- `Presenter::ReadTargetAsync` reads the target the next frame leaves, as
+  RGBA8 (on Vulkan an offscreen image; on WebGPU the canvas too).
+- `rhi::RequestDevice(DeviceRequest, ready)` (`hearth/rhi/DeviceRequest.h`)
+  asks for a device on either backend: Vulkan hands it over before
+  returning, WebGPU from the browser's event loop. The request names the
+  window or canvas, the application and engine names, the pipeline cache
+  file and the debug sinks.
+- WebGPU: a label begun outside a compute pass that a dispatch left open
+  ends after that pass (it ended inside it, which WebGPU refuses).
+- The web smoke sample runs its frames through a `WebGpuPresenter` and
+  asks for its device through `rhi::RequestDevice`; it checks the client
+  calls' order, the frame slots reaching every pass's list, the passes
+  recorded on workers and the canvas depth. `build.sh` compiles loom and
+  declares the debug-group functions' signatures that emdawnwebgpu's
+  generated table leaves out (on wasm64 they threw).
+- Tests: the presenter's GPU cases drive the Vulkan presenter through the
+  neutral interface, read its target back with `ReadTargetAsync`, and ask
+  for a device through `RequestDevice`.
+
 ## 0.13.0
 
 Texture arrays, copies and readbacks on both devices, and WebGPU records
