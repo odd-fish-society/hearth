@@ -4,6 +4,40 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.15.0
+
+A texture's own sampler and starting state, streamed textures, and depth
+copies through copy states. Implementations of `Device` add
+`SetTextureSampler` and `UploadTextureMip`, and `CreateTextureFromBakedMips`
+takes a `firstMipCount`; existing callers don't need to change.
+
+- `Device::SetTextureSampler(texture, sampler, sampledIn)` replaces the
+  sampler a texture or a view carries - the one a resource binding without
+  a sampler uses - and says the state draws sample it in (`ShaderRead`,
+  `DepthShaderRead`, or `DepthRead` for a depth texture also bound for
+  depth testing). Vulkan rewrites the texture's bindless entry with it and
+  that layout; WebGPU binds it as the default, and a comparison sampler
+  lets a shadow slot bind the texture without naming one.
+- `TextureDesc::InitialState`: the state a new texture is in when
+  `CreateTexture` returns (Vulkan moves every subresource there at
+  creation; WebGPU tracks no states).
+- `CreateTextureFromBakedMips(..., firstMipCount)` uploads only the
+  `firstMipCount` coarsest levels and fills every finer one from the
+  finest of them (Vulkan filters it up; WebGPU repeats its texels);
+  `UploadTextureMip(texture, mip, pixels)` replaces one level in place.
+- Barriers take the aspect from the image: a depth texture's
+  `TransferSrc`/`TransferDst` transitions are the depth aspect's.
+- `ReadTextureAsync`/`ReadBufferAsync` never call back inside the call on
+  either device: a refused read fails at the next `Poll` (the WebGPU
+  device's `Poll` now delivers those).
+- A sampler's anisotropy is capped at the device's limit (16x asked of a
+  device that allows less was a validation error).
+- Tests: the GPU suite replaces a texture's and a view's sampler, streams a
+  texture's levels, copies a depth layer through copy states alone, starts
+  a depth texture (and a layered one) in `DepthRead`, and delivers refused
+  reads at `Poll`; the web smoke's shadow slot binds the depth through its
+  own comparison sampler.
+
 ## 0.14.0
 
 One presenter interface for Vulkan and WebGPU, a WebGPU presenter, and a
