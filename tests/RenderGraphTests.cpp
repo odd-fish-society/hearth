@@ -65,6 +65,9 @@ namespace hearth::rg_tests {
 		uint32_t ResourceSetCapacity(const rhi::ResourceSlot&) override { return 0; }
 		uint32_t ResourceSetEntry(rhi::TextureHandle, rhi::SamplerHandle, uint32_t position) override { return position; }
 		rhi::DeviceLimits GetLimits() const override { return {}; }
+		bool IsDeviceThread() const override { return true; }
+		const void* GetBufferMappedData(rhi::BufferHandle) override { return nullptr; }
+		uint64_t GetCompletedSubmitValue() override { return 0; }
 		bool SupportsFormat(rhi::Format, rhi::TextureUsage) const override { return true; }
 		void ReadTextureAsync(rhi::TextureHandle, rhi::TextureState, rhi::TextureReadCallback) override {}
 		void ReadBufferAsync(rhi::BufferHandle, uint64_t, uint64_t, rhi::BufferReadCallback) override {}
@@ -111,7 +114,6 @@ namespace hearth::rg_tests {
 		void EndRendering() override {}
 		void SetViewport(float, float, float, float, float, float) override {}
 		void SetScissor(int32_t, int32_t, uint32_t, uint32_t) override {}
-		void SetDepthBias(float, float, float) override {}
 
 		void Barrier(std::span<const rhi::BarrierDesc> barriers) override
 		{
@@ -136,7 +138,7 @@ namespace hearth::rg_tests {
 		void Dispatch(uint32_t, uint32_t, uint32_t) override { Dispatches++; }
 		void CopyBufferToBuffer(rhi::BufferHandle, rhi::BufferHandle, uint64_t, uint64_t, uint64_t) override {}
 		void CopyBufferToTexture(rhi::BufferHandle, rhi::TextureHandle, uint32_t, uint32_t) override {}
-		void CopyTextureToBuffer(rhi::TextureHandle, rhi::BufferHandle, uint32_t, uint32_t) override {}
+		void CopyTextureToBuffer(rhi::TextureHandle, rhi::BufferHandle, uint32_t, uint32_t, uint32_t) override {}
 		void BeginLabel(const char*, bool) override {}
 		void EndLabel() override {}
 		void WriteTimestamp(uint32_t) override {}

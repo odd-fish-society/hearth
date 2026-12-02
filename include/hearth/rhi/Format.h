@@ -29,6 +29,9 @@ namespace hearth::rhi {
 		R32G32B32A32_SFLOAT,
 		R32G32_SFLOAT,
 		R32_SFLOAT,
+		// An integer attribute the shader reads as a uint; never a texture
+		// (SupportsFormat says no for every texture use).
+		R32_UINT,
 	};
 
 	// The bytes one texel of a sampled colour format takes, the row pitch
@@ -50,9 +53,32 @@ namespace hearth::rhi {
 		case Format::R32G32B32_SFLOAT: return 12;
 		case Format::R32G32B32A32_SFLOAT: return 16;
 		case Format::Undefined:
+		case Format::R32_UINT:
 		case Format::D32_SFLOAT: return 0;
 		}
 		return 0;
+	}
+
+	// Whether every device filters a sampled colour format: WebGPU filters
+	// neither the 32-bit floats nor the 16-bit normalized formats (it reads
+	// them as unfilterable floats, through a nearest sampler and a
+	// ResourceKind::TextureUnfilterable slot). Depth is never filtered.
+	constexpr bool IsFilterableFormat(Format format)
+	{
+		switch (format)
+		{
+		case Format::R16G16_UNORM:
+		case Format::R32_SFLOAT:
+		case Format::R32G32_SFLOAT:
+		case Format::R32G32B32_SFLOAT:
+		case Format::R32G32B32A32_SFLOAT:
+		case Format::R32_UINT:
+		case Format::D32_SFLOAT:
+		case Format::Undefined:
+			return false;
+		default:
+			return true;
+		}
 	}
 
 } // namespace hearth::rhi

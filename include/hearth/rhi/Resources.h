@@ -13,16 +13,15 @@
 //     buffer slot one, a set of capacity C is 2C (C textures and samplers,
 //     pairwise).
 //
-// A Vulkan texture slot's uint is a packed index: the image's slot in the
-// sampled-image array (binding 2) in the low kResourceImageBits bits, the
-// sampler's slot in the sampler array (binding 3) above them:
+// A Vulkan texture slot's uint is the texture's entry in the combined
+// image-sampler array (binding 0, declared once per dimension the shader
+// reads it as, sampler2DShadow for a shadow slot): the texture's own entry,
+// or, for a binding that names another sampler, the entry the device made
+// for that pair. One descriptor per sample - a separate image and sampler
+// cost every sample a second fetch:
 //
-//     layout(set = 0, binding = 2) uniform texture2D u_Images[];
-//     layout(set = 0, binding = 3) uniform sampler u_Samplers[];
-//     vec4 SampleSlot(uint packed, vec2 uv)
-//     {
-//         return texture(sampler2D(u_Images[packed & 0xFFFFFu], u_Samplers[packed >> 20]), uv);
-//     }
+//     layout(set = 0, binding = 0) uniform sampler2D u_Textures[];
+//     vec4 SampleSlot(uint index, vec2 uv) { return texture(u_Textures[index], uv); }
 //
 // A buffer slot's uint is the buffer's slot in the storage-buffer array
 // (binding 1). A set slot pushes 0: the shader reads each entry's index
@@ -129,11 +128,6 @@ namespace hearth::rhi {
 		}
 	};
 
-	// The packed Vulkan texture index's split (see the top of this file).
-	inline constexpr uint32_t kResourceImageBits = 20;
-	inline constexpr uint32_t kResourceImageMask = (1u << kResourceImageBits) - 1u;
-	inline constexpr uint32_t kResourceMaxSamplers = 1u << (32 - kResourceImageBits);
-
 	// What one draw or dispatch may bind, per shader stage, and how big a
 	// push block may be - queried, never assumed: the WebGPU device asks the
 	// adapter for its maximums.
@@ -143,6 +137,20 @@ namespace hearth::rhi {
 		uint32_t SamplersPerStage = 0;
 		uint32_t StorageBuffersPerStage = 0;
 		uint32_t PushConstantBytes = 0;
+		// What a texture-to-buffer copy's row pitch must be a multiple of
+		// (WebGPU 256 bytes; on Vulkan any pitch that is a whole number of
+		// texels - 1 here).
+		uint32_t CopyRowPitchAlignment = 1;
+		// Whether a pipeline may draw its triangles' edges
+		// (PolygonFillMode::Line; WebGPU draws them from an edge list).
+		bool LineFill = false;
 	};
+
+	// The smallest row pitch for `rowBytes` the device's copies accept.
+	inline uint32_t CopyRowPitch(uint32_t rowBytes, const DeviceLimits& limits)
+	{
+		const uint32_t align = limits.CopyRowPitchAlignment ? limits.CopyRowPitchAlignment : 1;
+		return (rowBytes + align - 1) / align * align;
+	}
 
 } // namespace hearth::rhi

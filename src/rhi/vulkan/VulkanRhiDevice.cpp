@@ -81,6 +81,7 @@ namespace hearth::rhi {
 			case Format::R32G32B32A32_SFLOAT: return VK_FORMAT_R32G32B32A32_SFLOAT;
 			case Format::R32G32_SFLOAT:      return VK_FORMAT_R32G32_SFLOAT;
 			case Format::R32_SFLOAT:         return VK_FORMAT_R32_SFLOAT;
+			case Format::R32_UINT:           return VK_FORMAT_R32_UINT;
 			case Format::Undefined:          return VK_FORMAT_UNDEFINED;
 			}
 			return VK_FORMAT_UNDEFINED;
@@ -211,6 +212,18 @@ namespace hearth::rhi {
 			return identity;
 		}
 
+		uint32_t TexelBytes(VkFormat format)
+		{
+			switch (format)
+			{
+			case VK_FORMAT_R8_UNORM: return 1;
+			case VK_FORMAT_R16G16B16A16_SFLOAT:
+			case VK_FORMAT_R32G32_SFLOAT: return 8;
+			case VK_FORMAT_R32G32B32_SFLOAT: return 12;
+			case VK_FORMAT_R32G32B32A32_SFLOAT: return 16;
+			default: return 4; // the 8-bit RGBA/BGRA formats, RG16, R32, D32
+			}
+		}
 	} // namespace
 
 	// ---- VulkanSampler ----------------------------------------------------------
@@ -285,9 +298,12 @@ namespace hearth::rhi {
 		bool hasDepth = false;
 		VkExtent2D renderArea{};
 		VkExtent2D depthExtent{};
+		VkRect2D area{};
 
 		for (const AttachmentDesc& attachment : attachments)
 		{
+			if (attachment.RenderAreaWidth != 0 && attachment.RenderAreaHeight != 0)
+				area = { { (int32_t)attachment.RenderAreaX, (int32_t)attachment.RenderAreaY }, { attachment.RenderAreaWidth, attachment.RenderAreaHeight } };
 			for (uint32_t i = 0; i < attachment.ColorCount; ++i)
 			{
 				if (!IsValid(attachment.Colors[i]))
@@ -297,7 +313,7 @@ namespace hearth::rhi {
 				colourAttachment.imageView = m_Device->GetTextureView(attachment.Colors[i]);
 				colourAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 				colourAttachment.loadOp = attachment.LoadColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-				colourAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+				colourAttachment.storeOp = attachment.StoreColor ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
 				// The per-attachment clear value (the single device clear
 				// colour stays as the fallback for callers that don't set
 				// one - all-zero is the default).
@@ -312,11 +328,13 @@ namespace hearth::rhi {
 				hasDepth = true;
 				depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 				depthAttachment.imageView = m_Device->GetTextureView(attachment.Depth);
+				// The layouts the DepthWrite and DepthRead barriers leave
+				// (the depth images are depth-only).
 				depthAttachment.imageLayout = attachment.DepthReadOnly
-					? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-					: VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+					? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL
+					: VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
 				depthAttachment.loadOp = attachment.LoadDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-				depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+				depthAttachment.storeOp = attachment.StoreDepth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
 				depthAttachment.clearValue.depthStencil = { attachment.DepthClearValue, 0 };
 				depthExtent = m_Device->GetTextureSize(attachment.Depth);
 			}
@@ -327,6 +345,8 @@ namespace hearth::rhi {
 		// The render area is the first colour attachment's size, or the depth
 		// attachment's for a depth-only pass (a shadow map's).
 		renderingInfo.renderArea.extent = renderArea.width != 0 ? renderArea : depthExtent;
+		if (area.extent.width != 0)
+			renderingInfo.renderArea = area;
 		renderingInfo.layerCount = 1;
 		vkCmdBeginRendering(m_CommandBuffer, &renderingInfo);
 	}
@@ -491,11 +511,6 @@ namespace hearth::rhi {
 		vkCmdSetScissor(m_CommandBuffer, 0, 1, &scissor);
 	}
 
-	void VulkanCommandList::SetDepthBias(float constantFactor, float clamp, float slopeFactor)
-	{
-		vkCmdSetDepthBias(m_CommandBuffer, constantFactor, clamp, slopeFactor);
-	}
-
 	void VulkanCommandList::PushConstants(uint32_t stages, uint32_t offset, const void* data, uint32_t size)
 	{
 		vkCmdPushConstants(m_CommandBuffer, m_BoundLayout, (VkShaderStageFlags)stages, offset, size, data);
@@ -543,9 +558,18 @@ namespace hearth::rhi {
 			m_Device->GetTextureImage(dst), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 	}
 
-	void VulkanCommandList::CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height)
+	void VulkanCommandList::CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch)
 	{
 		VkBufferImageCopy region{};
+		if (rowPitch != 0)
+		{
+			VulkanRhiDevice::CopyTarget source;
+			const uint32_t texel = m_Device->GetCopyTarget(src, source) ? TexelBytes(source.Format) : 0;
+			HEARTH_ASSERT(texel != 0 && rowPitch % texel == 0 && rowPitch / texel >= width,
+				"CopyTextureToBuffer: a row pitch is a whole number of texels, at least the copy's width");
+			if (texel != 0)
+				region.bufferRowLength = rowPitch / texel;
+		}
 		region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
 		region.imageExtent = { width, height, 1 };
 		vkCmdCopyImageToBuffer(m_CommandBuffer, m_Device->GetTextureImage(src),
@@ -952,15 +976,15 @@ namespace hearth::rhi {
 		properties2.pNext = &indexingProperties;
 		vkGetPhysicalDeviceProperties2(m_Vulkan.GetPhysicalDevice(), &properties2);
 
-		// The combined entries count as sampled images and samplers too.
-		HEARTH_ASSERT(indexingProperties.maxDescriptorSetUpdateAfterBindSampledImages >= 2 * kBindlessTextures,
-			"the device's update-after-bind sampled-image capacity is below the bindless texture arrays");
-		HEARTH_ASSERT(indexingProperties.maxPerStageDescriptorUpdateAfterBindSampledImages >= 2 * kBindlessTextures,
-			"the device's per-stage update-after-bind sampled-image capacity is below the bindless texture arrays");
-		HEARTH_ASSERT(indexingProperties.maxDescriptorSetUpdateAfterBindSamplers >= kBindlessTextures + kBindlessSamplers,
-			"the device's update-after-bind sampler capacity is below the bindless sampler arrays");
-		HEARTH_ASSERT(indexingProperties.maxPerStageDescriptorUpdateAfterBindSamplers >= kBindlessTextures + kBindlessSamplers,
-			"the device's per-stage update-after-bind sampler capacity is below the bindless sampler arrays");
+		// The combined entries count as sampled images and as samplers.
+		HEARTH_ASSERT(indexingProperties.maxDescriptorSetUpdateAfterBindSampledImages >= kBindlessTextures,
+			"the device's update-after-bind sampled-image capacity is below the bindless texture array");
+		HEARTH_ASSERT(indexingProperties.maxPerStageDescriptorUpdateAfterBindSampledImages >= kBindlessTextures,
+			"the device's per-stage update-after-bind sampled-image capacity is below the bindless texture array");
+		HEARTH_ASSERT(indexingProperties.maxDescriptorSetUpdateAfterBindSamplers >= kBindlessTextures,
+			"the device's update-after-bind sampler capacity is below the bindless texture array");
+		HEARTH_ASSERT(indexingProperties.maxPerStageDescriptorUpdateAfterBindSamplers >= kBindlessTextures,
+			"the device's per-stage update-after-bind sampler capacity is below the bindless texture array");
 		HEARTH_ASSERT(indexingProperties.maxDescriptorSetUpdateAfterBindStorageBuffers >= kBindlessBuffers,
 			"the device's update-after-bind storage-buffer capacity is below the bindless buffer array");
 		HEARTH_ASSERT(indexingProperties.maxPerStageDescriptorUpdateAfterBindStorageBuffers >= kBindlessBuffers,
@@ -975,20 +999,18 @@ namespace hearth::rhi {
 		// at the null texture while the set may still be pending).
 		constexpr VkDescriptorBindingFlags kFlags =
 			VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
-		VkDescriptorBindingFlags flags[] = { kFlags, kFlags, kFlags, kFlags };
+		VkDescriptorBindingFlags flags[] = { kFlags, kFlags };
 		VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{};
 		flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-		flagsInfo.bindingCount = 4;
+		flagsInfo.bindingCount = 2;
 		flagsInfo.pBindingFlags = flags;
 
 		const struct { uint32_t Binding; VkDescriptorType Type; uint32_t Count; } kBindings[] = {
 			{ kBindingCombined, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kBindlessTextures },
 			{ kBindingBuffers, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBuffers },
-			{ kBindingImages, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessTextures },
-			{ kBindingSamplers, VK_DESCRIPTOR_TYPE_SAMPLER, kBindlessSamplers },
 		};
-		VkDescriptorSetLayoutBinding bindings[4] = {};
-		for (uint32_t i = 0; i < 4; ++i)
+		VkDescriptorSetLayoutBinding bindings[2] = {};
+		for (uint32_t i = 0; i < 2; ++i)
 		{
 			bindings[i].binding = kBindings[i].Binding;
 			bindings[i].descriptorType = kBindings[i].Type;
@@ -1003,18 +1025,16 @@ namespace hearth::rhi {
 		// UPDATE_AFTER_BIND binding flags to be legal
 		// (VUID-VkDescriptorSetLayoutCreateInfo-flags-03000).
 		layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-		layoutInfo.bindingCount = 4;
+		layoutInfo.bindingCount = 2;
 		layoutInfo.pBindings = bindings;
 
 		VulkanCheckResult(vkCreateDescriptorSetLayout(m_Vulkan.GetDevice(), &layoutInfo, nullptr, &m_GlobalSetLayout),
 			"vkCreateDescriptorSetLayout", __FILE__, __LINE__);
 		m_Vulkan.SetObjectName(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, (uint64_t)m_GlobalSetLayout, "Global Bindless Set Layout");
 
-		VkDescriptorPoolSize poolSizes[4] = {
+		VkDescriptorPoolSize poolSizes[2] = {
 			{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kBindlessTextures * VulkanDevice::TotalFrameSlots },
 			{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBuffers * VulkanDevice::TotalFrameSlots },
-			{ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kBindlessTextures * VulkanDevice::TotalFrameSlots },
-			{ VK_DESCRIPTOR_TYPE_SAMPLER, kBindlessSamplers * VulkanDevice::TotalFrameSlots },
 		};
 		VkDescriptorPoolCreateInfo poolInfo{};
 		poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1022,7 +1042,7 @@ namespace hearth::rhi {
 		// One set per frame slot (TotalFrameSlots identical sets; a
 		// slot's set is only written when that slot begins recording).
 		poolInfo.maxSets = VulkanDevice::TotalFrameSlots;
-		poolInfo.poolSizeCount = 4;
+		poolInfo.poolSizeCount = 2;
 		poolInfo.pPoolSizes = poolSizes;
 
 		VulkanCheckResult(vkCreateDescriptorPool(m_Vulkan.GetDevice(), &poolInfo, nullptr, &m_GlobalSetPool),
@@ -1057,14 +1077,19 @@ namespace hearth::rhi {
 		m_DescriptorWriteLog.clear();
 		m_CurrentTextureDescriptors.clear();
 		m_CurrentBufferDescriptors.clear();
-		m_CurrentSamplerDescriptors.clear();
+		m_SamplerPairIndex.clear();
+		m_SamplerPairsOf.clear();
 		m_PendingIndexReuse.clear();
 	}
 
 	uint32_t VulkanRhiDevice::AllocateBindlessTextureIndex()
 	{
 		std::lock_guard lock(m_DescriptorLogMutex);
+		return AllocateBindlessTextureIndexLocked();
+	}
 
+	uint32_t VulkanRhiDevice::AllocateBindlessTextureIndexLocked()
+	{
 		uint32_t index;
 		if (!m_FreeBindlessIndices.empty())
 		{
@@ -1096,16 +1121,72 @@ namespace hearth::rhi {
 		entry.ImageView = imageView;
 		entry.Sampler = sampler;
 		entry.ImageLayout = layout;
-		const uint32_t samplerIndex = GetSamplerIndex(sampler);
+		bool compares = false;
+		const uint32_t samplerIndex = GetSamplerIndex(sampler, &compares);
 		HEARTH_ASSERT(samplerIndex != ~0u, "a texture descriptor's sampler comes from AcquireSampler");
 
 		HEARTH_ASSERT(index < kBindlessTextures, "a texture descriptor's index lies inside the bindless array");
-		m_TextureDefaultSampler[index].store(samplerIndex, std::memory_order_relaxed);
+		m_TextureDefaultSampler[index].store(samplerIndex | (compares ? kDefaultSamplerCompares : 0u), std::memory_order_relaxed);
 
 		std::lock_guard lock(m_DescriptorLogMutex);
 		entry.Seq = m_NextDescriptorSeq++;
 		m_DescriptorWriteLog.push_back(entry);
 		RecordCurrentDescriptor(entry);
+		// The texture's pairs follow it (its view and the state it is
+		// sampled in), each with its own sampler.
+		const auto pairs = m_SamplerPairsOf.find(index);
+		if (pairs == m_SamplerPairsOf.end())
+			return;
+		for (const SamplerPair& pair : pairs->second)
+		{
+			DescriptorWriteLogEntry rewrite = entry;
+			rewrite.Index = pair.Index;
+			rewrite.Sampler = pair.Sampler;
+			rewrite.Seq = m_NextDescriptorSeq++;
+			m_DescriptorWriteLog.push_back(rewrite);
+			RecordCurrentDescriptor(rewrite);
+		}
+	}
+
+	uint32_t VulkanRhiDevice::SamplerPairIndex(uint32_t textureIndex, uint32_t samplerSlot, VkSampler sampler)
+	{
+		std::lock_guard lock(m_DescriptorLogMutex);
+		const uint64_t key = ((uint64_t)textureIndex << 32) | samplerSlot;
+		const auto found = m_SamplerPairIndex.find(key);
+		if (found != m_SamplerPairIndex.end())
+			return found->second;
+		HEARTH_ASSERT(textureIndex < m_CurrentTextureDescriptors.size()
+			&& m_CurrentTextureDescriptors[textureIndex].Kind_ == DescriptorWriteLogEntry::Kind::Texture,
+			"a sampler pair for a texture with no live entry");
+		DescriptorWriteLogEntry entry = m_CurrentTextureDescriptors[textureIndex];
+		entry.Index = AllocateBindlessTextureIndexLocked();
+		entry.Sampler = sampler;
+		entry.Seq = m_NextDescriptorSeq++;
+		// A fresh index: no submitted work names it, so every slot's set
+		// takes it now (UPDATE_UNUSED_WHILE_PENDING), and a slot seeded
+		// later reads it from the current table. It is not logged - a
+		// logged write would be replayed into sets whose pending work may
+		// by then name it.
+		RecordCurrentDescriptor(entry);
+		VkDescriptorImageInfo imageInfo{};
+		imageInfo.imageLayout = entry.ImageLayout;
+		imageInfo.imageView = entry.ImageView;
+		imageInfo.sampler = entry.Sampler;
+		VkWriteDescriptorSet writes[VulkanDevice::TotalFrameSlots]{};
+		for (uint32_t slot = 0; slot < VulkanDevice::TotalFrameSlots; ++slot)
+		{
+			writes[slot].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+			writes[slot].dstSet = m_GlobalSets[slot];
+			writes[slot].dstBinding = kBindingCombined;
+			writes[slot].dstArrayElement = entry.Index;
+			writes[slot].descriptorCount = 1;
+			writes[slot].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+			writes[slot].pImageInfo = &imageInfo;
+		}
+		vkUpdateDescriptorSets(m_Vulkan.GetDevice(), VulkanDevice::TotalFrameSlots, writes, 0, nullptr);
+		m_SamplerPairIndex.emplace(key, entry.Index);
+		m_SamplerPairsOf[textureIndex].push_back({ entry.Index, samplerSlot, sampler });
+		return entry.Index;
 	}
 
 	VkSampler VulkanRhiDevice::AcquireSampler(const VkSamplerCreateInfo& info, const char* debugName)
@@ -1118,39 +1199,31 @@ namespace hearth::rhi {
 				&& a.compareEnable == b.compareEnable && a.compareOp == b.compareOp && a.minLod == b.minLod && a.maxLod == b.maxLod
 				&& a.borderColor == b.borderColor && a.unnormalizedCoordinates == b.unnormalizedCoordinates;
 		};
-		DescriptorWriteLogEntry entry;
-		{
-			std::lock_guard lock(m_SamplerMutex);
-			for (const CachedSampler& cached : m_SamplerCache)
-				if (same(cached.Info, info))
-					return cached.Sampler;
-			HEARTH_ASSERT(m_SamplerCache.size() < kBindlessSamplers, "the sampler array is full (kBindlessSamplers distinct samplers)");
-			CachedSampler cached;
-			cached.Info = info;
-			cached.Info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-			VulkanCheckResult(vkCreateSampler(m_Vulkan.GetDevice(), &cached.Info, nullptr, &cached.Sampler), "vkCreateSampler", __FILE__, __LINE__);
-			if (debugName && *debugName)
-				m_Vulkan.SetObjectName(VK_OBJECT_TYPE_SAMPLER, (uint64_t)cached.Sampler, debugName);
-			entry.Index = (uint32_t)m_SamplerCache.size();
-			m_SamplerCache.push_back(cached);
-			entry.Sampler = cached.Sampler;
-		}
-		// Its slot in the sampler array, written once for the device's life.
-		entry.Kind_ = DescriptorWriteLogEntry::Kind::Sampler;
-		entry.Binding = kBindingSamplers;
-		std::lock_guard lock(m_DescriptorLogMutex);
-		entry.Seq = m_NextDescriptorSeq++;
-		m_DescriptorWriteLog.push_back(entry);
-		RecordCurrentDescriptor(entry);
-		return entry.Sampler;
+		std::lock_guard lock(m_SamplerMutex);
+		for (const CachedSampler& cached : m_SamplerCache)
+			if (same(cached.Info, info))
+				return cached.Sampler;
+		HEARTH_ASSERT(m_SamplerCache.size() < kBindlessSamplers, "the sampler cache is full (kBindlessSamplers distinct samplers)");
+		CachedSampler cached;
+		cached.Info = info;
+		cached.Info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+		VulkanCheckResult(vkCreateSampler(m_Vulkan.GetDevice(), &cached.Info, nullptr, &cached.Sampler), "vkCreateSampler", __FILE__, __LINE__);
+		if (debugName && *debugName)
+			m_Vulkan.SetObjectName(VK_OBJECT_TYPE_SAMPLER, (uint64_t)cached.Sampler, debugName);
+		m_SamplerCache.push_back(cached);
+		return cached.Sampler;
 	}
 
-	uint32_t VulkanRhiDevice::GetSamplerIndex(VkSampler sampler) const
+	uint32_t VulkanRhiDevice::GetSamplerIndex(VkSampler sampler, bool* comparison) const
 	{
 		std::lock_guard lock(m_SamplerMutex);
 		for (size_t i = 0; i < m_SamplerCache.size(); ++i)
 			if (m_SamplerCache[i].Sampler == sampler)
+			{
+				if (comparison)
+					*comparison = m_SamplerCache[i].Info.compareEnable == VK_TRUE;
 				return (uint32_t)i;
+			}
 		return ~0u;
 	}
 
@@ -1200,9 +1273,7 @@ namespace hearth::rhi {
 
 	void VulkanRhiDevice::RecordCurrentDescriptor(const DescriptorWriteLogEntry& entry)
 	{
-		std::vector<DescriptorWriteLogEntry>& table = entry.Binding == kBindingBuffers ? m_CurrentBufferDescriptors
-			: entry.Binding == kBindingSamplers                                      ? m_CurrentSamplerDescriptors
-																					   : m_CurrentTextureDescriptors;
+		std::vector<DescriptorWriteLogEntry>& table = entry.Binding == kBindingBuffers ? m_CurrentBufferDescriptors : m_CurrentTextureDescriptors;
 		if (entry.Index >= table.size())
 			table.resize((size_t)entry.Index + 1);
 		table[entry.Index] = entry;
@@ -1245,20 +1316,17 @@ namespace hearth::rhi {
 			for (const DescriptorWriteLogEntry& entry : m_CurrentBufferDescriptors)
 				if (entry.Seq != 0)
 					pending.push_back(&entry);
-			for (const DescriptorWriteLogEntry& entry : m_CurrentSamplerDescriptors)
-				if (entry.Seq != 0)
-					pending.push_back(&entry);
 		}
 		else
 		{
 			for (auto it = pendingBegin; it != m_DescriptorWriteLog.end(); ++it)
 				pending.push_back(&*it);
 		}
-		// A texture entry writes two descriptors (the infos are pointed at:
-		// no reallocation while the writes are built).
+		// The infos are pointed at: no reallocation while the writes are
+		// built.
 		const size_t pendingCount = pending.size();
-		writes.reserve(2 * pendingCount);
-		imageInfos.reserve(2 * pendingCount);
+		writes.reserve(pendingCount);
+		imageInfos.reserve(pendingCount);
 		bufferInfos.reserve(pendingCount);
 
 		uint64_t maxSeq = lastApplied;
@@ -1292,35 +1360,13 @@ namespace hearth::rhi {
 				continue;
 			}
 
-			if (entry.Kind_ == DescriptorWriteLogEntry::Kind::Sampler)
-			{
-				VkDescriptorImageInfo samplerInfo{};
-				samplerInfo.sampler = entry.Sampler;
-				imageInfos.push_back(samplerInfo);
-				write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
-				write.pImageInfo = &imageInfos.back();
-				writes.push_back(write);
-				maxSeq = std::max(maxSeq, entry.Seq);
-				continue;
-			}
-
-			// A texture (or its tombstone, which names the null texture):
-			// the combined entry and the sampled image at the same index.
+			// A texture (or its tombstone, which names the null texture).
 			VkDescriptorImageInfo imageInfo{};
 			imageInfo.imageLayout = entry.ImageLayout;
 			imageInfo.imageView = entry.ImageView;
 			imageInfo.sampler = entry.Sampler;
 			imageInfos.push_back(imageInfo);
 			write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			write.pImageInfo = &imageInfos.back();
-			writes.push_back(write);
-
-			VkDescriptorImageInfo sampledInfo{};
-			sampledInfo.imageLayout = entry.ImageLayout;
-			sampledInfo.imageView = entry.ImageView;
-			imageInfos.push_back(sampledInfo);
-			write.dstBinding = kBindingImages;
-			write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 			write.pImageInfo = &imageInfos.back();
 			writes.push_back(write);
 			maxSeq = std::max(maxSeq, entry.Seq);
@@ -1454,21 +1500,44 @@ namespace hearth::rhi {
 		// descriptor - nulling the slot needs the nullDescriptor feature,
 		// which even enabled faults the current NVIDIA driver). The index
 		// is recycled only after every slot applied it.
+		std::vector<RetireEntry> pairs;
 		if (entry.HasBindlessIndex)
 		{
-			DescriptorWriteLogEntry tombstone;
-			tombstone.Kind_ = DescriptorWriteLogEntry::Kind::Tombstone;
-			tombstone.Index = bindlessIndex;
-			tombstone.ImageView = m_NullTextureView;
-			tombstone.Sampler = m_NullTextureSampler;
-			tombstone.ImageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			const auto tombstoneFor = [this](uint32_t index) {
+				DescriptorWriteLogEntry tombstone;
+				tombstone.Kind_ = DescriptorWriteLogEntry::Kind::Tombstone;
+				tombstone.Index = index;
+				tombstone.ImageView = m_NullTextureView;
+				tombstone.Sampler = m_NullTextureSampler;
+				tombstone.ImageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				tombstone.Seq = m_NextDescriptorSeq++;
+				m_DescriptorWriteLog.push_back(tombstone);
+				RecordCurrentDescriptor(tombstone);
+				return tombstone.Seq;
+			};
 			std::lock_guard lock(m_DescriptorLogMutex);
-			tombstone.Seq = m_NextDescriptorSeq++;
-			m_DescriptorWriteLog.push_back(tombstone);
-			RecordCurrentDescriptor(tombstone);
-			entry.TombstoneSeq = tombstone.Seq;
+			entry.TombstoneSeq = tombstoneFor(bindlessIndex);
+			// The texture's sampler pairs name its view too: each retires
+			// with it, ahead of it (their entries go before the view does).
+			const auto found = m_SamplerPairsOf.find(bindlessIndex);
+			if (found != m_SamplerPairsOf.end())
+			{
+				for (const SamplerPair& pair : found->second)
+				{
+					RetireEntry retired;
+					retired.Kind_ = RetireEntry::Kind::Texture;
+					retired.BindlessIndex = pair.Index;
+					retired.HasBindlessIndex = true;
+					retired.TombstoneSeq = tombstoneFor(pair.Index);
+					pairs.push_back(retired);
+					m_SamplerPairIndex.erase(((uint64_t)bindlessIndex << 32) | pair.SamplerSlot);
+				}
+				m_SamplerPairsOf.erase(found);
+			}
 		}
 
+		for (RetireEntry& pair : pairs)
+			QueueRetire(std::move(pair));
 		QueueRetire(std::move(entry));
 	}
 
@@ -1521,32 +1590,54 @@ namespace hearth::rhi {
 
 	void VulkanRhiDevice::QueueRetire(RetireEntry&& entry)
 	{
-		// The frame-boundary tagging - the entry frees once the SLOT's
-		// record-start resets reach the tag (the frame's own command buffers
-		// referencing the object are freed at the slot's reset TWO
-		// record-starts later, and that reset's acquire-fence wait covers
-		// the frame's submission completion). No timeline prediction: an
-		// interleaved upload batch or another window's submit cannot
-		// consume the stamp (a last-submitted+1 stamp frees one submission
-		// early). The secondary windows' retires bucket into the MAIN
-		// window's slot (their resources are the swapchain's own, whose
-		// teardown parks the device anyway) - a deliberate approximation.
+		// The frame-boundary tagging - the entry frees once the current
+		// slot of every window live now has had its record-start resets
+		// reach the tag (a frame's own command buffers referencing the
+		// object are freed at the slot's reset TWO record-starts later, and
+		// that reset's acquire-fence wait covers the frame's submission
+		// completion). Every window, not only the main one: a resource one
+		// window destroys may be named by another window's frame published
+		// before the destroy and recorded after it (the UI's textures are
+		// shared by every window). No timeline prediction: an interleaved
+		// upload batch or another window's submit cannot consume the stamp
+		// (a last-submitted+1 stamp frees one submission early). A window
+		// closing waits its last submission and bumps its slots past every
+		// tag, so its entries never wait on a window that is gone.
 		// The retire queue is loop-thread-owned - asserted here, in both
 		// drains and in the size accessor. A GPU object released on any
-		// other thread is the caller's defect, not a case to bucket: the
-		// swapchain rebuild runs on the loop thread under the submit-idle
-		// park, and recording never creates or destroys device objects.
-		// The slot tag is the loop thread's current slot, read from the main
-		// context. The one named exception is NO main context: before the
-		// first window's Init, and after the main window's teardown cleared
-		// it (the shutdown-time destroys). Those entries tag slot 0, and the
-		// ShutdownDevice unconditional drain frees them.
+		// other thread is the caller's defect: the swapchain rebuild runs on
+		// the loop thread under the submit-idle park, and recording never
+		// creates or destroys device objects. With no window (before the
+		// first window's Init, after the last one's teardown) the entry tags
+		// slot 0, and the ShutdownDevice unconditional drain frees it.
 		AssertRetireQueueOwner("QueueRetire");
-		entry.Slot = 0;
-		if (VulkanWindowContext* context = m_Vulkan.TryGetMainContext())
-			entry.Slot = context->GetCurrentFrameSlot();
-		entry.ResetTag = m_SlotResetCount[entry.Slot].load(std::memory_order_relaxed) + kRetireResetDistance;
+		entry.TagCount = 0;
+		for (VulkanWindowContext* window : m_Vulkan.GetLiveWindowContexts())
+		{
+			if (!window)
+				continue;
+			const uint32_t slot = window->GetCurrentFrameSlot();
+			entry.Slots[entry.TagCount] = slot;
+			entry.ResetTags[entry.TagCount] = m_SlotResetCount[slot].load(std::memory_order_relaxed) + kRetireResetDistance;
+			++entry.TagCount;
+		}
+		if (entry.TagCount == 0)
+		{
+			entry.Slots[0] = 0;
+			entry.ResetTags[0] = m_SlotResetCount[0].load(std::memory_order_relaxed) + kRetireResetDistance;
+			entry.TagCount = 1;
+		}
 		m_RetireQueue.push_back(std::move(entry));
+	}
+
+	bool VulkanRhiDevice::IsRetireEntryDue(const RetireEntry& entry) const
+	{
+		for (uint32_t i = 0; i < entry.TagCount; ++i)
+		{
+			if (entry.ResetTags[i] > m_SlotResetCount[entry.Slots[i]].load(std::memory_order_acquire))
+				return false;
+		}
+		return true;
 	}
 
 	void VulkanRhiDevice::AssertRetireQueueOwner(const char* entryPoint) const
@@ -1583,6 +1674,8 @@ namespace hearth::rhi {
 			HEARTH_ASSERT(released, "retiring an invalid/stale RHI buffer slot");
 			(void)released;
 		}
+		if (entry.Kind_ == RetireEntry::Kind::Texture && IsValid(entry.TextureSlot))
+			m_RetiredTextureSlots.push_back(entry.TextureSlot);
 
 		FreeRetireEntryObjects(entry);
 	}
@@ -1700,7 +1793,7 @@ namespace hearth::rhi {
 		for (size_t i = 0; i < m_RetireQueue.size(); i++)
 		{
 			const RetireEntry& entry = m_RetireQueue[i];
-			if (entry.ResetTag <= m_SlotResetCount[entry.Slot].load(std::memory_order_acquire))
+			if (IsRetireEntryDue(entry))
 			{
 				FreeRetireEntry(entry);
 				continue;
@@ -1710,14 +1803,34 @@ namespace hearth::rhi {
 			write++;
 		}
 		m_RetireQueue.resize(write);
+		ReleaseRetiredTextureSlots();
 	}
 
 	void VulkanRhiDevice::DrainRetireQueueUnconditional()
 	{
 		AssertRetireQueueOwner("DrainRetireQueueUnconditional");
-		for (const RetireEntry& entry : m_RetireQueue)
-			FreeRetireEntry(entry);
-		m_RetireQueue.clear();
+		// A texture slot released at shutdown (never destroyed) queues its
+		// image: drain until nothing is left.
+		while (!m_RetireQueue.empty())
+		{
+			std::vector<RetireEntry> entries;
+			entries.swap(m_RetireQueue);
+			for (const RetireEntry& entry : entries)
+				FreeRetireEntry(entry);
+			ReleaseRetiredTextureSlots();
+		}
+	}
+
+	void VulkanRhiDevice::ReleaseRetiredTextureSlots()
+	{
+		std::vector<TextureHandle> slots;
+		slots.swap(m_RetiredTextureSlots);
+		for (const TextureHandle handle : slots)
+		{
+			const bool released = m_Textures.Release(handle);
+			HEARTH_ASSERT(released, "retiring an invalid/stale RHI texture slot");
+			(void)released;
+		}
 	}
 
 	bool VulkanRhiDevice::IsBindlessIndexLive(uint32_t index) const
@@ -1762,10 +1875,17 @@ namespace hearth::rhi {
 		// (the static upload), so it is always a transfer destination.
 		if (HasUsage(desc.Usage, BufferUsage::TransferDst) || !desc.HostVisible)
 			usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		const bool readback = HasUsage(desc.Usage, BufferUsage::Readback);
+		HEARTH_ASSERT(!readback || desc.Usage == (BufferUsage::Readback | BufferUsage::TransferDst) || desc.Usage == BufferUsage::Readback,
+			"a Readback buffer is a copy destination only (WebGPU's mappable buffers allow nothing else)");
+		if (readback)
+			usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
 		BufferHandle handle = m_Buffers.Acquire();
 		VulkanBuffer* buffer = new VulkanBuffer();
-		buffer->Init(m_Vulkan, desc.Size, usage, desc.HostVisible, debugName);
+		buffer->Init(m_Vulkan, desc.Size, usage,
+			readback ? VulkanBuffer::Memory::HostRead : desc.HostVisible ? VulkanBuffer::Memory::HostWrite : VulkanBuffer::Memory::Device,
+			debugName);
 		// A storage buffer's slot in the bindless storage array, for its
 		// life (DestroyBuffer's retire tombstones and recycles it).
 		if (HasUsage(desc.Usage, BufferUsage::Storage))
@@ -1946,26 +2066,47 @@ namespace hearth::rhi {
 		return handle;
 	}
 
+	TextureHandle VulkanRhiDevice::AdoptImageView(VkImage image, VkImageView view, uint32_t width, uint32_t height, bool depth,
+		uint32_t bindlessIndex)
+	{
+		HEARTH_ASSERT(m_Initialized, "RHI image adopted before the device");
+		HEARTH_ASSERT(image && view, "adopting a null image or view");
+		TextureHandle handle = m_Textures.Acquire();
+		std::unique_ptr<VulkanTextureEntry> entry = std::make_unique<VulkanTextureEntry>();
+		entry->Wrapped.reset(new VulkanWrappedTexture(bindlessIndex, view, image, false, width, height, depth));
+		m_Textures.Publish(handle, std::move(entry));
+		return handle;
+	}
+
 	void VulkanRhiDevice::DestroyTexture(TextureHandle handle)
 	{
-		// The wrapped-image path retires the view + slot only (the image is
-		// caller-owned; the fixed sampler must never enter a retire entry).
-		// Barrier-only adoptions have no view - nothing to retire. The owned
-		// path's Release invokes the queuing VulkanImage2D dtor.
-		if (VulkanTextureEntry* entry = m_Textures.Get(handle))
+		// The slot is marked Retiring (dead to the owner) and released by the
+		// retire queue, so a record of a frame still in flight - another
+		// window's, say - resolves the handle it was given until that frame
+		// is done. The wrapped-image path retires the view only (the image
+		// is caller-owned; the fixed sampler must never enter a retire
+		// entry); barrier-only adoptions have no view. An owned image is
+		// queued now, beside the slot, so both free at the same drain.
+		// BeginRetire is a real side effect, kept out of the assert.
+		VulkanTextureEntry* entry = m_Textures.BeginRetire(handle);
+		HEARTH_ASSERT(entry, "destroying an invalid/stale RHI texture");
+		if (!entry)
+			return;
+		if (entry->IsWrapped() && entry->Wrapped->GetView() != VK_NULL_HANDLE && entry->Wrapped->GetOwnsView())
+			QueueTextureForDestruction(VK_NULL_HANDLE, VK_NULL_HANDLE, entry->Wrapped->GetView(), entry->Wrapped->GetBindlessIndex());
+		// A view retires its own image view and bindless entry; the image
+		// is its texture's.
+		if (entry->View)
 		{
-			if (entry->IsWrapped() && entry->Wrapped->GetView() != VK_NULL_HANDLE)
-				QueueTextureForDestruction(VK_NULL_HANDLE, VK_NULL_HANDLE, entry->Wrapped->GetView(), entry->Wrapped->GetBindlessIndex());
-			// A view retires its own image view and bindless entry; the
-			// image is its texture's.
-			if (entry->View)
-			{
-				QueueTextureForDestruction(VK_NULL_HANDLE, VK_NULL_HANDLE, entry->View->View, entry->View->BindlessIndex);
-				--entry->View->Parent->ViewCount();
-			}
+			QueueTextureForDestruction(VK_NULL_HANDLE, VK_NULL_HANDLE, entry->View->View, entry->View->BindlessIndex);
+			--entry->View->Parent->ViewCount();
 		}
-		const bool textureReleased = m_Textures.Release(handle);
-		HEARTH_ASSERT(textureReleased, "destroying an invalid/stale RHI texture");
+		if (entry->Owned)
+			entry->Owned->QueueDestruction();
+		RetireEntry slot;
+		slot.Kind_ = RetireEntry::Kind::Texture;
+		slot.TextureSlot = handle;
+		QueueRetire(std::move(slot));
 	}
 
 	void VulkanRhiDevice::SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size)
@@ -2125,7 +2266,7 @@ namespace hearth::rhi {
 		bool depth = false;
 		{
 			std::shared_lock lock(m_Textures.Mutex);
-			const VulkanTextureEntry* entry = m_Textures.GetNoLock(binding.Texture);
+			const VulkanTextureEntry* entry = m_Textures.GetResolvableNoLock(binding.Texture);
 			if (!entry)
 			{
 				error = "no live texture";
@@ -2141,6 +2282,10 @@ namespace hearth::rhi {
 			{
 				dimension = entry->View->Dimension;
 				depth = entry->View->Parent->IsDepth();
+			}
+			else if (entry->Wrapped)
+			{
+				depth = entry->Wrapped->IsDepth();
 			}
 		}
 		if (index >= kBindlessTextures)
@@ -2166,6 +2311,7 @@ namespace hearth::rhi {
 			return false;
 		}
 		uint32_t samplerIndex = 0;
+		VkSampler samplerObject = VK_NULL_HANDLE;
 		if (IsValid(binding.Sampler))
 		{
 			std::shared_lock lock(m_Samplers.Mutex);
@@ -2181,17 +2327,24 @@ namespace hearth::rhi {
 				return false;
 			}
 			samplerIndex = sampler->GetIndex();
+			samplerObject = sampler->GetHandle();
 		}
 		else
 		{
-			if (kind == ResourceKind::ShadowTexture)
+			// The texture's own sampler (its TextureDesc's, or the one
+			// SetTextureSampler gave it).
+			const uint32_t record = m_TextureDefaultSampler[index].load(std::memory_order_relaxed);
+			if (((record & kDefaultSamplerCompares) != 0) != (kind == ResourceKind::ShadowTexture))
 			{
-				error = "a shadow slot needs a comparison sampler";
+				error = kind == ResourceKind::ShadowTexture ? "a shadow slot needs a comparison sampler (the texture's own does not compare)"
+					: "the texture's own sampler compares, on a plain slot";
 				return false;
 			}
-			samplerIndex = m_TextureDefaultSampler[index].load(std::memory_order_relaxed);
+			samplerIndex = record & ~kDefaultSamplerCompares;
 		}
-		value = index | (samplerIndex << kResourceImageBits);
+		// The texture's own entry, or the pair's for another sampler.
+		const uint32_t own = m_TextureDefaultSampler[index].load(std::memory_order_relaxed) & ~kDefaultSamplerCompares;
+		value = samplerObject == VK_NULL_HANDLE || samplerIndex == own ? index : SamplerPairIndex(index, samplerIndex, samplerObject);
 		return true;
 	}
 
@@ -2240,21 +2393,6 @@ namespace hearth::rhi {
 		return PackedTextureIndex(texture, sampler);
 	}
 
-	namespace {
-		uint32_t TexelBytes(VkFormat format)
-		{
-			switch (format)
-			{
-			case VK_FORMAT_R8_UNORM: return 1;
-			case VK_FORMAT_R16G16B16A16_SFLOAT:
-			case VK_FORMAT_R32G32_SFLOAT: return 8;
-			case VK_FORMAT_R32G32B32_SFLOAT: return 12;
-			case VK_FORMAT_R32G32B32A32_SFLOAT: return 16;
-			default: return 4; // the 8-bit RGBA/BGRA formats, RG16, R32, D32
-			}
-		}
-	} // namespace
-
 	bool VulkanRhiDevice::BeginRead(uint64_t size, PendingRead& read)
 	{
 		HEARTH_ASSERT(m_Vulkan.IsGameThread(), "a readback starts on the loop thread");
@@ -2302,7 +2440,7 @@ namespace hearth::rhi {
 		bool isView = false;
 		{
 			std::shared_lock lock(m_Textures.Mutex);
-			const VulkanTextureEntry* entry = m_Textures.GetNoLock(texture);
+			const VulkanTextureEntry* entry = m_Textures.GetResolvableNoLock(texture);
 			isView = entry && entry->View;
 		}
 		if (isView && source.Dimension != TextureDimension::Texture2D)
@@ -2359,6 +2497,20 @@ namespace hearth::rhi {
 	{
 		const VkBuffer source = GetBufferHandle(buffer);
 		const VulkanBuffer* entry = m_Buffers.Get(buffer);
+		// A Readback buffer is read where it lies, once the work submitted
+		// so far has finished.
+		if (entry && entry->IsReadback() && size != 0 && offset + size <= entry->GetSize())
+		{
+			HEARTH_ASSERT(m_Vulkan.IsGameThread(), "a readback starts on the loop thread");
+			PendingRead read;
+			read.Direct = buffer;
+			read.DirectOffset = offset;
+			read.Size = size;
+			read.Value = m_Vulkan.GetLastSubmittedValue();
+			read.BufferDone = std::move(done);
+			m_PendingReads.push_back(std::move(read));
+			return;
+		}
 		if (source == VK_NULL_HANDLE || size == 0 || !entry || (entry->GetUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) == 0)
 		{
 			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReadBufferAsync: not a live buffer made with BufferUsage::TransferSrc, or nothing to read - refused");
@@ -2426,6 +2578,25 @@ namespace hearth::rhi {
 				continue;
 			}
 			const bool ok = !shutdown && read.Value <= completed;
+			if (rhi::IsValid(read.Direct))
+			{
+				// Read in place: the buffer may have been destroyed meanwhile
+				// (it still resolves while its retire entry waits).
+				std::shared_lock lock(m_Buffers.Mutex);
+				const VulkanBuffer* entry = m_Buffers.GetResolvableNoLock(read.Direct);
+				if (ok && entry && entry->GetMappedData())
+				{
+					vmaInvalidateAllocation(m_Vulkan.GetAllocator(), entry->GetAllocation(), read.DirectOffset, read.Size);
+					const auto* mapped = static_cast<const uint8_t*>(entry->GetMappedData()) + read.DirectOffset;
+					bytes.assign(mapped, mapped + read.Size);
+				}
+				lock.unlock();
+				if (shutdown)
+					continue;
+				const bool delivered = ok && bytes.size() == read.Size;
+				read.BufferDone(delivered, std::move(bytes));
+				continue;
+			}
 			if (ok)
 			{
 				vmaInvalidateAllocation(m_Vulkan.GetAllocator(), read.StagingAllocation, 0, VK_WHOLE_SIZE);
@@ -2457,13 +2628,14 @@ namespace hearth::rhi {
 		VkPhysicalDeviceProperties properties;
 		vkGetPhysicalDeviceProperties(const_cast<VulkanDevice&>(m_Vulkan).GetPhysicalDevice(), &properties);
 		limits.PushConstantBytes = properties.limits.maxPushConstantsSize;
+		limits.LineFill = m_Vulkan.IsFillModeNonSolidSupported();
 		return limits;
 	}
 
 	bool VulkanRhiDevice::SupportsFormat(Format format, TextureUsage usage) const
 	{
 		const VkFormat vkFormat = ToVkFormat(format);
-		if (vkFormat == VK_FORMAT_UNDEFINED)
+		if (vkFormat == VK_FORMAT_UNDEFINED || format == Format::R32_UINT) // a vertex format, as on WebGPU
 			return false;
 		VkFormatProperties properties;
 		vkGetPhysicalDeviceFormatProperties(const_cast<VulkanDevice&>(m_Vulkan).GetPhysicalDevice(), vkFormat, &properties);
@@ -3043,12 +3215,14 @@ namespace hearth::rhi {
 	bool VulkanRhiDevice::IsDepthTexture(TextureHandle handle) const
 	{
 		std::shared_lock lock(m_Textures.Mutex);
-		if (const VulkanTextureEntry* entry = m_Textures.GetNoLock(handle))
+		if (const VulkanTextureEntry* entry = m_Textures.GetResolvableNoLock(handle))
 		{
 			if (entry->Owned)
 				return entry->Owned->IsDepth();
 			if (entry->View)
 				return entry->View->Parent->IsDepth();
+			if (entry->Wrapped)
+				return entry->Wrapped->IsDepth();
 		}
 		return false;
 	}
@@ -3059,7 +3233,7 @@ namespace hearth::rhi {
 		// adopted image is recorded so barrier targets resolve through the
 		// same handle. Read under the table's shared lock.
 		std::shared_lock lock(m_Textures.Mutex);
-		if (const VulkanTextureEntry* entry = m_Textures.GetNoLock(handle))
+		if (const VulkanTextureEntry* entry = m_Textures.GetResolvableNoLock(handle))
 		{
 			if (entry->Owned)
 				return entry->Owned->GetImage();
@@ -3081,12 +3255,14 @@ namespace hearth::rhi {
 	VkImageView VulkanRhiDevice::GetTextureView(TextureHandle handle) const
 	{
 		std::shared_lock lock(m_Textures.Mutex);
-		if (const VulkanTextureEntry* entry = m_Textures.GetNoLock(handle))
+		if (const VulkanTextureEntry* entry = m_Textures.GetResolvableNoLock(handle))
 		{
 			if (entry->Owned)
 				return entry->Owned->GetImageView();
 			if (entry->View)
 				return entry->View->View;
+			if (entry->Wrapped)
+				return entry->Wrapped->GetView();
 		}
 		return VK_NULL_HANDLE;
 	}
@@ -3094,7 +3270,7 @@ namespace hearth::rhi {
 	bool VulkanRhiDevice::GetCopyTarget(TextureHandle handle, CopyTarget& target) const
 	{
 		std::shared_lock lock(m_Textures.Mutex);
-		const VulkanTextureEntry* entry = m_Textures.GetNoLock(handle);
+		const VulkanTextureEntry* entry = m_Textures.GetResolvableNoLock(handle);
 		if (!entry || (!entry->Owned && !entry->View))
 			return false;
 		const VulkanImage2D& image = entry->Owned ? *entry->Owned : *entry->View->Parent;
@@ -3121,12 +3297,14 @@ namespace hearth::rhi {
 	VkExtent2D VulkanRhiDevice::GetTextureSize(TextureHandle handle) const
 	{
 		std::shared_lock lock(m_Textures.Mutex);
-		if (const VulkanTextureEntry* entry = m_Textures.GetNoLock(handle))
+		if (const VulkanTextureEntry* entry = m_Textures.GetResolvableNoLock(handle))
 		{
 			if (entry->Owned)
 				return { entry->Owned->GetWidth(), entry->Owned->GetHeight() };
 			if (entry->View)
 				return { entry->View->Width, entry->View->Height };
+			if (entry->Wrapped)
+				return { entry->Wrapped->GetWidth(), entry->Wrapped->GetHeight() };
 		}
 		return { 1, 1 };
 	}
@@ -3134,7 +3312,7 @@ namespace hearth::rhi {
 	bool VulkanRhiDevice::GetTextureViewRange(TextureHandle handle, VkImageSubresourceRange& range) const
 	{
 		std::shared_lock lock(m_Textures.Mutex);
-		if (const VulkanTextureEntry* entry = m_Textures.GetNoLock(handle); entry && entry->View)
+		if (const VulkanTextureEntry* entry = m_Textures.GetResolvableNoLock(handle); entry && entry->View)
 		{
 			range = entry->View->Range;
 			return true;

@@ -30,7 +30,10 @@
 // `hearthSmoke.checks` (name, ok, what was read): a 2D array's and a cube
 // array's chosen layer, a colour copy of a region, a depth copy of part of a
 // texture (WebGPU's draw path) onto one cleared to a depth clear value, a
-// buffer read, a line-fill quad's edges, a shader reloaded in place, and (with
+// buffer read, two rows copied at the device's 256-byte pitch into a
+// Readback buffer and read where they lie, a render area's clear of part of a colour and a depth target,
+// a line-fill quad's edges, a uint vertex attribute's every bit, a shader
+// reloaded in place, and (with
 // texture-formats-tier1) an rg16unorm target. The main pass is a timed label:
 // `hearthSmoke.timedPasses` counts the GPU times the device reported.
 //
@@ -57,10 +60,13 @@
 
 #include <emscripten/emscripten.h>
 
+#include <atomic>
+
 #include "loom/loom.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -371,12 +377,6 @@ struct Values {
 )";
 
 	// The offscreen checks' full-screen shaders (no vertex buffer).
-	constexpr const char* kFullscreenVertex = R"(
-@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
-	let corner = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-	return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
-}
-)";
 	// Pixel 0: layer 2 of a 2D array; pixel 1: cube 1's +X of a cube array.
 	constexpr const char* kArraysShader = R"(
 @group(0) @binding(0) var layers : texture_2d_array<f32>;
@@ -406,6 +406,23 @@ struct Values {
 	return vec4f(1.0);
 }
 )";
+	// A uint vertex attribute's bytes as the colour (R the lowest).
+	constexpr const char* kUintShader = R"(
+struct Out {
+	@builtin(position) position : vec4f,
+	@location(0) @interpolate(flat) value : u32,
+}
+
+@vertex fn vs(@location(0) position : vec2f, @location(1) value : u32) -> Out {
+	return Out(vec4f(position, 0.0, 1.0), value);
+}
+
+@fragment fn fs(@location(0) @interpolate(flat) value : u32) -> @location(0) vec4f {
+	return unpack4x8unorm(value);
+}
+)";
+	// Above 2^24, where a float attribute would round it.
+	constexpr uint32_t kUintValue = 0xFF804021u;
 	// A colour the reload replaces.
 	constexpr const char* kReloadBefore = R"(
 @vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
@@ -627,12 +644,22 @@ struct Values {
 		rhi::TextureHandle Layers, CubeLayers, ArraysTarget;
 		rhi::PipelineHandle ArraysPipeline;
 		rhi::TextureHandle CopySource, CopyTarget, DepthA, DepthB;
+		// A colour and a depth cleared whole, then a quarter of each again.
+		rhi::TextureHandle AreaColour, AreaDepth;
 		rhi::TextureHandle LinesTarget;
 		rhi::BufferHandle LinesVertices, LinesIndices;
 		rhi::PipelineHandle LinesPipeline;
+		rhi::TextureHandle UintTarget;
+		rhi::BufferHandle UintVertices;
+		rhi::PipelineHandle UintPipeline;
 		rhi::TextureHandle ReloadTarget;
 		rhi::PipelineHandle ReloadPipeline;
 		rhi::TextureHandle Rg16Target;
+		// Two rows of the copy source at the device's copy pitch, read where
+		// they lie; the copy records until the read starts.
+		rhi::BufferHandle PitchedRead;
+		uint32_t PitchedPitch = 0;
+		std::atomic<bool> PitchedReadStarted{ false };
 		std::string ReloadResult;
 		rhi::BufferHandle ComputeSource;
 		rhi::BufferHandle ComputeResult;
@@ -744,6 +771,11 @@ struct Values {
 		rhi::TextureDesc copy;
 		copy.Width = copy.Height = 4;
 		smoke.CopySource = device.CreateTexture(copy, texels.data(), texels.size(), "smoke.copySource");
+		smoke.PitchedPitch = rhi::CopyRowPitch(4 * 4, device.GetLimits());
+		rhi::BufferDesc pitched;
+		pitched.Size = (uint64_t)smoke.PitchedPitch * 2;
+		pitched.Usage = rhi::BufferUsage::Readback | rhi::BufferUsage::TransferDst;
+		smoke.PitchedRead = device.CreateBuffer(pitched, "smoke.pitchedRead");
 		copy.Usage |= rhi::TextureUsage::ColorTarget;
 		smoke.CopyTarget = device.CreateTexture(copy, nullptr, 0, "smoke.copyTarget");
 		rhi::TextureDesc depth;
@@ -752,6 +784,11 @@ struct Values {
 		depth.Usage |= rhi::TextureUsage::DepthTarget;
 		smoke.DepthA = device.CreateTexture(depth, nullptr, 0, "smoke.depthA");
 		smoke.DepthB = device.CreateTexture(depth, nullptr, 0, "smoke.depthB");
+		rhi::TextureDesc area = copy;
+		smoke.AreaColour = device.CreateTexture(area, nullptr, 0, "smoke.areaColour");
+		area.PixelFormat = rhi::Format::D32_SFLOAT;
+		area.Usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::DepthTarget | rhi::TextureUsage::CopySrc;
+		smoke.AreaDepth = device.CreateTexture(area, nullptr, 0, "smoke.areaDepth");
 
 		// A quad of corners at +-0.375 of an 8x8 target: its edges run
 		// through texel centres (row 2 at the top, a diagonal from (2, 2)).
@@ -780,6 +817,35 @@ struct Values {
 		linesDesc.ColorAttachmentFormats[0] = rhi::Format::R8G8B8A8_UNORM;
 		linesDesc.PolygonMode = rhi::PolygonFillMode::Line;
 		smoke.LinesPipeline = device.CreatePipeline(linesDesc, "smoke_lines");
+
+		// A full-screen triangle whose vertices carry kUintValue.
+		smoke.UintTarget = device.CreateTexture(colour1x1, nullptr, 0, "smoke.uintTarget");
+		struct UintVertex
+		{
+			float Position[2];
+			uint32_t Value;
+		};
+		const UintVertex uintVertices[3] = { { { -1.0f, -1.0f }, kUintValue }, { { 3.0f, -1.0f }, kUintValue }, { { -1.0f, 3.0f }, kUintValue } };
+		smoke.UintVertices = device.CreateBuffer({ sizeof uintVertices, false, rhi::BufferUsage::Vertex }, "smoke.uintVertices");
+		device.SetBufferData(smoke.UintVertices, uintVertices, sizeof uintVertices, 0);
+		rhi::ShaderDesc uintVertex;
+		uintVertex.Wgsl = kUintShader;
+		uintVertex.Stage = rhi::ShaderStage::Vertex;
+		uintVertex.DebugName = "smoke_uint";
+		rhi::ShaderDesc uintFragment = uintVertex;
+		uintFragment.Stage = rhi::ShaderStage::Fragment;
+		const rhi::PipelineStateDesc::Attribute uintAttributes[] = {
+			{ 0, rhi::Format::R32G32_SFLOAT, offsetof(UintVertex, Position) },
+			{ 1, rhi::Format::R32_UINT, offsetof(UintVertex, Value) },
+		};
+		rhi::PipelineStateDesc uintDesc;
+		uintDesc.VertexShader = device.CreateShaderFromDesc(uintVertex);
+		uintDesc.FragmentShader = device.CreateShaderFromDesc(uintFragment);
+		uintDesc.VertexStride = sizeof(UintVertex);
+		uintDesc.VertexAttributes = uintAttributes;
+		uintDesc.EnableBlend = false;
+		uintDesc.ColorAttachmentFormats[0] = rhi::Format::R8G8B8A8_UNORM;
+		smoke.UintPipeline = device.CreatePipeline(uintDesc, "smoke_uint");
 
 		smoke.ReloadTarget = device.CreateTexture(colour1x1, nullptr, 0, "smoke.reloadTarget");
 		smoke.ReloadPipeline = FullscreenPipeline(device, kReloadBefore, "smoke_reload", rhi::Format::R8G8B8A8_UNORM, {});
@@ -810,6 +876,8 @@ struct Values {
 		list.BeginRendering({ &colour, 1 });
 		list.EndRendering();
 		list.CopyTexture(smoke.CopySource, smoke.CopyTarget, { .SrcX = 1, .SrcY = 1, .DstX = 2, .DstY = 0, .Width = 2, .Height = 2 });
+		if (!smoke.PitchedReadStarted.load(std::memory_order_acquire))
+			list.CopyTextureToBuffer(smoke.CopySource, smoke.PitchedRead, 4, 2, smoke.PitchedPitch);
 		rhi::AttachmentDesc depth;
 		depth.ColorCount = 0;
 		depth.Depth = smoke.DepthA;
@@ -822,6 +890,21 @@ struct Values {
 		list.EndRendering();
 		list.CopyTexture(smoke.DepthA, smoke.DepthB, { .DstX = 1, .DstY = 1, .Width = 1, .Height = 1 });
 
+		rhi::AttachmentDesc area;
+		area.Colors[0] = smoke.AreaColour;
+		area.Depth = smoke.AreaDepth;
+		list.BeginRendering({ &area, 1 });
+		list.EndRendering();
+		// The top-right quarter: red and 0.25, the rest kept.
+		area.ClearValues[0][0] = 1.0f;
+		area.ClearValues[0][3] = 1.0f;
+		area.DepthClearValue = 0.25f;
+		area.RenderAreaX = 2;
+		area.RenderAreaWidth = 2;
+		area.RenderAreaHeight = 2;
+		list.BeginRendering({ &area, 1 });
+		list.EndRendering();
+
 		colour.Colors[0] = smoke.LinesTarget;
 		list.BeginRendering({ &colour, 1 });
 		list.SetViewport(0.0f, 0.0f, 8.0f, 8.0f);
@@ -830,6 +913,15 @@ struct Values {
 		list.BindVertexBuffer(smoke.LinesVertices);
 		list.BindIndexBuffer(smoke.LinesIndices);
 		list.DrawIndexed(6);
+		list.EndRendering();
+
+		colour.Colors[0] = smoke.UintTarget;
+		list.BeginRendering({ &colour, 1 });
+		list.SetViewport(0.0f, 0.0f, 1.0f, 1.0f);
+		list.SetScissor(0, 0, 1, 1);
+		list.BindPipeline(smoke.UintPipeline);
+		list.BindVertexBuffer(smoke.UintVertices);
+		list.Draw(3);
 		list.EndRendering();
 
 		colour.Colors[0] = smoke.ReloadTarget;
@@ -876,12 +968,42 @@ struct Values {
 			const bool good = ok && depth[0] == 1.0f && depth[1] == 1.0f && depth[2] == 1.0f && depth[3] == 0.25f;
 			Check("depthCopy", good, std::to_string(depth[0]) + "," + std::to_string(depth[3]));
 		});
+		device.ReadTextureAsync(smoke.AreaColour, rhi::TextureState::RenderTarget, [](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+			const auto at = [&px](uint32_t x, uint32_t y) { return (int)px[(y * 4 + x) * 4]; };
+			const bool good = ok && px.size() == 64 && at(2, 0) == 255 && at(3, 1) == 255 && at(1, 0) == 0 && at(2, 2) == 0;
+			Check("areaClear", good, ok && px.size() == 64 ? std::to_string(at(2, 0)) + "," + std::to_string(at(3, 1)) + ","
+				+ std::to_string(at(1, 0)) + "," + std::to_string(at(2, 2)) : "no read");
+		});
+		device.ReadTextureAsync(smoke.AreaDepth, rhi::TextureState::DepthWrite, [](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+			float depth[16] = {};
+			if (ok && px.size() == sizeof depth)
+				std::memcpy(depth, px.data(), sizeof depth);
+			const bool good = ok && depth[2] == 0.25f && depth[7] == 0.25f && depth[1] == 1.0f && depth[10] == 1.0f;
+			Check("areaClearDepth", good, std::to_string(depth[2]) + "," + std::to_string(depth[1]));
+		});
+		smoke.PitchedReadStarted.store(true, std::memory_order_release);
+		device.ReadBufferAsync(smoke.PitchedRead, 0, (uint64_t)smoke.PitchedPitch * 2, [pitch = smoke.PitchedPitch](bool ok, std::vector<uint8_t> bytes) {
+			bool good = ok && pitch == 256 && bytes.size() == (size_t)pitch * 2;
+			for (uint32_t y = 0; good && y < 2; ++y)
+				for (uint32_t x = 0; x < 4; ++x)
+					good = good && bytes[y * pitch + x * 4] == 16 * x + 4 * y;
+			Check("pitchedRead", good, ok && bytes.size() == (size_t)pitch * 2
+				? std::to_string(bytes[4]) + "," + std::to_string(bytes[pitch + 12]) + " at pitch " + std::to_string(pitch) : "no read");
+		});
 		device.ReadBufferAsync(smoke.ComputeResult, 4, 8, [](bool ok, std::vector<uint8_t> bytes) {
 			uint32_t words[2] = {};
 			if (ok && bytes.size() == sizeof words)
 				std::memcpy(words, bytes.data(), sizeof words);
 			const bool good = ok && words[0] == kComputeSource[1] * 2 + 1 && words[1] == kComputeSource[2] * 2 + 1;
 			Check("bufferRead", good, std::to_string(words[0]) + "," + std::to_string(words[1]));
+		});
+		device.ReadTextureAsync(smoke.UintTarget, rhi::TextureState::RenderTarget, [](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+			uint32_t texel = 0;
+			if (ok && px.size() == sizeof texel)
+				std::memcpy(&texel, px.data(), sizeof texel);
+			char detail[16];
+			std::snprintf(detail, sizeof detail, "%08x", texel);
+			Check("uintAttribute", ok && texel == kUintValue, ok ? detail : "no read");
 		});
 		device.ReadTextureAsync(smoke.LinesTarget, rhi::TextureState::RenderTarget, [](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
 			const auto at = [&px](uint32_t x, uint32_t y) { return (int)px[(y * 8 + x) * 4]; };

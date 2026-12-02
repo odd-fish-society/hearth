@@ -183,7 +183,7 @@ namespace hearth::rhi {
 
 		VulkanDevice& device = *m_RhiDevice->GetVulkan();
 		VulkanBuffer staging;
-		staging.Init(device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, /*hostVisible*/ true, "Subresource Upload Staging Buffer");
+		staging.Init(device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanBuffer::Memory::HostWrite, "Subresource Upload Staging Buffer");
 		staging.SetData(data, size);
 
 		VkCommandBuffer cmd = device.BeginSingleTimeCommands();
@@ -293,7 +293,15 @@ namespace hearth::rhi {
 	VulkanImage2D::~VulkanImage2D()
 	{
 		HEARTH_ZONE_FUNCTION();
+		QueueDestruction();
+	}
+
+	void VulkanImage2D::QueueDestruction()
+	{
+		if (m_DestructionQueued)
+			return;
 		HEARTH_ASSERT(m_ViewCount == 0, "a texture destroyed before its views");
+		m_DestructionQueued = true;
 
 		// Deferred destruction: an in-flight frame may still be
 		// sampling this texture through its bindless slot, so the Vk objects
@@ -481,7 +489,7 @@ namespace hearth::rhi {
 		VkDeviceSize imageSize = (VkDeviceSize)m_Width * m_Height * 4;
 
 		VulkanBuffer staging;
-		staging.Init(device, imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, /*hostVisible*/ true, "Texture Upload Staging Buffer");
+		staging.Init(device, imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanBuffer::Memory::HostWrite, "Texture Upload Staging Buffer");
 		staging.SetData(pixels, imageSize);
 
 		VkCommandBuffer cmd = device.BeginSingleTimeCommands();
@@ -652,7 +660,7 @@ namespace hearth::rhi {
 			totalSize += level.size();
 
 		VulkanBuffer staging;
-		staging.Init(device, totalSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, /*hostVisible*/ true, "Baked Mip Upload Staging Buffer");
+		staging.Init(device, totalSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanBuffer::Memory::HostWrite, "Baked Mip Upload Staging Buffer");
 
 		std::vector<VkDeviceSize> levelOffsets(mipLevels.size());
 		VkDeviceSize writeOffset = 0;
@@ -760,7 +768,7 @@ namespace hearth::rhi {
 		}
 
 		VulkanBuffer staging;
-		staging.Init(device, totalSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, /*hostVisible*/ true, "Streaming Prefix Upload Staging Buffer");
+		staging.Init(device, totalSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanBuffer::Memory::HostWrite, "Streaming Prefix Upload Staging Buffer");
 		for (uint32_t i = 0; i < firstMipCount; i++)
 			staging.SetData(mipLevels[finestResident + i].data(), mipLevels[finestResident + i].size(), levelOffsets[i]);
 
@@ -950,7 +958,7 @@ namespace hearth::rhi {
 		HEARTH_ASSERT(pixels.size() == (size_t)levelWidth * levelHeight * 4, "VulkanImage2D: UploadMipLevel byte size doesn't match its level dimensions!");
 
 		VulkanBuffer staging;
-		staging.Init(device, pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, /*hostVisible*/ true, "Streaming Mip Upload Staging Buffer");
+		staging.Init(device, pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanBuffer::Memory::HostWrite, "Streaming Mip Upload Staging Buffer");
 		staging.SetData(pixels.data(), pixels.size());
 
 		VkCommandBuffer cmd = device.BeginSingleTimeCommands();

@@ -90,7 +90,7 @@ return {
     link_flags = link_flags,
     core_defines = core_defines,
     headless = features.headless == "1",
-    app = features.hearth_app == "1" && features.headless != "1" && !web,
+    app = features.hearth_app == "1" && features.headless != "1",
     null_platform = features.null_platform == "1",
     web = web,
 }

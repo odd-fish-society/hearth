@@ -79,13 +79,15 @@ namespace hearth::app_gpu_tests {
 		ClearClient client;
 		app.AddFrameClient(client);
 		CHECK(app.GetWindow() == nullptr);
-		CHECK(app.GetPresenter().HasOffscreenImage());
+		CHECK(app.GetPresenter().IsOffscreen());
+		auto& presenter = static_cast<rhi::WindowPresenter&>(app.GetPresenter());
+		CHECK(presenter.HasOffscreenImage());
 		CHECK(app.FrameSize() == std::pair<uint32_t, uint32_t>(48u, 24u));
 		CHECK(app.Run() == 0);
 		// The read waits for the last frame's submit (Run returns once the
 		// loop ends, with that frame still in flight).
 		std::vector<uint8_t> rgba;
-		REQUIRE(app.GetPresenter().ReadOffscreenImage(rgba));
+		REQUIRE(presenter.ReadOffscreenImage(rgba));
 		CHECK(client.Records == 3);
 		REQUIRE(rgba.size() == 48u * 24u * 4u);
 		for (size_t i = 0; i < rgba.size(); i += 4)
@@ -120,8 +122,9 @@ namespace hearth::app_gpu_tests {
 		CHECK(app.Run() == kExitCaptured);
 		CHECK(!app.IsCapturing());
 		// Frame 4 is the first the frame count allows; the predicate held at
-		// its second ask.
-		CHECK(client.Records == 5);
+		// its second ask, and frame 5's image is read (it arrives at a later
+		// frame's poll, so the run goes on until then).
+		CHECK(client.Records >= 5);
 		app.RemoveFrameClient(client);
 
 		REQUIRE(std::filesystem::exists(png));
@@ -161,8 +164,8 @@ namespace hearth::app_gpu_tests {
 				app.Close(7);
 		});
 		const std::vector<std::string> expected = {
-			"Pump platform.pump", "Events events.dispatch", "Update test.close", "Present window.present",
-			"EndFrame app.capture", "EndFrame app.stop",
+			"Pump platform.pump", "Events events.dispatch", "Update test.close", "Present app.capture", "Present window.present",
+			"EndFrame rhi.poll", "EndFrame app.stop",
 		};
 		CHECK(app.GetLoop().Order() == expected);
 		CHECK(app.Run() == 7);

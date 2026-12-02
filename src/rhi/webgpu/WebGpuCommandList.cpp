@@ -36,6 +36,7 @@ namespace hearth::rhi::webgpu {
 				const uint32_t at = begin.ColorCount++;
 				begin.Colors[at] = attachment.Colors[i];
 				begin.ClearColor[at] = attachment.LoadColor;
+				begin.StoreColor[at] = attachment.StoreColor;
 				std::memcpy(begin.ClearValues[at], attachment.ClearValues[i], sizeof(begin.ClearValues[at]));
 			}
 			if (IsValid(attachment.Depth))
@@ -44,6 +45,14 @@ namespace hearth::rhi::webgpu {
 				begin.DepthReadOnly = attachment.DepthReadOnly;
 				begin.ClearDepth = attachment.LoadDepth;
 				begin.DepthClearValue = attachment.DepthClearValue;
+				begin.StoreDepth = attachment.StoreDepth;
+			}
+			if (attachment.RenderAreaWidth != 0 && attachment.RenderAreaHeight != 0)
+			{
+				begin.AreaX = attachment.RenderAreaX;
+				begin.AreaY = attachment.RenderAreaY;
+				begin.AreaWidth = attachment.RenderAreaWidth;
+				begin.AreaHeight = attachment.RenderAreaHeight;
 			}
 		}
 		m_Commands.emplace_back(begin);
@@ -59,14 +68,6 @@ namespace hearth::rhi::webgpu {
 	void WebGpuCommandList::SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height)
 	{
 		m_Commands.emplace_back(cmd::SetScissor{ x, y, width, height });
-	}
-
-	void WebGpuCommandList::SetDepthBias(float, float, float)
-	{
-		static std::once_flag logged;
-		std::call_once(logged, []() {
-			HEARTH_LOG_WARN(LogWebGpu, "SetDepthBias is not supported on WebGPU (a pipeline's own depth bias applies): ignored");
-		});
 	}
 
 	void WebGpuCommandList::Barrier(std::span<const BarrierDesc>) {}
@@ -147,9 +148,9 @@ namespace hearth::rhi::webgpu {
 		m_Commands.emplace_back(cmd::CopyBufferToTexture{ src, dst, width, height });
 	}
 
-	void WebGpuCommandList::CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height)
+	void WebGpuCommandList::CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch)
 	{
-		m_Commands.emplace_back(cmd::CopyTextureToBuffer{ src, dst, width, height });
+		m_Commands.emplace_back(cmd::CopyTextureToBuffer{ src, dst, width, height, rowPitch });
 	}
 
 	namespace {

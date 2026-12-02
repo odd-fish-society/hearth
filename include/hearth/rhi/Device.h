@@ -33,6 +33,11 @@ namespace hearth::rhi {
 		Storage     = 1 << 2,
 		TransferDst = 1 << 3,
 		TransferSrc = 1 << 4, // a copy's source, a readback (ReadBufferAsync)
+		// A copy's destination the CPU reads where it lies: ReadBufferAsync
+		// reads it with no copy of its own (Vulkan: cached host memory;
+		// WebGPU: a mappable buffer, which allows no use but TransferDst).
+		// From the read's call until its callback, no work may write it.
+		Readback    = 1 << 5,
 	};
 	constexpr BufferUsage operator|(BufferUsage a, BufferUsage b) { return (BufferUsage)((uint8_t)a | (uint8_t)b); }
 	constexpr bool HasUsage(BufferUsage set, BufferUsage flag) { return ((uint8_t)set & (uint8_t)flag) != 0; }
@@ -149,9 +154,9 @@ namespace hearth::rhi {
 		bool     DepthTestEnable = false;
 		bool     DepthWriteEnable = false;
 		CompareOp DepthCompareOp = CompareOp::Less;
-		// The hardware slope-scaled depth bias (the local shadow caster's
-		// rasterization state - the bias values are set dynamically via
-		// vkCmdSetDepthBias).
+		// The hardware slope-scaled depth bias, part of the pipeline (a shadow
+		// caster's). WebGPU takes the constant factor as an integer: it
+		// rounds.
 		bool     DepthBiasEnable = false;
 		float    DepthBiasConstantFactor = 0.0f;
 		float    DepthBiasSlopeFactor = 0.0f;
@@ -212,7 +217,19 @@ namespace hearth::rhi {
 		// carry handles, not Refs) - a backend must not release the slot
 		// immediately.
 		virtual void DestroyBuffer(BufferHandle handle) = 0;
+		// Writes a HostVisible buffer's bytes, from any thread: they reach
+		// every piece of work submitted after the call (Vulkan writes the
+		// mapped memory at once; WebGPU writes through the device thread's
+		// queue, so a write from another thread waits there for the next
+		// submit, in call order). Work already submitted that reads the
+		// bytes must have completed (a frame slot's own buffers).
 		virtual void SetBufferData(BufferHandle handle, const void* data, uint64_t size, uint64_t offset = 0) = 0;
+		// A HostVisible buffer's bytes where the device keeps them mapped
+		// (Vulkan); null on WebGPU, whose buffers are written through the
+		// queue, and for any other buffer. A diagnostic's read of what was
+		// written - the program's data path never reads GPU memory back
+		// this way (ReadBufferAsync).
+		virtual const void* GetBufferMappedData(BufferHandle handle) = 0;
 		virtual void UploadBufferViaStaging(BufferHandle handle, const void* data, uint64_t size) = 0;
 		// A storage buffer's slot in the bindless storage array (binding 1),
 		// given at CreateBuffer to every buffer made with
@@ -276,6 +293,9 @@ namespace hearth::rhi {
 		virtual uint32_t ResourceSetEntry(TextureHandle texture, SamplerHandle sampler, uint32_t position) = 0;
 
 		virtual DeviceLimits GetLimits() const = 0;
+		// The thread the device belongs to (the program's loop thread):
+		// resources are made and destroyed there.
+		virtual bool IsDeviceThread() const = 0;
 		// Whether a texture of `format` can be made for every use in
 		// `usage` (WebGPU's R16G16_UNORM needs the adapter's
 		// texture-formats-tier1, which the device asks for when offered).
@@ -346,6 +366,9 @@ namespace hearth::rhi {
 			std::span<const TimelineWait> waits, std::span<const TimelineSignal> signals) = 0;
 
 		virtual void WaitIdle() = 0; // public use is dev-only; the device idles internally on shutdown
+		// The largest submit value (Submit's, a presenter's
+		// GetFrameSubmitValueForSlot) whose work the GPU has finished.
+		virtual uint64_t GetCompletedSubmitValue() = 0;
 
 		// Reads level 0 of a texture's first layer back - or, for a 2D view,
 		// the view's level of its layer (one face of a cube, one layer of an
@@ -357,7 +380,10 @@ namespace hearth::rhi {
 		// layout; WebGPU ignores it). Loop thread only.
 		virtual void ReadTextureAsync(TextureHandle texture, TextureState current, TextureReadCallback done) = 0;
 		// The same for `size` bytes of a buffer (made with
-		// BufferUsage::TransferSrc) from `offset`.
+		// BufferUsage::TransferSrc) from `offset`. A Readback buffer is read
+		// in place once the work submitted so far has finished, and must not
+		// be written by any work submitted before the callback runs (WebGPU
+		// maps it meanwhile; a write would race the read on Vulkan).
 		virtual void ReadBufferAsync(BufferHandle buffer, uint64_t offset, uint64_t size, BufferReadCallback done) = 0;
 		// Delivers the readbacks the GPU has finished. The program calls it
 		// once a frame on the loop thread (a no-op on WebGPU, whose results

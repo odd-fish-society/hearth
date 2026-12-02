@@ -17,6 +17,8 @@
 #include "shaders/rhi_selftest_fullscreen.vert.h"
 #include "shaders/rhi_selftest_resources.comp.h"
 #include "shaders/rhi_selftest_resources.frag.h"
+#include "shaders/rhi_selftest_uint.frag.h"
+#include "shaders/rhi_selftest_uint.vert.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -157,7 +159,7 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyBuffer(buffer);
 	}
 
-	TEST_CASE("rhi gpu: a destroyed texture's bindless index stays live until the retire queue frees it")
+	TEST_CASE("rhi gpu: a destroyed texture stays resolvable to records, and its bindless index live, until the retire queue frees it")
 	{
 		Gpu gpu;
 		VulkanRhiDevice& device = gpu.Rhi;
@@ -172,9 +174,12 @@ namespace hearth::rhi_gpu_tests {
 		CHECK(device.IsBindlessIndexLive(index));
 
 		// An in-flight frame may still sample it: the destroy only queues it.
+		// The owner sees it gone; a record still resolves the handle.
 		device.DestroyTexture(texture);
 		device.DrainRetireQueue();
 		CHECK(device.IsBindlessIndexLive(index));
+		CHECK(device.GetBindlessIndex(texture) == 0u);
+		CHECK(device.GetTextureImage(texture) != VK_NULL_HANDLE);
 
 		// Frames go by: each slot's record start resets it and applies the
 		// tombstone write, and the frame's end drains the queue.
@@ -184,6 +189,7 @@ namespace hearth::rhi_gpu_tests {
 			device.DrainRetireQueue();
 		}
 		CHECK_FALSE(device.IsBindlessIndexLive(index));
+		CHECK(device.GetTextureImage(texture) == VK_NULL_HANDLE);
 	}
 
 	TEST_CASE("rhi gpu: a comparison sampler compares a reference with a depth texel by its own operator")
@@ -277,7 +283,7 @@ namespace hearth::rhi_gpu_tests {
 		auto& copy = graph.AddPass("Copy");
 		copy.Read(colourTarget, TextureState::TransferSrc);
 		copy.Write(readbackTarget, BufferState::TransferDst);
-		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(colour, readback, kSize, kSize); });
+		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(colour, readback, kSize, kSize, 0); });
 		auto& host = graph.AddPass("Readback");
 		host.Write(readbackTarget, BufferState::HostRead);
 		graph.Compile();
@@ -417,7 +423,7 @@ namespace hearth::rhi_gpu_tests {
 		auto& copy = graph.AddPass("Copy");
 		copy.Read(colourTarget, TextureState::TransferSrc);
 		copy.Write(readbackTarget, BufferState::TransferDst);
-		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(colour, readback, 3, 1); });
+		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(colour, readback, 3, 1, 0); });
 		auto& host = graph.AddPass("Readback");
 		host.Write(readbackTarget, BufferState::HostRead);
 		graph.Compile();
@@ -583,7 +589,7 @@ namespace hearth::rhi_gpu_tests {
 		auto& copy = graph.AddPass("Copy");
 		copy.Read(colourTarget, TextureState::TransferSrc);
 		copy.Write(readbackTarget, BufferState::TransferDst);
-		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(target, readback, kWidth, 1); });
+		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(target, readback, kWidth, 1, 0); });
 		auto& host = graph.AddPass("Readback");
 		host.Write(readbackTarget, BufferState::HostRead);
 		graph.Compile();
@@ -1066,6 +1072,295 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyTexture(second);
 		device.DestroyTexture(layered);
 		device.DestroyTexture(atlas);
+	}
+
+
+	TEST_CASE("rhi gpu: a pass with a render area clears and renders only that rectangle; an adopted view is an attachment, and a slot with its owner's bindless entry")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		TextureDesc colourDesc;
+		colourDesc.Width = 4;
+		colourDesc.Height = 4;
+		colourDesc.Usage = TextureUsage::Sampled | TextureUsage::ColorTarget | TextureUsage::CopySrc;
+		const TextureHandle colour = device.CreateTexture(colourDesc, nullptr, 0, "area colour");
+		TextureDesc depthDesc = colourDesc;
+		depthDesc.PixelFormat = Format::D32_SFLOAT;
+		depthDesc.Usage = TextureUsage::Sampled | TextureUsage::DepthTarget | TextureUsage::CopySrc;
+		const TextureHandle depthOwner = device.CreateTexture(depthDesc, nullptr, 0, "area depth");
+		// The depth reached through an adopted image and view (as a
+		// swapchain's is): its size and view come with it.
+		const TextureHandle depth = device.AdoptImageView(device.GetTextureImage(depthOwner), device.GetTextureView(depthOwner), 4, 4, true);
+		CHECK(device.GetTextureSize(depth).width == 4u);
+		CHECK(device.GetTextureView(depth) == device.GetTextureView(depthOwner));
+
+		gpu.Submit([&](VulkanCommandList& list) {
+			TextureBarrier toTargets[2] = {
+				{ .Texture = colour, .From = TextureState::Undefined, .To = TextureState::RenderTarget },
+				{ .Texture = depth, .From = TextureState::Undefined, .To = TextureState::DepthWrite },
+			};
+			const BarrierDesc targets{ .Textures = toTargets, .TextureCount = 2 };
+			list.Barrier({ &targets, 1 });
+			AttachmentDesc attachments;
+			attachments.Colors[0] = colour;
+			attachments.Depth = depth;
+			list.BeginRendering({ &attachments, 1 });
+			list.EndRendering();
+			// The top-right quarter again: red and 0.25.
+			attachments.ClearValues[0][0] = 1.0f;
+			attachments.ClearValues[0][3] = 1.0f;
+			attachments.DepthClearValue = 0.25f;
+			attachments.RenderAreaX = 2;
+			attachments.RenderAreaWidth = 2;
+			attachments.RenderAreaHeight = 2;
+			list.BeginRendering({ &attachments, 1 });
+			list.EndRendering();
+		});
+		uint32_t width = 0, height = 0;
+		const std::vector<uint8_t> pixels = ReadBack(device, colour, TextureState::RenderTarget, width, height);
+		REQUIRE(pixels.size() == 64u);
+		const auto red = [&](uint32_t x, uint32_t y) { return pixels[(y * 4 + x) * 4]; };
+		CHECK(red(2, 0) == 255);
+		CHECK(red(3, 1) == 255);
+		CHECK(red(1, 0) == 0);
+		CHECK(red(2, 2) == 0);
+		const std::vector<uint8_t> bytes = ReadBack(device, depthOwner, TextureState::DepthWrite, width, height);
+		REQUIRE(bytes.size() == 64u);
+		float values[16];
+		std::memcpy(values, bytes.data(), sizeof values);
+		CHECK(values[2] == 0.25f);
+		CHECK(values[7] == 0.25f);
+		CHECK(values[1] == 1.0f);
+		CHECK(values[10] == 1.0f);
+		// Adopted with the owner's bindless slot, the view is a resource slot
+		// too (the owner's sampler); without it, it is not.
+		const TextureHandle sampled = device.AdoptImageView(device.GetTextureImage(depthOwner), device.GetTextureView(depthOwner), 4, 4, true,
+			device.GetBindlessIndex(depthOwner));
+		CHECK(device.GetBindlessIndex(depth) == 0u);
+		CHECK(device.GetBindlessIndex(sampled) == device.GetBindlessIndex(depthOwner));
+		const ResourceSlot depthSlot{ .Kind = ResourceKind::TextureUnfilterable, .Name = "Depth" };
+		const ResourceSlot filterableSlot{ .Kind = ResourceKind::Texture, .Name = "Colour" };
+		uint32_t owner = 0, packed = 0;
+		std::string error;
+		REQUIRE(device.ResolveTexture(depthSlot, ResourceBinding::Of(depthOwner), owner, error));
+		CHECK(device.ResolveTexture(depthSlot, ResourceBinding::Of(sampled), packed, error));
+		CHECK(packed == owner);
+		CHECK_FALSE(device.ResolveTexture(filterableSlot, ResourceBinding::Of(sampled), packed, error));
+		CHECK_FALSE(device.ResolveTexture(depthSlot, ResourceBinding::Of(depth), packed, error));
+		// Releasing an adopted handle leaves the owner's view and slot alone.
+		device.DestroyTexture(sampled);
+		device.DestroyTexture(depth);
+		CHECK(device.GetTextureView(depthOwner) != VK_NULL_HANDLE);
+		device.DestroyTexture(depthOwner);
+		device.DestroyTexture(colour);
+	}
+
+	TEST_CASE("rhi gpu: a uint vertex attribute reaches the shader as an integer, every bit kept")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		constexpr uint32_t kSize = 8;
+		// Above 2^24, where a float attribute would round it.
+		constexpr uint32_t kValue = 0xFF804021u;
+
+		CHECK_FALSE(device.SupportsFormat(Format::R32_UINT, TextureUsage::Sampled));
+
+		TextureDesc colourDesc;
+		colourDesc.Width = kSize;
+		colourDesc.Height = kSize;
+		colourDesc.PixelFormat = Format::R8G8B8A8_UNORM;
+		colourDesc.Usage |= rhi::TextureUsage::ColorTarget;
+		const TextureHandle colour = device.CreateTexture(colourDesc, nullptr, 0, "uint attribute target");
+
+		struct Vertex
+		{
+			float Position[2];
+			uint32_t Value;
+		};
+		const Vertex vertices[3] = { { { -1.0f, -1.0f }, kValue }, { { 3.0f, -1.0f }, kValue }, { { -1.0f, 3.0f }, kValue } };
+		BufferDesc vertexDesc;
+		vertexDesc.Size = sizeof vertices;
+		vertexDesc.HostVisible = true;
+		vertexDesc.Usage = BufferUsage::Vertex;
+		const BufferHandle vertexBuffer = device.CreateBuffer(vertexDesc, "uint attribute vertices");
+		device.SetBufferData(vertexBuffer, vertices, sizeof vertices, 0);
+
+		const ShaderHandle vertex = device.CreateShader(std::span<const uint32_t>(kRhiSelftestUintVertSpirv), ShaderStage::Vertex, "rhi_selftest_uint.vert");
+		const ShaderHandle fragment = device.CreateShader(std::span<const uint32_t>(kRhiSelftestUintFragSpirv), ShaderStage::Fragment, "rhi_selftest_uint.frag");
+		PipelineStateDesc desc;
+		desc.VertexShader = vertex;
+		desc.FragmentShader = fragment;
+		desc.VertexStride = sizeof(Vertex);
+		const PipelineStateDesc::Attribute attributes[] = {
+			{ 0, Format::R32G32_SFLOAT, offsetof(Vertex, Position) },
+			{ 1, Format::R32_UINT, offsetof(Vertex, Value) },
+		};
+		desc.VertexAttributes = attributes;
+		desc.EnableBlend = false;
+		desc.ColorAttachmentFormats[0] = Format::R8G8B8A8_UNORM;
+		desc.ColorAttachmentCount = 1;
+		const PipelineHandle pipeline = device.CreatePipeline(desc, "uint attribute");
+		REQUIRE(IsValid(pipeline));
+
+		BufferDesc bufferDesc;
+		bufferDesc.Size = kSize * kSize * 4;
+		bufferDesc.HostVisible = true;
+		bufferDesc.Usage = BufferUsage::TransferDst;
+		const BufferHandle readback = device.CreateBuffer(bufferDesc, "uint attribute readback");
+		gpu.BeginFrame(1);
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGTexture colourTarget = graph.Import(colour, TextureState::Undefined);
+		const rg::RGBuffer readbackTarget = graph.ImportBuffer(readback, BufferState::Undefined);
+		auto& draw = graph.AddPass("Draw");
+		draw.Write(colourTarget, TextureState::RenderTarget);
+		draw.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.Colors[0] = colour;
+			list.BeginRendering({ &attachments, 1 });
+			list.SetViewport(0.0f, 0.0f, (float)kSize, (float)kSize, 0.0f, 1.0f);
+			list.SetScissor(0, 0, kSize, kSize);
+			list.BindPipeline(pipeline);
+			list.BindVertexBuffer(vertexBuffer, 0);
+			list.Draw(3, 1, 0, 0);
+			list.EndRendering();
+		});
+		auto& copy = graph.AddPass("Copy");
+		copy.Read(colourTarget, TextureState::TransferSrc);
+		copy.Write(readbackTarget, BufferState::TransferDst);
+		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(colour, readback, kSize, kSize, 0); });
+		auto& host = graph.AddPass("Readback");
+		host.Write(readbackTarget, BufferState::HostRead);
+		graph.Compile();
+
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		const uint8_t* pixels = static_cast<const uint8_t*>(device.GetBufferMappedData(readback));
+		REQUIRE(pixels != nullptr);
+		uint32_t wrong = 0;
+		for (uint32_t i = 0; i < kSize * kSize; i++)
+		{
+			uint32_t texel;
+			std::memcpy(&texel, pixels + i * 4, sizeof texel);
+			if (texel != kValue)
+				wrong++;
+		}
+		CAPTURE(pixels[0]);
+		CAPTURE(pixels[3]);
+		CHECK(wrong == 0u);
+
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(vertex);
+		device.DestroyShader(fragment);
+		device.DestroyBuffer(vertexBuffer);
+		device.DestroyBuffer(readback);
+		device.DestroyTexture(colour);
+	}
+
+	TEST_CASE("rhi gpu: a copy lands rows at a pitch, and a Readback buffer is read where it lies")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		CHECK(device.GetLimits().CopyRowPitchAlignment == 1u);
+		CHECK(CopyRowPitch(12, device.GetLimits()) == 12u);
+		CHECK(CopyRowPitch(12, DeviceLimits{ .CopyRowPitchAlignment = 256 }) == 256u);
+
+		constexpr uint32_t kWidth = 3, kHeight = 2, kPitch = 20;
+		TextureDesc desc;
+		desc.Width = kWidth;
+		desc.Height = kHeight;
+		desc.Usage |= TextureUsage::CopySrc;
+		std::vector<uint8_t> texels(kWidth * kHeight * 4);
+		for (size_t i = 0; i < texels.size(); i++)
+			texels[i] = (uint8_t)(i + 1);
+		const TextureHandle texture = device.CreateTexture(desc, texels.data(), texels.size(), "pitched source");
+		BufferDesc bufferDesc;
+		bufferDesc.Size = kPitch * kHeight;
+		bufferDesc.Usage = BufferUsage::Readback | BufferUsage::TransferDst;
+		const BufferHandle readback = device.CreateBuffer(bufferDesc, "pitched readback");
+		gpu.BeginFrame(1);
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGTexture source = graph.Import(texture, TextureState::ShaderRead);
+		const rg::RGBuffer target = graph.ImportBuffer(readback, BufferState::Undefined);
+		auto& copy = graph.AddPass("Copy");
+		copy.Read(source, TextureState::TransferSrc);
+		copy.Write(target, BufferState::TransferDst);
+		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(texture, readback, kWidth, kHeight, kPitch); });
+		auto& host = graph.AddPass("Readback");
+		host.Write(target, BufferState::HostRead);
+		graph.Compile();
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		bool done = false;
+		std::vector<uint8_t> bytes;
+		device.ReadBufferAsync(readback, 0, kPitch * kHeight, [&](bool ok, std::vector<uint8_t> read) {
+			done = ok;
+			bytes = std::move(read);
+		});
+		CHECK_FALSE(done); // never inside the call
+		device.WaitIdle();
+		device.Poll();
+		REQUIRE(done);
+		REQUIRE(bytes.size() == kPitch * kHeight);
+		for (uint32_t y = 0; y < kHeight; y++)
+			for (uint32_t x = 0; x < kWidth * 4; x++)
+			{
+				CAPTURE(y);
+				CAPTURE(x);
+				CHECK(bytes[y * kPitch + x] == texels[y * kWidth * 4 + x]);
+			}
+
+		// An offset read of the second row, and a read of a buffer destroyed
+		// before the Poll still delivers (it resolves until it retires).
+		bool second = false;
+		std::vector<uint8_t> row;
+		device.ReadBufferAsync(readback, kPitch, kWidth * 4, [&](bool ok, std::vector<uint8_t> read) {
+			second = ok;
+			row = std::move(read);
+		});
+		device.DestroyBuffer(readback);
+		device.Poll();
+		REQUIRE(second);
+		REQUIRE(row.size() == kWidth * 4);
+		CHECK(row[0] == texels[kWidth * 4]);
+		device.DestroyTexture(texture);
+	}
+
+	TEST_CASE("rhi gpu: a shadow slot binds a depth texture through its own comparison sampler, and a plain slot refuses that sampler")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		TextureDesc depthDesc;
+		depthDesc.PixelFormat = Format::D32_SFLOAT;
+		depthDesc.Usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::DepthTarget;
+		const TextureHandle depth = device.CreateTexture(depthDesc, nullptr, 0, "own sampler depth");
+		const SamplerHandle nearest = device.CreateSampler({ .Linear = false, .Repeat = false }, "nearest");
+		const SamplerHandle less = device.CreateSampler({ .Linear = false, .Repeat = false, .CompareEnable = true, .Compare = CompareOp::Less }, "less");
+		const ResourceSlot shadow{ .Kind = ResourceKind::ShadowTexture, .Name = "shadow" };
+		const ResourceSlot byValue{ .Kind = ResourceKind::TextureUnfilterable, .Name = "by value" };
+		uint32_t own = 0, explicitValue = 0;
+		std::string error;
+
+		// Its own sampler does not compare yet: a shadow slot needs one given.
+		CHECK_FALSE(device.ResolveResource(shadow, ResourceBinding::Of(depth), own, error));
+		CHECK(device.ResolveResource(byValue, ResourceBinding::Of(depth), own, error));
+
+		device.SetTextureSampler(depth, less, TextureState::DepthShaderRead);
+		error.clear();
+		CHECK(device.ResolveResource(shadow, ResourceBinding::Of(depth), own, error));
+		CAPTURE(error);
+		CHECK(device.ResolveResource(shadow, ResourceBinding::Of(depth, less), explicitValue, error));
+		CHECK(own == explicitValue);
+		// Read by value, it names a sampler that does not compare.
+		CHECK_FALSE(device.ResolveResource(byValue, ResourceBinding::Of(depth), own, error));
+		CHECK(device.ResolveResource(byValue, ResourceBinding::Of(depth, nearest), own, error));
+
+		device.DestroySampler(nearest);
+		device.DestroySampler(less);
+		device.DestroyTexture(depth);
 	}
 
 } // namespace hearth::rhi_gpu_tests

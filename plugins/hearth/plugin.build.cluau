@@ -14,8 +14,8 @@
 //   default_host   the host for a program without one of its own
 // A module may not name a plugin its target hasn't enabled, so `platform`
 // and `rhi` are left out under the headless feature (no GLFW or Vulkan),
-// and `app`, which needs stb, is declared only with the hearth_app feature
-// (and never for the web platform, whose frames are not the app's presenter).
+// and `app`, which needs stb natively, is declared only with the hearth_app
+// feature.
 
 const flags = require "build/flags"
 
@@ -66,7 +66,11 @@ if (flags.app) {
     module "app" {
         sources = glob("../../src/app/*.cpp"),
         public_includes = {},
-        deps = {
+        // On the web the capture goes to the page (no PNG writer).
+        deps = flags.web && {
+            public = { "hearth/core", "hearth/platform", "hearth/rhi", "loom/loom", "emdawnwebgpu/emdawnwebgpu" },
+            private = { "blake3/blake3" },
+        } || {
             public = { "hearth/core", "hearth/platform", "hearth/rhi", "volk/volk", "vma/vma", "loom/loom" },
             private = { "blake3/blake3", "stb_image/stb_image", "vulkan_headers/vulkan_headers" },
         },

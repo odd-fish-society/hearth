@@ -42,6 +42,15 @@ namespace hearth::rhi {
 		// What a depth clear writes: 1 for a pass testing less-than, 0 for a
 		// reversed-depth one.
 		float  DepthClearValue = 1.0f;
+		// false: the pass's results are not kept (a depth only the pass
+		// itself tests against).
+		bool   StoreColor = true;
+		bool   StoreDepth = true;
+		// The rectangle the pass renders and clears (the rest of each
+		// attachment keeps its contents); an empty one is the attachments'
+		// whole size. One cascade or slice of a shadow atlas.
+		uint32_t RenderAreaX = 0, RenderAreaY = 0;
+		uint32_t RenderAreaWidth = 0, RenderAreaHeight = 0;
 	};
 
 	// One texture-to-texture copy: `LayerCount` layers of one mip, a
@@ -77,9 +86,6 @@ namespace hearth::rhi {
 		// Dynamic viewport/scissor state.
 		virtual void SetViewport(float x, float y, float width, float height, float minDepth = 0.0f, float maxDepth = 1.0f) = 0;
 		virtual void SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
-		// The dynamic depth bias (the local shadow caster's
-		// slope-scaled bias).
-		virtual void SetDepthBias(float constantFactor, float clamp, float slopeFactor) = 0;
 
 		virtual void Barrier(std::span<const BarrierDesc> barriers) = 0;
 
@@ -112,8 +118,10 @@ namespace hearth::rhi {
 			uint64_t srcOffset, uint64_t dstOffset, uint64_t size) = 0;
 		virtual void CopyBufferToTexture(BufferHandle src, TextureHandle dst,
 			uint32_t width, uint32_t height) = 0;
+		// `rowPitch` is the buffer's bytes per row: 0 packs the rows tightly,
+		// which WebGPU accepts only for 256-byte rows (CopyRowPitch).
 		virtual void CopyTextureToBuffer(TextureHandle src, BufferHandle dst,
-			uint32_t width, uint32_t height) = 0;
+			uint32_t width, uint32_t height, uint32_t rowPitch) = 0;
 		// Outside BeginRendering. A depth copy of part of a subresource
 		// draws on WebGPU (which copies depth whole only); either way the
 		// destination holds the source's values.

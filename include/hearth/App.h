@@ -14,13 +14,34 @@
 //     }
 //
 // The App's own loop clients are Pump 100 `platform.pump`, Events 100
-// `events.dispatch`, Present 100 `window.present`, EndFrame 100
-// `app.capture` and EndFrame 200 `app.stop`; a program adds its own
+// `events.dispatch`, Present 50 `app.capture` (a capture reads the frame
+// about to present; the pixels arrive at a later frame), Present 100
+// `window.present`, EndFrame 100 `rhi.poll` (the device's readbacks arrive)
+// and EndFrame 200 `app.stop`; a program adds its own
 // (Update is the usual place) with keys that do not collide.
 //
 // Offscreen (`--display-mode offscreen`) there is no window and no display
 // server: the platform is the null one and the presenter draws into an
 // image of the render target's size, which `--capture-ui` writes out.
+//
+// The device is the platform's (Vulkan natively, WebGPU on the web), asked
+// for through rhi::RequestDevice. A program that runs in a browser too
+// starts through Main, which hands it the App once the device is there:
+//
+//     int main(int argc, char** argv)
+//     {
+//         return hearth::App::Main(hearth::App::ParseArgs(argc, argv, { .Title = "Hello" }),
+//             [](hearth::App& app) { return std::make_unique<MyProgram>(app); });
+//     }
+//
+// Natively Main runs to the end and returns the exit code. On the web the
+// device arrives from the browser's event loop, so Main returns at once;
+// the browser drives the frames (Loop::RunFrame), and the last one destroys
+// the program and the App and ends the runtime with the exit code. The page
+// must start at least kWebWorkers threads before main (-sPTHREAD_POOL_SIZE)
+// and keep the runtime until then (-sEXIT_RUNTIME=1). There `--capture-ui`
+// is handed to the page instead of a file: `globalThis.hearthCapture` =
+// { ok, width, height, frames, blake3, png } (png a data URL).
 
 #include "hearth/Loop.h"
 #include "hearth/platform/Event.h"
@@ -38,9 +59,9 @@ namespace loom { class Pool; }
 namespace hearth::platform { class Window; }
 
 namespace hearth::rhi {
+	class Device;
 	class FrameClient;
-	class VulkanRhiDevice;
-	class WindowPresenter;
+	class Presenter;
 }
 
 namespace hearth {
@@ -92,10 +113,29 @@ namespace hearth {
 	inline constexpr int kExitCaptured = 0;
 	inline constexpr int kExitBadArguments = 2;
 	inline constexpr int kExitNotSettled = 3; // the frame limit came before the capture
+	inline constexpr int kExitNoDevice = 4;   // no GPU device could be had (the web)
 
 	class App
 	{
 	public:
+		// What Main starts once the device is there: the program's own state,
+		// destroyed before the App.
+		class Program
+		{
+		public:
+			virtual ~Program() = default;
+		};
+		using StartFn = std::function<std::unique_ptr<Program>(App&)>;
+
+		// The loom pool's workers on the web when the description asks for
+		// loom's default (a page starts its threads before main, so the
+		// count is fixed).
+		static constexpr int kWebWorkers = 4;
+
+		// The portable entry: makes the App, starts the program when the
+		// device is there and runs the frames (see above).
+		static int Main(AppDesc desc, StartFn start);
+
 		// The shared flags over `defaults`: --display-mode
 		// windowed|hidden|offscreen, --render-target WxH, --capture-ui <png>,
 		// --fixed-dt <seconds>, --frames N, --min-frames N and --platform
@@ -103,9 +143,10 @@ namespace hearth {
 		// goes to Args.
 		static AppDesc ParseArgs(int argc, char** argv, AppDesc defaults = {});
 
-		// Creates the platform, the window, the pool, the device and the
-		// presenter, and registers the App's loop clients. On the thread
-		// that will run the loop.
+		// Creates the platform, the window and the pool, asks for the device
+		// (natively it and the presenter are there when this returns; on the
+		// web they arrive later - use Main), and registers the App's loop
+		// clients. On the thread that will run the loop.
 		explicit App(AppDesc desc);
 		// Stops the presenter, then destroys the device, the pool, the window
 		// and the platform. Whatever draws through the device (a frame
@@ -115,7 +156,8 @@ namespace hearth {
 		App& operator=(const App&) = delete;
 
 		// Runs the loop until Close (or the frame limit, or the capture).
-		// Returns the exit code.
+		// Returns the exit code. Native only: a browser's frames come from
+		// its event loop (Main).
 		int Run();
 		// Ends the run after the current frame. Any thread.
 		void Close();
@@ -128,8 +170,18 @@ namespace hearth {
 		platform::Platform& GetPlatform() { return *m_Platform; }
 		// Null offscreen.
 		platform::Window* GetWindow() const { return m_Window.get(); }
-		rhi::VulkanRhiDevice& GetDevice() { return *m_Device; }
-		rhi::WindowPresenter& GetPresenter() { return *m_Presenter; }
+		// The device and the main window's presenter (once the device is
+		// there: HasDevice).
+		bool HasDevice() const { return m_Device != nullptr; }
+		rhi::Device& GetDevice() { return *m_Device; }
+		rhi::Presenter& GetPresenter() { return *m_Presenter; }
+		// A presenter for another window of the platform (a torn-out panel):
+		// natively a window presenter with the App's vsync; null on the web,
+		// whose page has one canvas.
+		std::unique_ptr<rhi::Presenter> CreateWindowPresenter(platform::Window& window, void* owner);
+		// Blocks until no window's record is running (every presenter of the
+		// device's).
+		void WaitForAllRecordIdle();
 		bool IsOffscreen() const { return m_Desc.Display == DisplayMode::Offscreen; }
 		// The main window's drawable size (the render target's offscreen).
 		std::pair<uint32_t, uint32_t> FrameSize() const;
@@ -156,18 +208,27 @@ namespace hearth {
 		bool IsCapturing() const { return m_Capturing; }
 
 	private:
+		void OnDevice(std::unique_ptr<rhi::Device> device);
 		void RegisterLoopClients();
 		void DispatchEvents();
 		void Capture(const Frame& frame);
+		void WriteCapture(std::vector<uint8_t> rgba, uint32_t width, uint32_t height, uint64_t frames);
 		void ApplyClients();
+		bool CheckRunnable();
+#if defined(HEARTH_PLATFORM_WEB)
+		static void BrowserFrame(void* app);
+#endif
 
 		AppDesc m_Desc;
 		std::unique_ptr<platform::Platform> m_Platform;
 		std::unique_ptr<platform::Window> m_Window;
 		std::unique_ptr<loom::Pool> m_Pool;
-		std::unique_ptr<rhi::VulkanRhiDevice> m_Device;
-		std::unique_ptr<rhi::WindowPresenter> m_Presenter;
+		std::unique_ptr<rhi::Device> m_Device;
+		std::unique_ptr<rhi::Presenter> m_Presenter;
 		Loop m_Loop;
+		// Main's program and what starts it when the device arrives (web).
+		std::unique_ptr<Program> m_Program;
+		StartFn m_Start;
 
 		std::vector<rhi::FrameClient*> m_FrameClients;
 		std::vector<std::pair<HandlerId, EventFn>> m_EventHandlers;
@@ -175,6 +236,8 @@ namespace hearth {
 		std::vector<platform::Event> m_Events;
 		std::function<bool()> m_CaptureReady;
 		bool m_Capturing = false;
+		// A capture's read is on its way (it arrives at a later frame).
+		bool m_CaptureReading = false;
 		int m_ExitCode = 0;
 	};
 

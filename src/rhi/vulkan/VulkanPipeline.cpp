@@ -153,12 +153,12 @@ namespace hearth::rhi {
 		colorBlendState.attachmentCount = colourCount;
 		colorBlendState.pAttachments = blendAttachments.data();
 
-		VkDynamicState dynamicStates[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS };
+		// The viewport and scissor are set per pass; the depth bias is the
+		// pipeline's own (the rasterization state above).
+		VkDynamicState dynamicStates[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
 		VkPipelineDynamicStateCreateInfo dynamicState{};
 		dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-		// The depth-bias state is only dynamic for the pipelines that use
-		// it (the local shadow caster); the rest keep viewport/scissor.
-		dynamicState.dynamicStateCount = spec.DepthBiasEnable ? 3u : 2u;
+		dynamicState.dynamicStateCount = 2u;
 		dynamicState.pDynamicStates = dynamicStates;
 
 		// No VkRenderPass/VkFramebuffer, this pipeline is built against the

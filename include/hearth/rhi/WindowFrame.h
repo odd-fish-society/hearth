@@ -9,6 +9,10 @@ namespace hearth::rhi {
 	// of the same frame, and is written again two frames later, once that
 	// record is done.
 	inline constexpr uint32_t kFramesInFlight = 2;
+	// The windows a device presents to at once, and so its frame slots: a
+	// window's frame N lives at slot WindowSlotBase + N.
+	inline constexpr uint32_t kMaxWindows = 4;
+	inline constexpr uint32_t kTotalFrameSlots = kFramesInFlight * kMaxWindows;
 
 	// A registered framebuffer target's default owner: the main window,
 	// resolved through WindowFrame::IsMain at publish and at record (no

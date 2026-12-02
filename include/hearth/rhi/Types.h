@@ -15,14 +15,19 @@ namespace hearth::rhi {
 	{
 		uint32_t Index = ~0u;
 		uint32_t Generation = 0;
+
+	protected:
+		// Each handle type compares with its own kind only (its operator==).
+		bool SameAs(const Handle& other) const { return Index == other.Index && Generation == other.Generation; }
 	};
 
 	// Distinct types, not aliases: a BufferHandle must not be passable
-	// where a TextureHandle is expected.
-	struct BufferHandle       : Handle {};
-	struct TextureHandle      : Handle {};
-	struct SamplerHandle      : Handle {};
-	struct ShaderHandle       : Handle {};
+	// where a TextureHandle is expected. Two handles of one type are equal
+	// when they name the same slot of the same generation.
+	struct BufferHandle       : Handle { bool operator==(const BufferHandle& other) const { return SameAs(other); } };
+	struct TextureHandle      : Handle { bool operator==(const TextureHandle& other) const { return SameAs(other); } };
+	struct SamplerHandle      : Handle { bool operator==(const SamplerHandle& other) const { return SameAs(other); } };
+	struct ShaderHandle       : Handle { bool operator==(const ShaderHandle& other) const { return SameAs(other); } };
 
 	// The identity of a shader's source, chosen by the program (its asset
 	// id, say): 128 bits, all zero for none. Pipelines built from the source
@@ -41,10 +46,10 @@ namespace hearth::rhi {
 		ShaderSourceId Source;
 		uint64_t VariantKey = 0;
 	};
-	struct PipelineHandle     : Handle {};
-	struct CommandListHandle  : Handle {};
-	struct SwapchainHandle    : Handle {};
-	struct QueueHandle        : Handle {};
+	struct PipelineHandle     : Handle { bool operator==(const PipelineHandle& other) const { return SameAs(other); } };
+	struct CommandListHandle  : Handle { bool operator==(const CommandListHandle& other) const { return SameAs(other); } };
+	struct SwapchainHandle    : Handle { bool operator==(const SwapchainHandle& other) const { return SameAs(other); } };
+	struct QueueHandle        : Handle { bool operator==(const QueueHandle& other) const { return SameAs(other); } };
 
 	inline bool IsValid(const Handle& handle) { return handle.Index != ~0u; }
 

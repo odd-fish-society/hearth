@@ -46,6 +46,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <unordered_map>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -198,10 +199,15 @@ namespace hearth::rhi::webgpu {
 		// done (any thread).
 		uint64_t LastSubmittedValue() const;
 		uint64_t CompletedValue() const;
-		bool IsDeviceThread() const { return std::this_thread::get_id() == m_Thread; }
+		bool IsDeviceThread() const override { return std::this_thread::get_id() == m_Thread; }
+		uint64_t GetCompletedSubmitValue() override { return CompletedValue(); }
+		const void* GetBufferMappedData(BufferHandle) override { return nullptr; }
 
 		WGPUInstance GetInstance() const { return m_Instance; }
 		WGPUAdapter GetAdapter() const { return m_Adapter; }
+		// The adapter as the browser describes it ("nvidia ampere (a discrete
+		// GPU)"; empty when the browser gave no information).
+		const std::string& AdapterDescription() const { return m_AdapterDescription; }
 		WGPUDevice GetDevice() const { return m_Device; }
 		WGPUQueue GetWgpuQueue() const { return m_Queue; }
 		// The surface on the canvas RequestDevice named (null without one).
@@ -318,6 +324,7 @@ namespace hearth::rhi::webgpu {
 			WGPUBuffer Buffer = nullptr;
 			uint64_t Size = 0;
 			bool Storage = false; // made with BufferUsage::Storage
+			bool Readback = false; // made with BufferUsage::Readback: mappable, read in place
 			bool Retiring = false;
 			// An index buffer's CPU copy and the edge list built from it for
 			// line-fill pipelines (rebuilt when the copy has changed).
@@ -409,6 +416,8 @@ namespace hearth::rhi::webgpu {
 
 		void AssertDeviceThread(const char* what) const;
 		void FreeRetired();
+		void ApplyPendingBufferWrites();
+		void WriteBuffer(BufferHandle handle, const void* data, uint64_t size, uint64_t offset);
 		uint32_t AllocateBindlessIndex();
 		void WriteTextureLevels(WGPUTexture texture, Format format, uint32_t width, uint32_t height,
 			const std::vector<std::vector<uint8_t>>& levels);
@@ -421,6 +430,15 @@ namespace hearth::rhi::webgpu {
 		// subresource): a draw writing the source's depth into the
 		// destination's rectangle, layer by layer.
 		void ReplayDepthCopy(WGPUCommandEncoder encoder, const TextureEntry& src, const TextureEntry& dst, const TextureCopy& copy);
+		// Clears the begun pass's attachments inside its render area (a pass
+		// clears whole attachments, so a partial one loads and draws its
+		// clear): the colours `clearColour` marks, the depth when
+		// `clearDepth`.
+		void ReplayAreaClear(Replay& r, const cmd::BeginRendering& begin, const bool* clearColour, bool clearDepth);
+		// The area clear's pipelines, by their attachments' formats and what
+		// each writes.
+		std::unordered_map<std::string, WGPURenderPipeline> m_AreaClearPipelines;
+		WGPUBindGroupLayout m_AreaClearLayout = nullptr;
 		// A line pipeline's index buffer: the edges of `entry`'s triangles
 		// (two indices an edge, six a triangle), and of sequential triangles
 		// for a non-indexed draw of `vertices` vertices.
@@ -450,6 +468,7 @@ namespace hearth::rhi::webgpu {
 
 		WGPUInstance m_Instance = nullptr;
 		WGPUAdapter m_Adapter = nullptr;
+		std::string m_AdapterDescription;
 		WGPUDevice m_Device = nullptr;
 		WGPUQueue m_Queue = nullptr;
 		WGPUSurface m_Surface = nullptr;
@@ -481,6 +500,16 @@ namespace hearth::rhi::webgpu {
 		Table<PipelineEntry> m_Pipelines;
 		// Lists may be looked up from any thread.
 		mutable std::mutex m_ListsMutex;
+		// SetBufferData calls made off the device's thread, applied (in call
+		// order) by the device thread's next SetBufferData or Submit.
+		struct PendingBufferWrite
+		{
+			BufferHandle Handle;
+			uint64_t Offset = 0;
+			std::vector<uint8_t> Bytes;
+		};
+		std::mutex m_PendingWritesMutex;
+		std::vector<PendingBufferWrite> m_PendingWrites;
 		Table<std::unique_ptr<WebGpuCommandList>> m_Lists;
 		// Refused reads waiting for the next Poll.
 		std::vector<std::function<void()>> m_RefusedReads;

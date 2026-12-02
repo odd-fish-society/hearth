@@ -281,8 +281,9 @@ while (running)
 
 `hearth::App` (`hearth/App.h`, `hearth::app`) is all of the above for a
 program that is not an engine: the platform, the main window, a thread
-pool, the device, the main window's presenter and the frame loop, plus the
-command-line flags such programs share.
+pool, the device (Vulkan natively, WebGPU in a browser), the main window's
+presenter and the frame loop, plus the command-line flags such programs
+share.
 
 ```cpp
 #include "hearth/App.h"
@@ -303,10 +304,30 @@ int main(int argc, char** argv)
   `AppDesc::Args` for the program.
 - **Offscreen** there is no window and no display server: the platform is
   the null one and the frames draw into the presenter's offscreen image.
-- **The capture:** `--capture-ui` (offscreen) writes the PNG at the first
-  frame past `--min-frames` (and the program's `SetCaptureReady`), with a
-  sidecar `<png>.json` holding the BLAKE3 of its pixels; the run exits 0.
-  A frame limit reached first exits 3, a flag it cannot read 2.
+- **The capture:** `--capture-ui` (offscreen) writes the PNG of the first
+  frame past `--min-frames` (and the program's `SetCaptureReady`), read
+  back through `Presenter::ReadTargetAsync`, with a sidecar `<png>.json`
+  holding the BLAKE3 of its pixels; the run exits 0. A frame limit reached
+  first exits 3, a flag it cannot read 2.
+- **In a browser:** the device arrives from the browser's event loop, so a
+  program starts through `App::Main`, which makes the program once the
+  device is there and lets the browser drive the frames:
+
+  ```cpp
+  int main(int argc, char** argv)
+  {
+      return hearth::App::Main(hearth::App::ParseArgs(argc, argv, { .Title = "Hello" }),
+          [](hearth::App& app) { return std::make_unique<MyProgram>(app); }); // a hearth::App::Program
+  }
+  ```
+
+  Natively Main runs to the end and returns the exit code. In a browser
+  the capture goes to the page (`globalThis.hearthCapture`: the size, the
+  frame, the BLAKE3 and a PNG data URL) and the exit code to
+  `globalThis.hearthExit`; the page starts `App::kWebWorkers` threads before
+  main (`-sPTHREAD_POOL_SIZE`) and keeps the runtime until the run ends
+  (`-sEXIT_RUNTIME=1`). Torn-out windows (`CreateWindowPresenter`) are
+  native only.
 
 ## Building
 
@@ -337,7 +358,7 @@ both), and `--feature werror=1` adds `-Wpedantic` and makes warnings errors,
 as CI builds. `--dependency <name>=<dir>` builds against a local checkout.
 The `hearth` plugin's modules are `hearth/core`, `hearth/platform`,
 `hearth/rhi`, `hearth/app` (declared with `--feature hearth_app=1`, since
-it needs stb) and `hearth/default_host`; `--feature headless=1` leaves out
+it needs stb natively) and `hearth/default_host`; `--feature headless=1` leaves out
 the platform and the GPU layer, for a program without windows. A Kiln
 workspace (Kiln 0.5.1 or later) includes Hearth's with
 `workspaces = { { path = "libs/hearth" } }`; a plugin it already has for one

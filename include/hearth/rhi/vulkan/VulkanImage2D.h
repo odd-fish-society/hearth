@@ -68,6 +68,12 @@ namespace hearth::rhi {
 		VulkanImage2D(const VulkanImage2D&) = delete;
 		VulkanImage2D& operator=(const VulkanImage2D&) = delete;
 
+		// Queues the image, its views and their bindless entries on the
+		// retire queue now; the handles stay readable (a record of a frame
+		// in flight resolves them) until the queue frees them, and the
+		// destructor queues nothing more.
+		void QueueDestruction();
+
 		uint32_t GetWidth() const { return m_Width; }
 		uint32_t GetHeight() const { return m_Height; }
 
@@ -145,6 +151,7 @@ namespace hearth::rhi {
 		uint32_t m_BindlessIndex = 0;
 		uint32_t m_BindlessIndexSrgb = 0;
 		bool m_Srgb = false;
+		bool m_DestructionQueued = false;
 
 		VkImage m_Image = VK_NULL_HANDLE;
 		VmaAllocation m_Allocation = VK_NULL_HANDLE;

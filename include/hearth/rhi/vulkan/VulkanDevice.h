@@ -42,8 +42,8 @@ namespace hearth::rhi {
 		// per-frame-in-flight array in the backend is sized against is
 		// TotalFrameSlots; a window's frame N lives at slot*FramesInFlight+N.
 		// The slot count is fixed (MaxWindowSlots windows at once).
-		static constexpr uint32_t MaxWindowSlots = 4;
-		static constexpr uint32_t TotalFrameSlots = FramesInFlight * MaxWindowSlots;
+		static constexpr uint32_t MaxWindowSlots = kMaxWindows;
+		static constexpr uint32_t TotalFrameSlots = kTotalFrameSlots;
 
 		// The per-(frame, thread) command-pool table's thread count.
 		// Hardware concurrency, capped at 16, fixed at Init.

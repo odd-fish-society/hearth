@@ -12,13 +12,16 @@ namespace hearth::rhi {
 	class VulkanBuffer
 	{
 	public:
-		// hostVisible = true keeps the buffer in host visible, persistently
-		// mapped memory, cheap to write to from the CPU every frame but slower
-		// for the GPU to read (a per-frame vertex batch, say).
-		// hostVisible = false puts the
-		// buffer in fast device local memory, which has to be written through a
-		// staging buffer (see UploadViaStaging) rather than mapped directly.
-		void Init(VulkanDevice& device, VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible, const std::string& debugName);
+		// Where the buffer lives. HostWrite keeps it in host visible,
+		// persistently mapped memory, cheap to write to from the CPU every
+		// frame but slower for the GPU to read (a per-frame vertex batch,
+		// say). HostRead is persistently mapped memory the CPU reads at
+		// random (cached where the device has it): a readback destination.
+		// Device puts it in fast device local memory, which has to be
+		// written through a staging buffer (see UploadViaStaging) rather
+		// than mapped directly.
+		enum class Memory : uint8_t { Device, HostWrite, HostRead };
+		void Init(VulkanDevice& device, VkDeviceSize size, VkBufferUsageFlags usage, Memory memory, const std::string& debugName);
 		void Shutdown();
 
 		// Only valid on a host visible buffer, writes straight into the
@@ -44,6 +47,8 @@ namespace hearth::rhi {
 		// The host-visible staging's persistently-mapped pointer (a
 		// readback's memcpy source).
 		void* GetMappedData() const { return m_MappedData; }
+		// Made as a readback destination (Memory::HostRead).
+		bool IsReadback() const { return m_Readback; }
 
 		// The buffer's slot in the bindless storage-buffer binding (1).
 		// ~0u = none (the DestroyBuffer path passes it to the retire
@@ -59,6 +64,7 @@ namespace hearth::rhi {
 		void* m_MappedData = nullptr;
 		VkBufferUsageFlags m_Usage = 0;
 		uint32_t m_BindlessIndex = ~0u;
+		bool m_Readback = false;
 	};
 
 }

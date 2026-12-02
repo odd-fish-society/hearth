@@ -372,10 +372,10 @@ namespace hearth::rhi {
 
 	void WindowPresenter::EnsureDepthHandle()
 	{
-		// The depth's barrier-only graph handle. The swapchain recreates the
-		// image underneath; the handle re-adopts when the depth's generation
-		// moves (which also covers a recreate at the same extent - a stale
-		// handle's barrier on a destroyed image crashed).
+		// The depth's graph handle (a barrier target and an attachment). The
+		// swapchain recreates the image underneath; the handle re-adopts when
+		// the depth's generation moves (which also covers a recreate at the
+		// same extent - a stale handle's barrier on a destroyed image crashed).
 		if (IsValid(m_DepthHandle) && m_AdoptedDepthGeneration == m_Swapchain.GetDepthGeneration())
 			return;
 		if (IsValid(m_DepthHandle))
@@ -386,7 +386,9 @@ namespace hearth::rhi {
 			WaitForSubmitIdle();
 			m_RhiDevice.DestroyTexture(m_DepthHandle);
 		}
-		m_DepthHandle = m_RhiDevice.AdoptExternalImage((void*)m_Swapchain.GetDepthImage());
+		// With the depth's bindless slot: the lighting passes sample it.
+		m_DepthHandle = m_RhiDevice.AdoptImageView(m_Swapchain.GetDepthImage(), m_Swapchain.GetDepthImageView(),
+			m_Swapchain.GetExtent().width, m_Swapchain.GetExtent().height, true, m_Swapchain.GetDepthBindlessIndex());
 		m_DepthLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL; // the creation-time transition
 		m_AdoptedDepthGeneration = m_Swapchain.GetDepthGeneration();
 	}

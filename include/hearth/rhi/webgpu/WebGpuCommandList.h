@@ -27,6 +27,9 @@ namespace hearth::rhi::webgpu {
 			bool DepthReadOnly = false;
 			bool ClearDepth = true;
 			float DepthClearValue = 1.0f;
+			bool StoreColor[AttachmentDesc::kMaxColorAttachments] = {};
+			bool StoreDepth = true;
+			uint32_t AreaX = 0, AreaY = 0, AreaWidth = 0, AreaHeight = 0;
 		};
 		struct EndRendering {};
 		struct SetViewport { float X, Y, Width, Height, MinDepth, MaxDepth; };
@@ -41,7 +44,7 @@ namespace hearth::rhi::webgpu {
 		struct Dispatch { uint32_t X, Y, Z; };
 		struct CopyBufferToBuffer { BufferHandle Src, Dst; uint64_t SrcOffset, DstOffset, Size; };
 		struct CopyBufferToTexture { BufferHandle Src; TextureHandle Dst; uint32_t Width, Height; };
-		struct CopyTextureToBuffer { TextureHandle Src; BufferHandle Dst; uint32_t Width, Height; };
+		struct CopyTextureToBuffer { TextureHandle Src; BufferHandle Dst; uint32_t Width, Height, RowPitch; };
 		struct CopyTexture { TextureHandle Src, Dst; TextureCopy Copy; };
 		// A label's name is bytes [NameOffset, NameOffset + NameSize) of the
 		// list's byte arena.
@@ -88,7 +91,6 @@ namespace hearth::rhi::webgpu {
 		void SetViewport(float x, float y, float width, float height, float minDepth, float maxDepth) override;
 		void SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
 		// WebGPU's depth bias is the pipeline's alone: logged once, ignored.
-		void SetDepthBias(float constantFactor, float clamp, float slopeFactor) override;
 
 		// WebGPU tracks every resource's usage itself: nothing to record.
 		void Barrier(std::span<const BarrierDesc> barriers) override;
@@ -118,7 +120,7 @@ namespace hearth::rhi::webgpu {
 		// an error when it replays.
 		void CopyBufferToBuffer(BufferHandle src, BufferHandle dst, uint64_t srcOffset, uint64_t dstOffset, uint64_t size) override;
 		void CopyBufferToTexture(BufferHandle src, TextureHandle dst, uint32_t width, uint32_t height) override;
-		void CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height) override;
+		void CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch) override;
 		// A depth copy of less than a whole subresource replays as a draw
 		// (WebGPU copies depth whole only).
 		void CopyTexture(TextureHandle src, TextureHandle dst, const TextureCopy& copy) override;

@@ -4,13 +4,22 @@
 #include "hearth/Log.h"
 #include "hearth/Version.h"
 #include "hearth/platform/Window.h"
+#include "hearth/rhi/DeviceRequest.h"
+#if defined(HEARTH_PLATFORM_WEB)
+#include "hearth/rhi/webgpu/WebGpuDevice.h"
+#include "hearth/rhi/webgpu/WebGpuPresenter.h"
+#else
 #include "hearth/rhi/vulkan/VulkanRhiDevice.h"
 #include "hearth/rhi/vulkan/WindowPresenter.h"
+#endif
 
 #include "loom/loom.h"
 
 #include <blake3.h>
 
+#if defined(HEARTH_PLATFORM_WEB)
+#include <emscripten/emscripten.h>
+#else
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #if defined(__GNUC__)
@@ -21,6 +30,7 @@
 #include <stb_image_write.h>
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
+#endif
 #endif
 
 #include <algorithm>
@@ -55,6 +65,7 @@ namespace hearth {
 			return true;
 		}
 
+#if !defined(HEARTH_PLATFORM_WEB)
 		std::string JsonString(std::string_view text)
 		{
 			std::string out = "\"";
@@ -79,8 +90,50 @@ namespace hearth {
 			}
 			return out + "\"";
 		}
+#endif
+
+		std::string Blake3Hex(const std::vector<uint8_t>& bytes)
+		{
+			blake3_hasher hasher;
+			blake3_hasher_init(&hasher);
+			blake3_hasher_update(&hasher, bytes.data(), bytes.size());
+			uint8_t hash[BLAKE3_OUT_LEN];
+			blake3_hasher_finalize(&hasher, hash, BLAKE3_OUT_LEN);
+			std::string hex;
+			for (const uint8_t byte : hash)
+			{
+				char pair[3];
+				std::snprintf(pair, sizeof(pair), "%02x", byte);
+				hex += pair;
+			}
+			return hex;
+		}
 
 	} // namespace
+
+#if defined(HEARTH_PLATFORM_WEB)
+	// The capture for the page: the pixels go through a canvas into a PNG
+	// data URL. A pointer reaches JS as a BigInt in wasm64; the slice copies
+	// the pixels out of the shared heap (an ImageData cannot view it).
+	EM_JS(void, hearth_report_capture, (int ok, const uint8_t* pixels, int width, int height, double frames, const char* blake3), {
+		if (!ok) {
+			globalThis.hearthCapture = { ok: false };
+			return;
+		}
+		var start = Number(pixels);
+		var bytes = new Uint8ClampedArray(HEAPU8.slice(start, start + width * height * 4));
+		var canvas = document.createElement('canvas');
+		canvas.width = width;
+		canvas.height = height;
+		canvas.getContext('2d').putImageData(new ImageData(bytes, width, height), 0, 0);
+		globalThis.hearthCapture = { ok: true, width: width, height: height, frames: frames, blake3: UTF8ToString(Number(blake3)),
+			png: canvas.toDataURL('image/png') };
+	});
+
+	EM_JS(void, hearth_report_exit, (int code), {
+		globalThis.hearthExit = code;
+	});
+#endif
 
 	const char* DisplayModeName(DisplayMode mode)
 	{
@@ -185,6 +238,9 @@ namespace hearth {
 		const bool offscreen = IsOffscreen();
 		platform::PlatformDesc platformDesc;
 		platformDesc.Requested = offscreen ? platform::Backend::Null : m_Desc.PlatformBackend;
+#if defined(HEARTH_PLATFORM_WEB)
+		platformDesc.Requested = platform::Backend::Web;
+#endif
 		m_Platform = platform::Platform::Create(platformDesc);
 		if (!offscreen)
 		{
@@ -205,40 +261,171 @@ namespace hearth {
 		{
 			loom::PoolConfig poolConfig;
 			poolConfig.workerCount = m_Desc.Workers;
+#if defined(HEARTH_PLATFORM_WEB)
+			if (poolConfig.workerCount < 0)
+				poolConfig.workerCount = kWebWorkers;
+#endif
 			m_Pool = std::make_unique<loom::Pool>(poolConfig);
 		}
-
-		m_Device = std::make_unique<rhi::VulkanRhiDevice>();
-		m_Device->SetPipelineCacheFile("");
-		m_Device->EnsureDevice(m_Window.get());
-
-		rhi::WindowPresenterDesc presenterDesc;
-		presenterDesc.Window = m_Window.get();
-		presenterDesc.IsMainWindow = true;
-		presenterDesc.OffscreenWidth = m_Desc.RenderTargetWidth ? m_Desc.RenderTargetWidth : m_Desc.Width;
-		presenterDesc.OffscreenHeight = m_Desc.RenderTargetHeight ? m_Desc.RenderTargetHeight : m_Desc.Height;
-		presenterDesc.OffscreenImage = offscreen;
-		presenterDesc.Owner = this;
-		m_Presenter = std::make_unique<rhi::WindowPresenter>(*m_Device, presenterDesc);
-		m_Presenter->SetVsync(m_Desc.Vsync);
 
 		m_Capturing = !m_Desc.CaptureUiPath.empty();
 		m_Loop.SetFixedDelta(m_Desc.FixedDelta);
 		RegisterLoopClients();
+
+		rhi::DeviceRequest request;
+		request.Window = m_Window.get();
+#if defined(HEARTH_PLATFORM_WEB)
+		if (m_Window)
+			request.Canvas = m_Window->CanvasSelector();
+#endif
+		// Natively the device (and with it the presenter) is here when this
+		// returns; on the web it arrives from the browser's event loop.
+		rhi::RequestDevice(request, [this](std::unique_ptr<rhi::Device> device) { OnDevice(std::move(device)); });
+	}
+
+	void App::OnDevice(std::unique_ptr<rhi::Device> device)
+	{
+		if (!device)
+		{
+			HEARTH_LOG_ERROR(LogApp, "{}: no GPU device", m_Desc.Title);
+#if defined(HEARTH_PLATFORM_WEB)
+			// Main's program never starts: the run ends here.
+			if (m_Start)
+			{
+				hearth_report_exit(kExitNoDevice);
+				delete this;
+				emscripten_force_exit(kExitNoDevice);
+			}
+#endif
+			return;
+		}
+		m_Device = std::move(device);
+		const uint32_t offscreenWidth = m_Desc.RenderTargetWidth ? m_Desc.RenderTargetWidth : m_Desc.Width;
+		const uint32_t offscreenHeight = m_Desc.RenderTargetHeight ? m_Desc.RenderTargetHeight : m_Desc.Height;
+#if defined(HEARTH_PLATFORM_WEB)
+		rhi::webgpu::WebGpuPresenterDesc presenterDesc;
+		presenterDesc.Offscreen = IsOffscreen();
+		presenterDesc.OffscreenWidth = offscreenWidth;
+		presenterDesc.OffscreenHeight = offscreenHeight;
+		presenterDesc.Window = m_Window.get();
+		presenterDesc.Owner = this;
+		m_Presenter = std::make_unique<rhi::webgpu::WebGpuPresenter>(static_cast<rhi::webgpu::WebGpuDevice&>(*m_Device), presenterDesc);
+#else
+		auto& vulkan = static_cast<rhi::VulkanRhiDevice&>(*m_Device);
+		rhi::WindowPresenterDesc presenterDesc;
+		presenterDesc.Window = m_Window.get();
+		presenterDesc.IsMainWindow = true;
+		presenterDesc.OffscreenWidth = offscreenWidth;
+		presenterDesc.OffscreenHeight = offscreenHeight;
+		presenterDesc.OffscreenImage = IsOffscreen();
+		presenterDesc.Owner = this;
+		auto presenter = std::make_unique<rhi::WindowPresenter>(vulkan, presenterDesc);
+		presenter->SetVsync(m_Desc.Vsync);
+		m_Presenter = std::move(presenter);
+#endif
+		ApplyClients();
+
+#if defined(HEARTH_PLATFORM_WEB)
+		if (m_Start)
+		{
+			if (!CheckRunnable())
+			{
+				hearth_report_exit(m_ExitCode);
+				const int code = m_ExitCode;
+				delete this;
+				emscripten_force_exit(code);
+				return;
+			}
+			m_Program = m_Start(*this);
+			HEARTH_LOG_INFO(LogApp, "{}: {} {}x{}", m_Desc.Title, DisplayModeName(m_Desc.Display), FrameSize().first, FrameSize().second);
+			emscripten_set_main_loop_arg(&App::BrowserFrame, this, 0, false);
+		}
+#endif
 	}
 
 	App::~App()
 	{
 		// The last frames finish, then everything that holds device objects
 		// goes before the device.
-		m_Presenter->Stop();
+		if (m_Presenter)
+			m_Presenter->Stop();
 		m_Presenter.reset();
-		m_Device->WaitIdle();
-		m_Device->ShutdownDevice();
+		if (m_Device)
+		{
+			m_Device->WaitIdle();
+#if !defined(HEARTH_PLATFORM_WEB)
+			static_cast<rhi::VulkanRhiDevice&>(*m_Device).ShutdownDevice();
+#endif
+		}
 		m_Device.reset();
 		m_Pool.reset();
 		m_Window.reset();
 		m_Platform.reset();
+	}
+
+	int App::Main(AppDesc desc, StartFn start)
+	{
+#if defined(HEARTH_PLATFORM_WEB)
+		// The App lives as long as its frames: the last one deletes it.
+		App* app = new App(std::move(desc));
+		app->m_Start = std::move(start);
+		return 0;
+#else
+		App app(std::move(desc));
+		if (!app.HasDevice())
+			return kExitNoDevice;
+		if (!app.CheckRunnable())
+			return app.GetExitCode();
+		std::unique_ptr<Program> program = start(app);
+		const int code = app.Run();
+		program.reset();
+		return code;
+#endif
+	}
+
+#if defined(HEARTH_PLATFORM_WEB)
+	void App::BrowserFrame(void* userData)
+	{
+		App* app = static_cast<App*>(userData);
+		if (app->m_Loop.RunFrame())
+			return;
+		emscripten_cancel_main_loop();
+		const int code = app->m_ExitCode;
+		HEARTH_LOG_INFO(LogApp, "{}: the run ended ({})", app->m_Desc.Title, code);
+		app->m_Program.reset();
+		delete app;
+		hearth_report_exit(code);
+		emscripten_force_exit(code);
+	}
+#endif
+
+	std::unique_ptr<rhi::Presenter> App::CreateWindowPresenter(platform::Window& window, void* owner)
+	{
+#if defined(HEARTH_PLATFORM_WEB)
+		(void)window;
+		(void)owner;
+		return nullptr;
+#else
+		rhi::WindowPresenterDesc desc;
+		desc.Window = &window;
+		desc.Owner = owner;
+		auto presenter = std::make_unique<rhi::WindowPresenter>(static_cast<rhi::VulkanRhiDevice&>(*m_Device), desc);
+		presenter->SetVsync(m_Desc.Vsync);
+		return presenter;
+#endif
+	}
+
+	void App::WaitForAllRecordIdle()
+	{
+#if defined(HEARTH_PLATFORM_WEB)
+		// The canvas's frame is whole when Present returns: nothing records
+		// between frames.
+		if (m_Presenter)
+			m_Presenter->WaitForRecordIdle();
+#else
+		if (m_Device)
+			rhi::WindowPresenter::WaitForAllRecordIdle(*static_cast<rhi::VulkanRhiDevice&>(*m_Device).GetVulkan());
+#endif
 	}
 
 	std::pair<uint32_t, uint32_t> App::FrameSize() const
@@ -279,14 +466,16 @@ namespace hearth {
 	{
 		HEARTH_ASSERT(!m_Loop.InFrame(), "a frame client is removed between frames");
 		// No record may still be calling it.
-		m_Presenter->WaitForSubmitIdle();
+		if (m_Presenter)
+			m_Presenter->WaitForSubmitIdle();
 		std::erase(m_FrameClients, &client);
 		ApplyClients();
 	}
 
 	void App::ApplyClients()
 	{
-		m_Presenter->SetClients(m_FrameClients);
+		if (m_Presenter)
+			m_Presenter->SetClients(m_FrameClients);
 	}
 
 	void App::Close()
@@ -308,8 +497,11 @@ namespace hearth {
 			m_Events.insert(m_Events.end(), std::make_move_iterator(events.begin()), std::make_move_iterator(events.end()));
 		}, { .RunsPaused = true });
 		m_Loop.Add(Phase::Events, 100, "events.dispatch", [this](const Frame&) { DispatchEvents(); }, { .RunsPaused = true });
+		// Before the present: the capture reads the frame this present makes.
+		m_Loop.Add(Phase::Present, 50, "app.capture", [this](const Frame& frame) { Capture(frame); });
 		m_Loop.Add(Phase::Present, 100, "window.present", [this](const Frame&) { m_Presenter->Present(); }, { .RunsPaused = true });
-		m_Loop.Add(Phase::EndFrame, 100, "app.capture", [this](const Frame& frame) { Capture(frame); });
+		// The device's arrived readbacks reach their callbacks (a capture's).
+		m_Loop.Add(Phase::EndFrame, 100, "rhi.poll", [this](const Frame&) { m_Device->Poll(); }, { .RunsPaused = true });
 		m_Loop.Add(Phase::EndFrame, 200, "app.stop", [this](const Frame& frame) {
 			if (m_Desc.FrameLimit == 0 || frame.Index < m_Desc.FrameLimit || m_Loop.IsStopping())
 				return;
@@ -347,38 +539,41 @@ namespace hearth {
 
 	void App::Capture(const Frame& frame)
 	{
-		if (!m_Capturing || m_Loop.IsStopping())
+		if (!m_Capturing || m_CaptureReading || m_Loop.IsStopping())
 			return;
 		if (frame.Index < std::max<uint64_t>(m_Desc.MinFrames, 2) || (m_CaptureReady && !m_CaptureReady()))
 			return;
-		std::vector<uint8_t> rgba;
-		if (!m_Presenter->ReadOffscreenImage(rgba))
-		{
-			HEARTH_LOG_ERROR(LogApp, "render-target: the offscreen image could not be read back");
-			Close(kExitNotSettled);
-			return;
-		}
-		m_Capturing = false;
-		const auto [width, height] = FrameSize();
+		// The read is of this frame's target, as its present leaves it.
+		m_CaptureReading = true;
+		const uint64_t frames = frame.Index;
+		m_Presenter->ReadTargetAsync([this, frames](bool ok, std::vector<uint8_t> rgba, uint32_t width, uint32_t height) {
+			if (!ok)
+			{
+				HEARTH_LOG_ERROR(LogApp, "render-target: the offscreen image could not be read back");
+#if defined(HEARTH_PLATFORM_WEB)
+				hearth_report_capture(0, nullptr, 0, 0, 0.0, "");
+#endif
+				Close(kExitNotSettled);
+				return;
+			}
+			m_Capturing = false;
+			WriteCapture(std::move(rgba), width, height, frames);
+		});
+	}
+
+	void App::WriteCapture(std::vector<uint8_t> rgba, uint32_t width, uint32_t height, uint64_t frames)
+	{
+		const std::string hex = Blake3Hex(rgba);
 		const std::string& path = m_Desc.CaptureUiPath;
+#if defined(HEARTH_PLATFORM_WEB)
+		hearth_report_capture(1, rgba.data(), (int)width, (int)height, (double)frames, hex.c_str());
+		HEARTH_LOG_INFO(LogApp, "render-target: captured '{}' for the page ({} frames, {})", path, frames, hex);
+#else
 		if (!stbi_write_png(path.c_str(), (int)width, (int)height, 4, rgba.data(), (int)width * 4))
 		{
 			HEARTH_LOG_ERROR(LogApp, "render-target: '{}' could not be written", path);
 			Close(kExitBadArguments);
 			return;
-		}
-
-		blake3_hasher hasher;
-		blake3_hasher_init(&hasher);
-		blake3_hasher_update(&hasher, rgba.data(), rgba.size());
-		uint8_t hash[BLAKE3_OUT_LEN];
-		blake3_hasher_finalize(&hasher, hash, BLAKE3_OUT_LEN);
-		std::string hex;
-		for (const uint8_t byte : hash)
-		{
-			char pair[3];
-			std::snprintf(pair, sizeof(pair), "%02x", byte);
-			hex += pair;
 		}
 		std::ofstream sidecar(path + ".json");
 		sidecar << "{\n"
@@ -387,26 +582,36 @@ namespace hearth {
 				<< "  \"blake3\": \"" << hex << "\",\n"
 				<< "  \"width\": " << width << ",\n"
 				<< "  \"height\": " << height << ",\n"
-				<< "  \"frames\": " << frame.Index << ",\n"
+				<< "  \"frames\": " << frames << ",\n"
 				<< "  \"displayMode\": \"" << DisplayModeName(m_Desc.Display) << "\",\n"
 				<< "  \"hearth\": \"" << HEARTH_VERSION_STRING << "\"\n"
 				<< "}\n";
-		HEARTH_LOG_INFO(LogApp, "render-target: wrote '{}' ({} frames)", path, frame.Index);
+		HEARTH_LOG_INFO(LogApp, "render-target: wrote '{}' ({} frames)", path, frames);
+#endif
 		Close(kExitCaptured);
 	}
 
-	int App::Run()
+	bool App::CheckRunnable()
 	{
 		if (!m_Desc.ArgError.empty())
 		{
 			HEARTH_LOG_ERROR(LogApp, "{}", m_Desc.ArgError);
-			return kExitBadArguments;
+			m_ExitCode = kExitBadArguments;
+			return false;
 		}
 		if (m_Capturing && !IsOffscreen())
 		{
 			HEARTH_LOG_ERROR(LogApp, "--capture-ui needs --display-mode offscreen");
-			return kExitBadArguments;
+			m_ExitCode = kExitBadArguments;
+			return false;
 		}
+		return true;
+	}
+
+	int App::Run()
+	{
+		if (!CheckRunnable())
+			return m_ExitCode;
 		HEARTH_LOG_INFO(LogApp, "{}: {} {}x{}", m_Desc.Title, DisplayModeName(m_Desc.Display), FrameSize().first, FrameSize().second);
 		m_Loop.Run();
 		return m_ExitCode;

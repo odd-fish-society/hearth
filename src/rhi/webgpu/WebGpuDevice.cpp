@@ -123,6 +123,7 @@ namespace hearth::rhi::webgpu {
 			case Format::R32G32_SFLOAT: return 8;
 			case Format::R32G32B32_SFLOAT: return 12;
 			case Format::R32G32B32A32_SFLOAT: return 16;
+			case Format::R32_UINT:
 			case Format::Undefined: return 0;
 			}
 			return 0;
@@ -133,6 +134,7 @@ namespace hearth::rhi::webgpu {
 			switch (format)
 			{
 			case Format::R32_SFLOAT: return WGPUVertexFormat_Float32;
+			case Format::R32_UINT: return WGPUVertexFormat_Uint32;
 			case Format::R32G32_SFLOAT: return WGPUVertexFormat_Float32x2;
 			case Format::R32G32B32_SFLOAT: return WGPUVertexFormat_Float32x3;
 			case Format::R32G32B32A32_SFLOAT: return WGPUVertexFormat_Float32x4;
@@ -429,6 +431,10 @@ namespace hearth::rhi::webgpu {
 				: info.adapterType == WGPUAdapterType_IntegratedGPU			? "an integrated GPU"
 				: info.adapterType == WGPUAdapterType_CPU					? "a CPU"
 																				: "an unknown kind";
+			m_AdapterDescription = std::string(View(info.vendor)) + " " + std::string(View(info.architecture));
+			if (info.device.length > 0)
+				m_AdapterDescription += " " + std::string(View(info.device));
+			m_AdapterDescription += std::string(" (") + type + ")";
 			HEARTH_LOG_INFO(LogWebGpu, "WebGPU adapter: vendor '{}', architecture '{}', device '{}' ({})", View(info.vendor), View(info.architecture),
 				View(info.device), type);
 			wgpuAdapterInfoFreeMembers(info);
@@ -521,6 +527,10 @@ namespace hearth::rhi::webgpu {
 			wgpuRenderPipelineRelease(m_DepthCopyPipeline);
 		if (m_DepthCopyLayout)
 			wgpuBindGroupLayoutRelease(m_DepthCopyLayout);
+		for (auto& [key, pipeline] : m_AreaClearPipelines)
+			wgpuRenderPipelineRelease(pipeline);
+		if (m_AreaClearLayout)
+			wgpuBindGroupLayoutRelease(m_AreaClearLayout);
 		wgpuBindGroupRelease(m_EmptyGroup);
 		wgpuBindGroupLayoutRelease(m_EmptyLayout);
 		wgpuQueueRelease(m_Queue);
@@ -544,8 +554,13 @@ namespace hearth::rhi::webgpu {
 	{
 		AssertDeviceThread("CreateBuffer");
 		HEARTH_ASSERT(desc.Usage != BufferUsage::None, "a buffer needs a usage");
-		// Every buffer is written through the queue and may be copied from.
-		WGPUBufferUsage usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc;
+		// Every buffer is written through the queue and may be copied from,
+		// but a readback destination: a mappable buffer allows nothing else.
+		const bool readback = HasUsage(desc.Usage, BufferUsage::Readback);
+		HEARTH_ASSERT(!readback || desc.Usage == (BufferUsage::Readback | BufferUsage::TransferDst) || desc.Usage == BufferUsage::Readback,
+			"a Readback buffer is a copy destination only (WebGPU's mappable buffers allow nothing else)");
+		WGPUBufferUsage usage = readback ? WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst
+										 : WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc;
 		if (HasUsage(desc.Usage, BufferUsage::Vertex))
 			usage |= WGPUBufferUsage_Vertex;
 		if (HasUsage(desc.Usage, BufferUsage::Index))
@@ -560,6 +575,7 @@ namespace hearth::rhi::webgpu {
 		entry.Buffer = wgpuDeviceCreateBuffer(m_Device, &bufferDesc);
 		entry.Size = desc.Size;
 		entry.Storage = HasUsage(desc.Usage, BufferUsage::Storage);
+		entry.Readback = readback;
 		// A line pipeline draws an index buffer's edges, built from a copy.
 		if (HasUsage(desc.Usage, BufferUsage::Index))
 			entry.Shadow.resize((size_t)desc.Size, 0);
@@ -584,7 +600,36 @@ namespace hearth::rhi::webgpu {
 
 	void WebGpuDevice::SetBufferData(BufferHandle handle, const void* data, uint64_t size, uint64_t offset)
 	{
-		AssertDeviceThread("SetBufferData");
+		// Off the device's thread (a record worker) the bytes wait for the
+		// device thread's next submit: WebGPU's queue is the device thread's.
+		if (!IsDeviceThread())
+		{
+			PendingBufferWrite write;
+			write.Handle = handle;
+			write.Offset = offset;
+			write.Bytes.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+			std::lock_guard lock(m_PendingWritesMutex);
+			m_PendingWrites.push_back(std::move(write));
+			return;
+		}
+		// The queued writes were called first, so they land first.
+		ApplyPendingBufferWrites();
+		WriteBuffer(handle, data, size, offset);
+	}
+
+	void WebGpuDevice::ApplyPendingBufferWrites()
+	{
+		std::vector<PendingBufferWrite> writes;
+		{
+			std::lock_guard lock(m_PendingWritesMutex);
+			writes.swap(m_PendingWrites);
+		}
+		for (const PendingBufferWrite& write : writes)
+			WriteBuffer(write.Handle, write.Bytes.data(), write.Bytes.size(), write.Offset);
+	}
+
+	void WebGpuDevice::WriteBuffer(BufferHandle handle, const void* data, uint64_t size, uint64_t offset)
+	{
 		BufferEntry* entry = m_Buffers.Get(handle);
 		if (!entry || entry->Retiring)
 		{
@@ -1127,6 +1172,8 @@ namespace hearth::rhi::webgpu {
 		limits.SamplersPerStage = m_Limits.maxSamplersPerShaderStage;
 		limits.StorageBuffersPerStage = m_Limits.maxStorageBuffersPerShaderStage;
 		limits.PushConstantBytes = WebGpuCommandList::kMaxPushConstantBytes;
+		limits.CopyRowPitchAlignment = 256;
+		limits.LineFill = true;
 		return limits;
 	}
 
@@ -1349,20 +1396,6 @@ namespace hearth::rhi::webgpu {
 			return format == Format::D32_SFLOAT;
 		}
 
-		// The colour formats core WebGPU cannot filter.
-		bool IsUnfilterableFormat(Format format)
-		{
-			switch (format)
-			{
-			case Format::R32_SFLOAT:
-			case Format::R32G32_SFLOAT:
-			case Format::R32G32B32A32_SFLOAT:
-				return true;
-			default:
-				return false;
-			}
-		}
-
 		const char* KindName(ResourceKind kind)
 		{
 			switch (kind)
@@ -1378,12 +1411,6 @@ namespace hearth::rhi::webgpu {
 		}
 
 		bool IsBufferKind(ResourceKind kind) { return kind == ResourceKind::Buffer || kind == ResourceKind::BufferRW; }
-
-		// A slot's bindings in group 0.
-		uint32_t BindingCount(const ResourceSlot& slot)
-		{
-			return IsBufferKind(slot.Kind) ? 1u : slot.Kind == ResourceKind::TextureSet ? 2u * slot.Capacity : 2u;
-		}
 
 	} // namespace
 
@@ -1499,7 +1526,7 @@ namespace hearth::rhi::webgpu {
 				samplerOk = compare;
 				break;
 			default:
-				formatOk = !depth && !IsUnfilterableFormat(texture->PixelFormat);
+				formatOk = !depth && IsFilterableFormat(texture->PixelFormat);
 				samplerOk = !compare;
 				break;
 			}
@@ -1987,6 +2014,10 @@ namespace hearth::rhi::webgpu {
 				WGPURenderPassColorAttachment colours[AttachmentDesc::kMaxColorAttachments];
 				uint32_t colourCount = 0;
 				r.TargetWidth = r.TargetHeight = 0;
+				// What the pass clears, decided once the target's size is
+				// known: a render area smaller than the target loads and
+				// draws its clear instead.
+				bool clearColour[AttachmentDesc::kMaxColorAttachments] = {};
 				for (uint32_t i = 0; i < c->ColorCount; ++i)
 				{
 					const TextureEntry* texture = m_Textures.Get(c->Colors[i]);
@@ -1998,8 +2029,9 @@ namespace hearth::rhi::webgpu {
 					WGPURenderPassColorAttachment& colour = colours[colourCount++];
 					colour = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
 					colour.view = texture->View;
+					clearColour[colourCount - 1] = c->ClearColor[i];
 					colour.loadOp = c->ClearColor[i] ? WGPULoadOp_Clear : WGPULoadOp_Load;
-					colour.storeOp = WGPUStoreOp_Store;
+					colour.storeOp = c->StoreColor[i] ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
 					colour.clearValue = { c->ClearValues[i][0], c->ClearValues[i][1], c->ClearValues[i][2], c->ClearValues[i][3] };
 					if (r.TargetWidth == 0)
 					{
@@ -2024,7 +2056,7 @@ namespace hearth::rhi::webgpu {
 						else
 						{
 							depth.depthLoadOp = c->ClearDepth ? WGPULoadOp_Clear : WGPULoadOp_Load;
-							depth.depthStoreOp = WGPUStoreOp_Store;
+							depth.depthStoreOp = c->StoreDepth ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
 							depth.depthClearValue = c->DepthClearValue;
 						}
 						if (r.TargetWidth == 0)
@@ -2038,6 +2070,16 @@ namespace hearth::rhi::webgpu {
 						HEARTH_LOG_ERROR(LogWebGpu, "BeginRendering: the depth attachment is not a live texture - left out");
 					}
 				}
+				const bool partial = c->AreaWidth != 0 && c->AreaHeight != 0
+					&& (c->AreaX != 0 || c->AreaY != 0 || c->AreaWidth < r.TargetWidth || c->AreaHeight < r.TargetHeight);
+				const bool clearDepth = hasDepth && !c->DepthReadOnly && c->ClearDepth;
+				if (partial)
+				{
+					for (uint32_t i = 0; i < colourCount; ++i)
+						colours[i].loadOp = WGPULoadOp_Load;
+					if (clearDepth)
+						depth.depthLoadOp = WGPULoadOp_Load;
+				}
 				WGPURenderPassDescriptor passDesc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
 				passDesc.colorAttachmentCount = colourCount;
 				passDesc.colorAttachments = colours;
@@ -2045,6 +2087,8 @@ namespace hearth::rhi::webgpu {
 				passDesc.timestampWrites = timePass();
 				r.RenderPass = wgpuCommandEncoderBeginRenderPass(r.Encoder, &passDesc);
 				r.PipelineSet = r.VertexSet = r.IndexSet = r.PushSet = false;
+				if (partial)
+					ReplayAreaClear(r, *c, clearColour, clearDepth);
 				wgpuRenderPassEncoderSetBindGroup(r.RenderPass, 0, m_EmptyGroup, 0, nullptr);
 				r.Group0 = m_EmptyGroup;
 				if (r.HasViewport)
@@ -2334,11 +2378,12 @@ namespace hearth::rhi::webgpu {
 				endPasses();
 				const TextureEntry* src = m_Textures.Get(c->Src);
 				const BufferEntry* dst = m_Buffers.Get(c->Dst);
-				const uint32_t rowBytes = c->Width * (src ? BytesPerPixel(src->PixelFormat) : 0);
-				if (r.RenderPass || !src || !src->Texture || !dst || rowBytes == 0 || rowBytes % 256 != 0)
+				const uint32_t texelRow = c->Width * (src ? BytesPerPixel(src->PixelFormat) : 0);
+				const uint32_t rowBytes = c->RowPitch ? c->RowPitch : texelRow;
+				if (r.RenderPass || !src || !src->Texture || !dst || texelRow == 0 || rowBytes < texelRow || rowBytes % 256 != 0)
 				{
 					HEARTH_LOG_ERROR(LogWebGpu, "CopyTextureToBuffer refused: {}", r.RenderPass ? "inside BeginRendering"
-						: (!src || !src->Texture || !dst) ? "the texture or buffer is not live" : "WebGPU needs 256-byte-aligned rows");
+						: (!src || !src->Texture || !dst) ? "the texture or buffer is not live" : "WebGPU needs 256-byte-aligned rows (CopyRowPitch)");
 					continue;
 				}
 				WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
@@ -2370,6 +2415,130 @@ namespace hearth::rhi::webgpu {
 					wgpuCommandEncoderPopDebugGroup(r.Encoder);
 			r.Labels.clear();
 		}
+	}
+
+	void WebGpuDevice::ReplayAreaClear(Replay& r, const cmd::BeginRendering& begin, const bool* clearColour, bool clearDepth)
+	{
+		// The attachments' formats and what is written, as the pipeline's
+		// key: a full-screen triangle scissored to the area, the colours
+		// written from a uniform, the depth through frag_depth.
+		std::vector<WGPUTextureFormat> formats;
+		std::string key;
+		for (uint32_t i = 0; i < begin.ColorCount; ++i)
+		{
+			const TextureEntry* texture = m_Textures.Get(begin.Colors[i]);
+			if (!texture || !texture->View)
+				continue;
+			formats.push_back(ToWgpu(texture->PixelFormat));
+			key += std::to_string((uint32_t)formats.back()) + (clearColour[formats.size() - 1] ? "w," : "-,");
+		}
+		const bool hasDepth = IsValid(begin.Depth) && m_Textures.Get(begin.Depth);
+		key += hasDepth ? (clearDepth ? "dw" : "d-") : "";
+		if (!m_AreaClearLayout)
+		{
+			WGPUBindGroupLayoutEntry entry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+			entry.binding = 0;
+			entry.visibility = WGPUShaderStage_Fragment;
+			entry.buffer.type = WGPUBufferBindingType_Uniform;
+			WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+			layoutDesc.label = Label("Hearth area clear");
+			layoutDesc.entryCount = 1;
+			layoutDesc.entries = &entry;
+			m_AreaClearLayout = wgpuDeviceCreateBindGroupLayout(m_Device, &layoutDesc);
+		}
+		WGPURenderPipeline& pipeline = m_AreaClearPipelines[key];
+		if (!pipeline)
+		{
+			std::string wgsl = R"(
+struct Clear { colours : array<vec4f, 8>, depth : vec4f };
+@group(0) @binding(0) var<uniform> clear : Clear;
+
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+	let corner = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+	return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+struct Out {
+)";
+			for (size_t i = 0; i < formats.size(); ++i)
+				wgsl += "\t@location(" + std::to_string(i) + ") c" + std::to_string(i) + " : vec4f,\n";
+			if (hasDepth)
+				wgsl += "\t@builtin(frag_depth) depth : f32,\n";
+			if (formats.empty() && !hasDepth)
+				return;
+			wgsl += "};\n\n@fragment fn fs() -> Out {\n\tvar out : Out;\n";
+			for (size_t i = 0; i < formats.size(); ++i)
+				wgsl += "\tout.c" + std::to_string(i) + " = clear.colours[" + std::to_string(i) + "];\n";
+			if (hasDepth)
+				wgsl += "\tout.depth = clear.depth.x;\n";
+			wgsl += "\treturn out;\n}\n";
+			WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+			source.code = { wgsl.c_str(), WGPU_STRLEN };
+			WGPUShaderModuleDescriptor moduleDesc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+			moduleDesc.nextInChain = &source.chain;
+			moduleDesc.label = Label("Hearth area clear");
+			WGPUShaderModule module = wgpuDeviceCreateShaderModule(m_Device, &moduleDesc);
+			WGPUPipelineLayoutDescriptor pipelineLayoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+			pipelineLayoutDesc.bindGroupLayoutCount = 1;
+			pipelineLayoutDesc.bindGroupLayouts = &m_AreaClearLayout;
+			WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &pipelineLayoutDesc);
+			std::vector<WGPUColorTargetState> targets(formats.size(), WGPU_COLOR_TARGET_STATE_INIT);
+			for (size_t i = 0; i < formats.size(); ++i)
+			{
+				targets[i].format = formats[i];
+				targets[i].writeMask = clearColour[i] ? WGPUColorWriteMask_All : WGPUColorWriteMask_None;
+			}
+			WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+			fragment.module = module;
+			fragment.targetCount = targets.size();
+			fragment.targets = targets.data();
+			WGPUDepthStencilState depth = WGPU_DEPTH_STENCIL_STATE_INIT;
+			depth.format = WGPUTextureFormat_Depth32Float;
+			depth.depthWriteEnabled = clearDepth ? WGPUOptionalBool_True : WGPUOptionalBool_False;
+			depth.depthCompare = WGPUCompareFunction_Always;
+			WGPURenderPipelineDescriptor pipelineDesc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+			pipelineDesc.label = Label("Hearth area clear");
+			pipelineDesc.layout = pipelineLayout;
+			pipelineDesc.vertex.module = module;
+			pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+			pipelineDesc.depthStencil = hasDepth ? &depth : nullptr;
+			pipelineDesc.fragment = &fragment;
+			pipeline = wgpuDeviceCreateRenderPipeline(m_Device, &pipelineDesc);
+			wgpuPipelineLayoutRelease(pipelineLayout);
+			wgpuShaderModuleRelease(module);
+		}
+		float values[9][4] = {};
+		for (uint32_t i = 0; i < begin.ColorCount && i < 8; ++i)
+			std::memcpy(values[i], begin.ClearValues[i], sizeof(values[i]));
+		values[8][0] = begin.DepthClearValue;
+		WGPUBufferDescriptor bufferDesc = WGPU_BUFFER_DESCRIPTOR_INIT;
+		bufferDesc.label = Label("Hearth area clear values");
+		bufferDesc.usage = WGPUBufferUsage_Uniform;
+		bufferDesc.size = sizeof values;
+		bufferDesc.mappedAtCreation = true;
+		WGPUBuffer buffer = wgpuDeviceCreateBuffer(m_Device, &bufferDesc);
+		std::memcpy(wgpuBufferGetMappedRange(buffer, 0, sizeof values), values, sizeof values);
+		wgpuBufferUnmap(buffer);
+		WGPUBindGroupEntry entry = WGPU_BIND_GROUP_ENTRY_INIT;
+		entry.binding = 0;
+		entry.buffer = buffer;
+		entry.size = sizeof values;
+		WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+		groupDesc.layout = m_AreaClearLayout;
+		groupDesc.entryCount = 1;
+		groupDesc.entries = &entry;
+		WGPUBindGroup group = wgpuDeviceCreateBindGroup(m_Device, &groupDesc);
+		const uint32_t x = std::min(begin.AreaX, r.TargetWidth), y = std::min(begin.AreaY, r.TargetHeight);
+		wgpuRenderPassEncoderSetPipeline(r.RenderPass, pipeline);
+		wgpuRenderPassEncoderSetBindGroup(r.RenderPass, 0, group, 0, nullptr);
+		wgpuRenderPassEncoderSetViewport(r.RenderPass, 0.0f, 0.0f, (float)r.TargetWidth, (float)r.TargetHeight, 0.0f, 1.0f);
+		wgpuRenderPassEncoderSetScissorRect(r.RenderPass, x, y, std::min(begin.AreaWidth, r.TargetWidth - x), std::min(begin.AreaHeight, r.TargetHeight - y));
+		wgpuRenderPassEncoderDraw(r.RenderPass, 3, 1, 0, 0);
+		// The pass's own draws set their state again (the scissor back to the
+		// whole target unless one is set).
+		wgpuRenderPassEncoderSetScissorRect(r.RenderPass, 0, 0, r.TargetWidth, r.TargetHeight);
+		wgpuBindGroupRelease(group);
+		wgpuBufferRelease(buffer);
 	}
 
 	void WebGpuDevice::ReplayDepthCopy(WGPUCommandEncoder encoder, const TextureEntry& src, const TextureEntry& dst, const TextureCopy& copy)
@@ -2495,6 +2664,8 @@ namespace hearth::rhi::webgpu {
 		std::span<const TimelineWait> waits, std::span<const TimelineSignal> signals)
 	{
 		AssertDeviceThread("Submit");
+		// The record workers' buffer writes, ahead of the work that reads them.
+		ApplyPendingBufferWrites();
 		FreeRetired();
 		const uint64_t last = LastSubmittedValue();
 		// One queue: a wait for submitted work is its order already.
@@ -2773,7 +2944,12 @@ namespace hearth::rhi::webgpu {
 			}
 			else
 			{
-				HEARTH_LOG_ERROR(LogWebGpu, "a texture read failed (status {}): {}", (int)status, View(message));
+				// The device's teardown cancels the reads still in flight:
+				// the caller hears of it (ok = false), nothing went wrong.
+				if (status == WGPUMapAsyncStatus_Aborted || status == WGPUMapAsyncStatus_CallbackCancelled)
+					HEARTH_LOG_INFO(LogWebGpu, "a texture read was cancelled: {}", View(message));
+				else
+					HEARTH_LOG_ERROR(LogWebGpu, "a texture read failed (status {}): {}", (int)status, View(message));
 			}
 			wgpuBufferRelease(read->Buffer);
 			read->Done(ok, std::move(pixels), read->Width, read->Height);
@@ -2793,6 +2969,45 @@ namespace hearth::rhi::webgpu {
 		{
 			HEARTH_LOG_ERROR(LogWebGpu, "ReadBufferAsync of an invalid buffer, or a range past its end");
 			m_RefusedReads.push_back([done = std::move(done)] { done(false, {}); });
+			return;
+		}
+		if (entry->Readback)
+		{
+			// Mapped where it lies: mapping offsets are 8-byte aligned.
+			struct Direct
+			{
+				BufferReadCallback Done;
+				WGPUBuffer Buffer = nullptr;
+				uint64_t Skip = 0, Size = 0, Mapped = 0;
+			};
+			const uint64_t mapBegin = offset & ~7ull;
+			auto* read = new Direct{ std::move(done), entry->Buffer, offset - mapBegin, size, end - mapBegin };
+			wgpuBufferAddRef(read->Buffer);
+			WGPUBufferMapCallbackInfo mapInfo = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+			mapInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+			mapInfo.userdata1 = read;
+			mapInfo.userdata2 = reinterpret_cast<void*>((uintptr_t)mapBegin);
+			mapInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView message, void* userdata, void* at) {
+				std::unique_ptr<Direct> read(static_cast<Direct*>(userdata));
+				std::vector<uint8_t> bytes;
+				bool ok = status == WGPUMapAsyncStatus_Success;
+				if (ok)
+				{
+					const auto* mapped = static_cast<const uint8_t*>(
+						wgpuBufferGetConstMappedRange(read->Buffer, (size_t)reinterpret_cast<uintptr_t>(at), (size_t)read->Mapped));
+					ok = mapped != nullptr;
+					if (ok)
+						bytes.assign(mapped + read->Skip, mapped + read->Skip + read->Size);
+					wgpuBufferUnmap(read->Buffer);
+				}
+				else
+				{
+					HEARTH_LOG_ERROR(LogWebGpu, "a readback buffer's map failed (status {}): {}", (int)status, View(message));
+				}
+				wgpuBufferRelease(read->Buffer);
+				read->Done(ok, std::move(bytes));
+			};
+			wgpuBufferMapAsync(read->Buffer, WGPUMapMode_Read, (size_t)mapBegin, (size_t)read->Mapped, mapInfo);
 			return;
 		}
 		struct Read
@@ -2830,7 +3045,11 @@ namespace hearth::rhi::webgpu {
 			}
 			else
 			{
-				HEARTH_LOG_ERROR(LogWebGpu, "a buffer read failed (status {}): {}", (int)status, View(message));
+				// The device's teardown cancels the reads still in flight.
+				if (status == WGPUMapAsyncStatus_Aborted || status == WGPUMapAsyncStatus_CallbackCancelled)
+					HEARTH_LOG_INFO(LogWebGpu, "a buffer read was cancelled: {}", View(message));
+				else
+					HEARTH_LOG_ERROR(LogWebGpu, "a buffer read failed (status {}): {}", (int)status, View(message));
 			}
 			wgpuBufferRelease(read->Buffer);
 			read->Done(ok, std::move(bytes));

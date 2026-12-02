@@ -4,8 +4,10 @@
 
 namespace hearth::rhi {
 
-	void VulkanBuffer::Init(VulkanDevice& device, VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible, const std::string& debugName)
+	void VulkanBuffer::Init(VulkanDevice& device, VkDeviceSize size, VkBufferUsageFlags usage, Memory memory, const std::string& debugName)
 	{
+		const bool hostVisible = memory != Memory::Device;
+		m_Readback = memory == Memory::HostRead;
 		m_Device = &device;
 		m_Size = size;
 		m_Usage = usage;
@@ -23,7 +25,8 @@ namespace hearth::rhi {
 		{
 			// MAPPED_BIT keeps this pointer valid for the buffer's entire
 			// lifetime, no separate vmaMapMemory/UnmapMemory calls needed.
-			allocCreateInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+			allocCreateInfo.flags = (m_Readback ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT)
+				| VMA_ALLOCATION_CREATE_MAPPED_BIT;
 		}
 
 		VmaAllocationInfo allocationInfo{};
@@ -43,6 +46,7 @@ namespace hearth::rhi {
 		m_Allocation = VK_NULL_HANDLE;
 		m_MappedData = nullptr;
 		m_Usage = 0;
+		m_Readback = false;
 		m_Device = nullptr;
 	}
 
@@ -59,7 +63,7 @@ namespace hearth::rhi {
 		HEARTH_ASSERT(size <= m_Size, "VulkanBuffer::UploadViaStaging would write past the end of the buffer!");
 
 		VulkanBuffer staging;
-		staging.Init(*m_Device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, /*hostVisible*/ true, "Staging Buffer (transient upload)");
+		staging.Init(*m_Device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Memory::HostWrite, "Staging Buffer (transient upload)");
 		staging.SetData(data, size);
 
 		VkCommandBuffer commandBuffer = m_Device->BeginSingleTimeCommands();
