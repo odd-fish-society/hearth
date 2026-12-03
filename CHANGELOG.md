@@ -4,6 +4,75 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.16.0
+
+`hearth::App` on both devices, buffers read where they lie, copies at a
+row pitch, render areas, and texture slots that cost one descriptor on
+Vulkan. Implementations of `Device` add `IsDeviceThread`,
+`GetCompletedSubmitValue` and `GetBufferMappedData`;
+`CommandList::CopyTextureToBuffer` takes a `rowPitch` (0: tight rows, as
+before) and `CommandList::SetDepthBias` is gone (the bias is the
+pipeline's); `App::GetDevice` returns an `rhi::Device&` and
+`App::GetPresenter` an `rhi::Presenter&`.
+
+- A pass's attachments say whether their results are kept
+  (`AttachmentDesc::StoreColor`/`StoreDepth`, default true) and may render
+  one rectangle of them (`RenderAreaX/Y/Width/Height`: a cascade or a slice
+  of a shadow atlas; empty = the whole attachment).
+- The slope-scaled depth bias is part of the pipeline on both devices
+  (WebGPU rounds the constant factor to an integer).
+- `Format::R32_UINT`: an integer vertex attribute the shader reads as a uint
+  (never a texture).
+- A shadow slot binds the texture's own comparison sampler when the texture
+  was made with one.
+- Vulkan `AdoptImageView` takes the bindless slot the owner wrote for the
+  view: the adopted handle is then a resource slot as well as a barrier
+  target and an attachment (a swapchain's depth, sampled).
+
+- `hearth::App` asks for its device through `rhi::RequestDevice` and makes
+  the platform's presenter (Vulkan's `WindowPresenter`, or a
+  `WebGpuPresenter` over the page's canvas); `hearth/app` builds for the
+  web. `App::Main(desc, start)` is the portable entry: natively it runs to
+  the end, in a browser it starts the program once the device is there and
+  lets the browser drive the frames. `CreateWindowPresenter` (native only)
+  and `WaitForAllRecordIdle` replace reaching into Vulkan's presenter.
+- The capture reads back through `Presenter::ReadTargetAsync`, requested
+  at `Present 50 app.capture` so it reads that frame (the sidecar's frame
+  and hash are unchanged); `EndFrame 100 rhi.poll` delivers it. In a
+  browser it goes to the page (`globalThis.hearthCapture`, and the exit
+  code to `globalThis.hearthExit`). `kExitNoDevice` (4).
+- `BufferUsage::Readback`: a buffer `ReadBufferAsync` reads in place
+  (Vulkan: host-read cached memory; WebGPU: a map-read buffer).
+- `CopyTextureToBuffer(..., rowPitch)` lands rows at a pitch;
+  `DeviceLimits::CopyRowPitchAlignment` (Vulkan 1, WebGPU 256) and
+  `rhi::CopyRowPitch`; `DeviceLimits::LineFill`.
+- `WindowFrame.h`: `kMaxWindows`, `kTotalFrameSlots`.
+- Vulkan resource tables: a texture slot is the texture's entry in the
+  combined image-sampler array (binding 0, aliased per dimension and as a
+  shadow sampler); a binding naming another sampler gets a pair entry,
+  made on first use and retired with the texture. Bindings 2 and 3 (the
+  separate images and samplers) are gone, with `kResourceImageBits`.
+- `SetBufferData` from a thread other than the WebGPU device's queues the
+  bytes for its next submit, in call order (the same guarantee as Vulkan's
+  mapped write: visible to work submitted after the call).
+- `rhi::IsFilterableFormat`: the colour formats every device filters
+  (WebGPU filters neither the 32-bit floats nor the 16-bit normalized
+  formats); the WebGPU binding check uses it.
+- `WebGpuDevice::AdapterDescription`.
+- Vulkan `DestroyTexture` retires the texture's slot like a buffer's: the
+  handle is dead to its owner at once but still resolves record-side (its
+  image, view and bindless index) until the retire queue frees it, so a
+  frame another window published before the destroy records cleanly. The
+  owned image is queued beside the slot, so both free at the same drain.
+- Vulkan retire entries wait on every live window, not only the main one:
+  each is tagged with every window's current frame slot and frees once all
+  of them have reset past it (a window closing bumps its slots past every
+  tag). A resource shared by windows - the UI's textures - is no longer
+  freed under a slower window's frame.
+- Every handle type compares with `==`.
+- A WebGPU read cancelled by shutdown (a map aborted or its callback
+  cancelled) logs at info, not as an error.
+
 ## 0.15.0
 
 A texture's own sampler and starting state, streamed textures, and depth
