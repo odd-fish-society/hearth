@@ -1,0 +1,26 @@
+// Hearth's documentation, built with Lantern (github.com/odd-fish-society/lantern):
+//
+//     lantern check                  the gate: links, pages, coverage
+//     lantern render --serve         the site, at http://127.0.0.1:8040/
+//
+// The manual is docs/manual/; the API pages come from the public headers
+// in include/hearth/ (the core, the platform, the GPU layer and the app).
+
+const lantern = require("@lantern/project")
+
+const project = lantern.project("hearth", {
+	title = "Hearth",
+	version = lantern.versionFrom("include/hearth/Version.h"),
+	intro = "The base a real-time application stands on: the OS platform (windows, events, input), the frame loop and the GPU layer, shared by an engine and the tools around it.",
+})
+
+project:sections({
+	{ id = "guide", title = "Guide" },
+})
+project:pages("docs/manual/**/*.md")
+
+// hearth::detail holds the assert macros' helper; webgpu::cmd is the WebGPU
+// command list's recorded stream, which no program builds.
+project:cpp({ headers = "include/hearth/**/*.h", plain = true, skip = { "detail", "cmd" } })
+
+project:coverage({ baseline = "docs/coverage.baseline.txt" })

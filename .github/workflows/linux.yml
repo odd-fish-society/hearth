@@ -84,6 +84,22 @@ jobs:
         if: "!startsWith(matrix.config, 'dev-')"
         run: timeout 10m $BIN/hearth_rhi_gpu_tests
 
+  docs:
+    name: Docs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: odd-fish-society/lantern/.github/actions/setup-lantern@v0.1.0
+        with:
+          version: 0.1.0
+
+      - name: Check and render
+        run: |
+          lantern check
+          lantern render --out site
+
   cmake:
     name: CMake (gcc release)
     runs-on: ubuntu-26.04

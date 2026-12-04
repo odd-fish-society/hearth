@@ -4,6 +4,12 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## Unreleased
+
+- The docs are built with Lantern (`docs.cluau`: an overview page and the
+  public headers' reference); CI runs `lantern check`, and each release
+  attaches the docs database and publishes the site to GitHub Pages.
+
 ## 0.16.0
 
 `hearth::App` on both devices, buffers read where they lie, copies at a
