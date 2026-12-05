@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::VulkanSwapchain - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-vulkanswapchain">hearth::rhi::VulkanSwapchain</h1>
+<p><em>Type</em></p>
+<p>Owns the window's VkSurfaceKHR, its VkSwapchainKHR, and the sync objects needed to safely acquire and present images.</p>
+<p>One of these exists per window, borrowing a VulkanDevice that may be shared by several windows (relevant when the UI layer gives every detached panel its own window and swapchain).</p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanSwapchain.kAcquireTimeoutNs.html">kAcquireTimeoutNs</a></td><td><code>uint64_t</code></td><td>The bounded acquire retries on this timeout so a shutdown request can break the loop (100ms).</td></tr>
+</table></div>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.Init.html">Init</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.Shutdown.html">Shutdown</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.~7EVulkanSwapchain.html">~VulkanSwapchain</a></td><td>Self-cleaning: the RHI owns swapchains in a handle table whose clear path destroys objects directly, so the destructor must release the Vulkan objects (Shutdown is idempotent).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.Recreate.html">Recreate</a></td><td>Called when the window resizes.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.RecreateFromSurfaceCapabilities.html">RecreateFromSurfaceCapabilities</a></td><td>The out-of-date rebuild path sizes from the surface capabilities, falling back to the published framebuffer size.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.SetVsync.html">SetVsync</a></td><td>Rebuilds the swapchain (same as Recreate, at its current size) so ChoosePresentMode picks up the new preference immediately rather than waiting for some unrelated resize to happen to notice it.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.RequestRebuild.html">RequestRebuild</a></td><td>The submit thread never rebuilds - the out-of-date paths raise a rebuild REQUEST; the loop thread consumes it (under the submit-idle park) in the program's next window frame, where the rebuild's RHI handle-table ops cannot race the loop thread's own texture ops.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.ConsumeRebuildRequest.html">ConsumeRebuildRequest</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.HasPendingVsync.html">HasPendingVsync</a></td><td>True while a SetVsync request is unconsumed (the apply may rebuild, so the loop thread parks before it runs).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.AcquireNextImage.html">AcquireNextImage</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.PublishFramebufferSize.html">PublishFramebufferSize</a></td><td>The loop thread publishes the window's framebuffer size every frame; the submit thread's out-of-date rebuilds size from the surface capabilities (falling back to this) instead of calling GLFW off the main thread.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetPublishedFramebufferSize.html">GetPublishedFramebufferSize</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.ApplyPendingVsync.html">ApplyPendingVsync</a></td><td>Applies a pending SetVsync request: the loop thread calls it in the program's window frame under the submit-idle park, like the rebuild request above.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.RequestShutdown.html">RequestShutdown</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.IsShutdownRequested.html">IsShutdownRequested</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.SubmitAndPresent.html">SubmitAndPresent</a></td><td>Submits an already recorded command buffer for the acquired image and presents it.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetImageFormat.html">GetImageFormat</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetExtent.html">GetExtent</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetPresentMode.html">GetPresentMode</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetImage.html">GetImage</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetImageView.html">GetImageView</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetImageCount.html">GetImageCount</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetImageHandle.html">GetImageHandle</a></td><td>Each swapchain image is adopted into the RHI as a barrier-target handle (the RenderGraph imports it per frame).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetDepthImage.html">GetDepthImage</a></td><td>One depth image total, not one per swapchain image - unlike colour, nothing ever needs to read back a previous frame's depth contents, every frame's depth pass starts from a fresh clear, so there's no reason to buffer more than one.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetDepthImageView.html">GetDepthImageView</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetDepthGeneration.html">GetDepthGeneration</a></td><td>The depth's recreation generation (the bump per CreateDepthResources - the program's window frame re-adopts its barrier-only handle when this changes, even at the same extent).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetDepthFormat.html">GetDepthFormat</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetDepthBindlessIndex.html">GetDepthBindlessIndex</a></td><td>The depth's bindless slot (for a pass that samples the depth, such as a deferred lighting pass).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetColourFormat.html">GetColourFormat</a></td><td>The swapchain's fixed colour format (ChooseSurfaceFormat prefers B8G8R8A8_UNORM - the same format the framebuffer spec the program's framebuffers default to, which is what lets its pipelines stay valid for both target kinds).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanSwapchain.GetFrameSubmitValue.html">GetFrameSubmitValue</a></td><td>The frame's submit timeline value (0 = never submitted) - a loop-thread readback of the frame's GPU results gates on it (the copy's submission completed).</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1537 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

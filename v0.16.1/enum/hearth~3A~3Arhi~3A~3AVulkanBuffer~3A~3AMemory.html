@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::VulkanBuffer::Memory - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-vulkanbuffer-memory">hearth::rhi::VulkanBuffer::Memory</h1>
+<p><em>Enumeration</em></p>
+<p>Where the buffer lives.</p>
+<p>HostWrite keeps it in host visible, persistently mapped memory, cheap to write to from the CPU every frame but slower for the GPU to read (a per-frame vertex batch, say). HostRead is persistently mapped memory the CPU reads at random (cached where the device has it): a readback destination. Device puts it in fast device local memory, which has to be written through a staging buffer (see UploadViaStaging) rather than mapped directly.</p>
+<h2 id="values">Values</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Value</th><th>Description</th></tr>
+<tr><td>Device</td><td></td><td></td></tr>
+<tr><td>HostWrite</td><td></td><td></td></tr>
+<tr><td>HostRead</td><td></td><td></td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1537 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

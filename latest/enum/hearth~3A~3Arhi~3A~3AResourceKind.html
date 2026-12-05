@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::ResourceKind - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-resourcekind">hearth::rhi::ResourceKind</h1>
+<p><em>Enumeration</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="values">Values</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Value</th><th>Description</th></tr>
+<tr><td>Texture</td><td></td><td>A filterable texture (the 8-bit and half-float colour formats) and a filtering or nearest sampler.</td></tr>
+<tr><td>TextureUnfilterable</td><td></td><td>Any colour texture, the 32-bit float formats included, or a depth texture read as its stored values, with a non-filtering sampler.</td></tr>
+<tr><td>ShadowTexture</td><td></td><td>A depth texture and a comparison sampler (SamplerDesc::CompareEnable).</td></tr>
+<tr><td>Buffer</td><td></td><td>A read-only storage buffer (BufferUsage::Storage), whole.</td></tr>
+<tr><td>BufferRW</td><td></td><td>A read-write storage buffer (BufferUsage::Storage), whole.</td></tr>
+<tr><td>TextureSet</td><td></td><td>Capacity filterable textures and their samplers, indexed in the shader (Device::ResourceSetCapacity, Device::ResourceSetEntry).</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1537 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

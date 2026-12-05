@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::FrameClient - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-frameclient">hearth::rhi::FrameClient</h1>
+<p><em>Type</em></p>
+<p>What a program adds to every frame of a window.</p>
+<p>Every call but the record ones runs on the loop thread; the record ones run on the presenter's record thread (the Vulkan submit thread, the browser's main thread on WebGPU), never two at once for one presenter.</p>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.~7EFrameClient.html">~FrameClient</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.WantsPark.html">WantsPark</a></td><td>Asked first each frame: work that needs every window's GPU work idle (a shader or code reload).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.Parked.html">Parked</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.Update.html">Update</a></td><td>The frame's size is final here; the slot's previous record may still be running.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.Publish.html">Publish</a></td><td>The slot's previous record is done: the frame's data goes into it.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.RecordTargets.html">RecordTargets</a></td><td>Record thread: graphs of the client's own (offscreen targets).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.RecordSwapchain.html">RecordSwapchain</a></td><td>Record thread: passes into the frame's target graph (every frame that has a target - a window, a canvas or an offscreen image).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.SwapchainRecorded.html">SwapchainRecorded</a></td><td>Record thread, after the target graph recorded (its final states are known).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.FrameRecorded.html">FrameRecorded</a></td><td>Record thread, after every record of the frame, before the slot is handed back to the loop thread.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.ClearColour.html">ClearColour</a></td><td>The target's clear colour for a frame slot (any thread).</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1537 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>
