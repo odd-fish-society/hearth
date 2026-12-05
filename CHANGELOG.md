@@ -4,7 +4,9 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
-## Unreleased
+## 0.16.1
+
+Docs with Lantern. Existing callers don't need to change.
 
 - The docs are built with Lantern (`docs.cluau`: an overview page and the
   public headers' reference); CI runs `lantern check`, and each release
