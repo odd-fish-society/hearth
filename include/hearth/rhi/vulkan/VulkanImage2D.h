@@ -18,6 +18,7 @@ namespace hearth::rhi {
 		case TextureDimension::Cube: return VK_IMAGE_VIEW_TYPE_CUBE;
 		case TextureDimension::Texture2DArray: return VK_IMAGE_VIEW_TYPE_2D_ARRAY;
 		case TextureDimension::CubeArray: return VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
+		case TextureDimension::Texture3D: return VK_IMAGE_VIEW_TYPE_3D;
 		default: return VK_IMAGE_VIEW_TYPE_2D;
 		}
 	}
@@ -26,8 +27,9 @@ namespace hearth::rhi {
 	// four-channel format every conformant driver supports; three-channel
 	// formats are optional), with a full mip chain built by blits, or a
 	// baked chain uploaded level by level, or a render target of any format,
-	// or a layered image (a cube, or a colour target with a mip chain) of
-	// any colour format whose subresources are written one at a time.
+	// or a layered image (a cube, or a colour target with a mip chain) or a
+	// volume of any colour format whose subresources are written one at a
+	// time.
 	// Its destruction is deferred through the device's retire queue, so an
 	// in-flight frame may still sample it.
 	class VulkanImage2D
@@ -54,9 +56,11 @@ namespace hearth::rhi {
 		// a view at once; its contents are undefined until written. Its
 		// default view is the whole image (a cube, a cube array, a 2D array
 		// or a 2D texture) and its sampler is trilinear and clamped over
-		// every level (nearest for depth).
+		// every level (nearest for depth). A `depth` above one makes a 3D
+		// image of one layer instead (no cube, no attachment), seen as a 3D
+		// texture.
 		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, uint32_t mipCount, uint32_t layers, bool cube,
-			TextureUsage usage);
+			TextureUsage usage, uint32_t depth = 1);
 		// Baked mip chain upload - every level
 		// already has correct pixel data; this only issues one
 		// buffer-to-image copy per level, no vkCmdBlitImage chain at all.
@@ -76,6 +80,8 @@ namespace hearth::rhi {
 
 		uint32_t GetWidth() const { return m_Width; }
 		uint32_t GetHeight() const { return m_Height; }
+		// A 3D image's slices at level 0 (1 for every other image).
+		uint32_t GetVolumeDepth() const { return m_VolumeDepth; }
 
 		// The whole image's RGBA8 pixels; the mip chain is rebuilt.
 		void SetData(const void* data, uint32_t size);
@@ -87,10 +93,11 @@ namespace hearth::rhi {
 		// back - the whole-image layout tracker stays true at every frame
 		// boundary.
 		void UploadMipLevel(uint32_t level, const std::vector<uint8_t>& pixels);
-		// One mip of one layer, in tight rows of `texelBytes` texels: that
-		// subresource SHADER_READ -> TRANSFER_DST, the copy, and back. The
-		// image must be sampled (not a plain render target, whose layouts
-		// the render graph owns).
+		// One mip of one layer, in tight rows of `texelBytes` texels (a 3D
+		// image's level: every slice, in order): that subresource
+		// SHADER_READ -> TRANSFER_DST, the copy, and back. The image must be
+		// sampled (not a plain render target, whose layouts the render graph
+		// owns).
 		void UploadSubresource(uint32_t mip, uint32_t layer, const void* data, uint64_t size, uint32_t texelBytes);
 
 		uint32_t GetMipLevels() const { return m_MipLevels; }
@@ -142,6 +149,7 @@ namespace hearth::rhi {
 	private:
 		VulkanRhiDevice* m_RhiDevice = nullptr;
 		uint32_t m_Width = 0, m_Height = 0;
+		uint32_t m_VolumeDepth = 1;
 		uint32_t m_MipLevels = 1;
 		uint32_t m_Layers = 1;
 		bool m_Cube = false;

@@ -15,10 +15,10 @@
 //
 // A Vulkan texture slot's uint is the texture's entry in the combined
 // image-sampler array (binding 0, declared once per dimension the shader
-// reads it as, sampler2DShadow for a shadow slot): the texture's own entry,
-// or, for a binding that names another sampler, the entry the device made
-// for that pair. One descriptor per sample - a separate image and sampler
-// cost every sample a second fetch:
+// reads it as - sampler3D for a volume, sampler2DShadow for a shadow slot):
+// the texture's own entry, or, for a binding that names another sampler,
+// the entry the device made for that pair. One descriptor per sample - a
+// separate image and sampler cost every sample a second fetch:
 //
 //     layout(set = 0, binding = 0) uniform sampler2D u_Textures[];
 //     vec4 SampleSlot(uint index, vec2 uv) { return texture(u_Textures[index], uv); }
@@ -35,14 +35,17 @@
 namespace hearth::rhi {
 
 	// How a texture is seen: one 2D level range of one layer, a cube (six
-	// layers), an array of 2D layers, or an array of cubes (six layers each,
-	// +X -X +Y -Y +Z -Z per cube).
+	// layers), an array of 2D layers, an array of cubes (six layers each,
+	// +X -X +Y -Y +Z -Z per cube), or a volume (TextureDesc::Depth above
+	// one, filtered across its slices too). New values go at the end: hosts
+	// store the numbers.
 	enum class TextureDimension : uint8_t
 	{
 		Texture2D,
 		Cube,
 		Texture2DArray,
 		CubeArray,
+		Texture3D,
 	};
 
 	inline const char* DimensionName(TextureDimension dimension)
@@ -53,6 +56,7 @@ namespace hearth::rhi {
 		case TextureDimension::Cube: return "cube";
 		case TextureDimension::Texture2DArray: return "2D array";
 		case TextureDimension::CubeArray: return "cube array";
+		case TextureDimension::Texture3D: return "3D";
 		}
 		return "?";
 	}

@@ -19,7 +19,9 @@
 #include "shaders/rhi_selftest_resources.frag.h"
 #include "shaders/rhi_selftest_uint.frag.h"
 #include "shaders/rhi_selftest_uint.vert.h"
+#include "shaders/rhi_selftest_volume.comp.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <span>
@@ -995,6 +997,166 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyTexture(cubeOne);
 		for (const TextureHandle texture : { array, cubes, target })
 			device.DestroyTexture(texture);
+	}
+
+	TEST_CASE("rhi gpu: a 3D texture's levels upload whole and sample through a volume slot, filtered across slices and levels and repeated")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+
+		// 8x8x8 R8 with every level: level 0 holds z * 28 + y * 3 + x (each
+		// axis tells apart), levels 1..3 one value each.
+		constexpr uint32_t kSize = 8;
+		TextureDesc volumeDesc;
+		volumeDesc.Width = kSize;
+		volumeDesc.Height = kSize;
+		volumeDesc.Depth = kSize;
+		volumeDesc.MipLevels = 4;
+		volumeDesc.PixelFormat = Format::R8_UNORM;
+		const TextureHandle volume = device.CreateTexture(volumeDesc, nullptr, 0, "volume");
+		REQUIRE(IsValid(volume));
+		const auto texel = [](uint32_t x, uint32_t y, uint32_t z) { return (float)(z * 28 + y * 3 + x); };
+		std::vector<uint8_t> level0(kSize * kSize * kSize);
+		for (uint32_t z = 0; z < kSize; z++)
+			for (uint32_t y = 0; y < kSize; y++)
+				for (uint32_t x = 0; x < kSize; x++)
+					level0[(z * kSize + y) * kSize + x] = (uint8_t)texel(x, y, z);
+		device.SetTextureSubresource(volume, 0, 0, level0.data(), level0.size());
+		const uint8_t levelValues[4] = { 0, 230, 240, 250 };
+		for (uint32_t mip = 1; mip < 4; mip++)
+		{
+			const uint32_t extent = kSize >> mip;
+			const std::vector<uint8_t> level((size_t)extent * extent * extent, levelValues[mip]);
+			device.SetTextureSubresource(volume, mip, 0, level.data(), level.size());
+		}
+		// A view from level 1 is a volume of its own.
+		const TextureHandle coarse = device.CreateTextureView(volume, { .BaseMip = 1, .MipCount = 3, .Dimension = TextureDimension::Texture3D }, "volume from level 1");
+		REQUIRE(IsValid(coarse));
+
+		// Each point: the coordinate, the level, and the value it reads (in
+		// 8-bit steps).
+		const auto centre = [](uint32_t i) { return ((float)i + 0.5f) / (float)kSize; };
+		struct Probe
+		{
+			float Point[4];
+			float Expected;
+		};
+		const Probe probes[] = {
+			{ { centre(1), centre(2), centre(3), 0.0f }, texel(1, 2, 3) },
+			{ { centre(7), centre(0), centre(5), 0.0f }, texel(7, 0, 5) },
+			{ { centre(0), centre(7), centre(7), 0.0f }, texel(0, 7, 7) },
+			{ { centre(4), centre(4), centre(0), 0.0f }, texel(4, 4, 0) },
+			{ { 0.5f, 0.5f, 0.5f, 1.0f }, 230.0f },
+			{ { 0.5f, 0.5f, 0.5f, 2.0f }, 240.0f },
+			{ { 0.5f, 0.5f, 0.5f, 3.0f }, 250.0f },
+			// Between levels 1 and 2.
+			{ { 0.5f, 0.5f, 0.5f, 1.5f }, 235.0f },
+			// Halfway between slices 3 and 4.
+			{ { centre(1), centre(2), 0.5f, 0.0f }, (texel(1, 2, 3) + texel(1, 2, 4)) / 2.0f },
+			// On the volume's edge in z, repeat blends slice 7 with slice 0.
+			{ { centre(0), centre(0), 0.0f, 0.0f }, (texel(0, 0, 7) + texel(0, 0, 0)) / 2.0f },
+			// Past the volume in x and z, repeat wraps.
+			{ { 1.0f + centre(0), centre(0), 1.0f + centre(3), 0.0f }, texel(0, 0, 3) },
+		};
+		constexpr uint32_t kProbes = (uint32_t)std::size(probes);
+
+		BufferDesc pointsDesc;
+		pointsDesc.Size = kProbes * 4 * sizeof(float);
+		pointsDesc.HostVisible = true;
+		pointsDesc.Usage = BufferUsage::Storage;
+		const BufferHandle points = device.CreateBuffer(pointsDesc, "points");
+		std::vector<float> pointData;
+		for (const Probe& probe : probes)
+			pointData.insert(pointData.end(), probe.Point, probe.Point + 4);
+		device.SetBufferData(points, pointData.data(), pointsDesc.Size);
+		BufferDesc outDesc;
+		outDesc.Size = kProbes * sizeof(float);
+		outDesc.HostVisible = true;
+		outDesc.Usage = BufferUsage::Storage;
+		const BufferHandle whole = device.CreateBuffer(outDesc, "whole volume samples");
+		const BufferHandle fromLevel1 = device.CreateBuffer(outDesc, "level 1 view samples");
+		const std::vector<float> zeros(kProbes, -1.0f);
+		device.SetBufferData(whole, zeros.data(), outDesc.Size);
+		device.SetBufferData(fromLevel1, zeros.data(), outDesc.Size);
+
+		const SamplerHandle repeat = device.CreateSampler({ .Linear = true, .Repeat = true }, "trilinear repeat");
+		const ShaderHandle shader = device.CreateShader(std::span<const uint32_t>(kRhiSelftestVolumeSpirv), ShaderStage::Compute, "rhi_selftest_volume.comp");
+		const ResourceSlot slots[] = {
+			{ .Kind = ResourceKind::Texture, .Dimension = TextureDimension::Texture3D, .Name = "volume" },
+			{ .Kind = ResourceKind::Buffer, .Name = "points" },
+			{ .Kind = ResourceKind::BufferRW, .Name = "out" },
+		};
+		ComputePipelineDesc desc;
+		desc.ComputeShader = shader;
+		desc.PushConstantSize = 7 * sizeof(uint32_t);
+		desc.Resources = { slots, 4 * sizeof(uint32_t) };
+		const PipelineHandle pipeline = device.CreateComputePipeline(desc, "volume");
+		// The texture-and-sampler pairs' entries exist before the record
+		// starts that bring the set up to date.
+		CHECK(device.ResourceSetEntry(volume, repeat, 0) != device.ResourceSetEntry(volume, {}, 0));
+		device.ResourceSetEntry(coarse, repeat, 0);
+		gpu.BeginFrame(1);
+		gpu.BeginFrame(2);
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGBuffer pointsIn = graph.ImportBuffer(points, BufferState::Undefined);
+		const rg::RGBuffer wholeOut = graph.ImportBuffer(whole, BufferState::Undefined);
+		const rg::RGBuffer levelOut = graph.ImportBuffer(fromLevel1, BufferState::Undefined);
+		auto& sample = graph.AddPass("Sample volume");
+		sample.Read(pointsIn, BufferState::ComputeRead);
+		sample.Write(wholeOut, BufferState::ComputeWrite);
+		sample.Write(levelOut, BufferState::ComputeWrite);
+		sample.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			list.BindPipeline(pipeline);
+			const uint32_t push[4] = { kProbes, 0, 0, 0 };
+			list.PushConstants(kPushStageCompute, 0, push, sizeof push);
+			const ResourceBinding wholeBindings[] = { ResourceBinding::Of(volume, repeat), ResourceBinding::Of(points), ResourceBinding::Of(whole) };
+			list.SetResources(wholeBindings);
+			list.Dispatch(1, 1, 1);
+			const ResourceBinding levelBindings[] = { ResourceBinding::Of(coarse, repeat), ResourceBinding::Of(points), ResourceBinding::Of(fromLevel1) };
+			list.SetResources(levelBindings);
+			list.Dispatch(1, 1, 1);
+		});
+		auto& readback = graph.AddPass("Readback");
+		readback.Write(wholeOut, BufferState::HostRead);
+		readback.Write(levelOut, BufferState::HostRead);
+		graph.Compile();
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		const float* sampled = static_cast<const float*>(device.GetBufferMappedData(whole));
+		REQUIRE(sampled != nullptr);
+		for (uint32_t i = 0; i < kProbes; i++)
+		{
+			CAPTURE(i);
+			CAPTURE(sampled[i] * 255.0f);
+			CHECK(std::abs(sampled[i] * 255.0f - probes[i].Expected) <= 1.0f);
+		}
+		// The view's level 0 is the texture's level 1, and its levels end
+		// where the texture's do.
+		const float* viewSampled = static_cast<const float*>(device.GetBufferMappedData(fromLevel1));
+		REQUIRE(viewSampled != nullptr);
+		CHECK(std::abs(viewSampled[0] * 255.0f - 230.0f) <= 1.0f);
+		CHECK(std::abs(viewSampled[4] * 255.0f - 240.0f) <= 1.0f);
+		CHECK(std::abs(viewSampled[6] * 255.0f - 250.0f) <= 1.0f);
+
+		// A volume is not read back.
+		bool readDone = false, readOk = true;
+		device.ReadTextureAsync(volume, TextureState::ShaderRead, [&](bool ok, std::vector<uint8_t>, uint32_t, uint32_t) {
+			readDone = true;
+			readOk = ok;
+		});
+		device.Poll();
+		CHECK(readDone);
+		CHECK_FALSE(readOk);
+
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(shader);
+		device.DestroySampler(repeat);
+		device.DestroyTexture(coarse);
+		device.DestroyTexture(volume);
+		for (const BufferHandle buffer : { points, whole, fromLevel1 })
+			device.DestroyBuffer(buffer);
 	}
 
 	TEST_CASE("rhi gpu: copies move texture regions (colour and part of a depth texture), a depth clear value lands, async reads return texels and bytes")

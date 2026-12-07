@@ -493,7 +493,6 @@ method:hearth::rhi::CommandList.BindIndexBuffer
 method:hearth::rhi::CommandList.BindPipeline
 method:hearth::rhi::CommandList.BindVertexBuffer
 method:hearth::rhi::CommandList.CopyBufferToBuffer
-method:hearth::rhi::CommandList.CopyBufferToTexture
 method:hearth::rhi::CommandList.Draw
 method:hearth::rhi::CommandList.DrawIndexed
 method:hearth::rhi::CommandList.End

@@ -84,7 +84,8 @@ namespace hearth::rhi::webgpu {
 	//     @group(0) @binding(9) var t4_1 : texture_2d<f32>;      // entry 1
 	//     @group(0) @binding(10) var s4_1 : sampler;
 	//
-	// A TextureUnfilterable slot is `texture_2d<f32>` (unfilterable-float)
+	// A slot of dimension Texture3D is `texture_3d<f32>`. A
+	// TextureUnfilterable slot is `texture_2d<f32>` (unfilterable-float)
 	// with a non-filtering sampler. Textures and read-only buffers are
 	// visible to the vertex and fragment stages, a read-write buffer to the
 	// fragment stage, everything in a compute pipeline to the compute stage.
@@ -357,6 +358,8 @@ namespace hearth::rhi::webgpu {
 			WGPUTextureView View = nullptr;
 			uint32_t Width = 0, Height = 0, MipLevels = 1;
 			uint32_t Layers = 1;
+			// A 3D texture's slices at its first level (1 for any other).
+			uint32_t Depth = 1;
 			Format PixelFormat = Format::Undefined;
 			// How the view samples (a cube texture's default view is the
 			// cube).

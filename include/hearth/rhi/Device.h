@@ -85,6 +85,13 @@ namespace hearth::rhi {
 		// or a pass rendering into a view of it); its default view is the
 		// whole texture (a cube, a cube array, a 2D array) with every mip.
 		bool     Cube = false;
+		// More than one: a volume of that many slices (a 3D texture, sampled
+		// as TextureDimension::Texture3D and filtered across its slices too).
+		// Each mip halves the width, the height and the depth. Not a cube,
+		// an array or an attachment; like a cube it is created in the
+		// sampled state, its levels written with SetTextureSubresource
+		// (layer 0, each the level's whole volume).
+		uint32_t Depth = 1;
 		SamplerKind Sampler = SamplerKind::Linear;
 		// The state the texture is in when CreateTexture returns, every
 		// subresource (its contents undefined): Undefined for one written
@@ -103,7 +110,7 @@ namespace hearth::rhi {
 		{
 			return Width == other.Width && Height == other.Height && MipLevels == other.MipLevels &&
 				PixelFormat == other.PixelFormat && Usage == other.Usage && ArrayLayers == other.ArrayLayers &&
-				Cube == other.Cube && Sampler == other.Sampler && InitialState == other.InitialState;
+				Cube == other.Cube && Depth == other.Depth && Sampler == other.Sampler && InitialState == other.InitialState;
 		}
 		bool operator!=(const TextureDesc& other) const { return !(*this == other); }
 	};
@@ -112,7 +119,9 @@ namespace hearth::rhi {
 	// mips [BaseMip, BaseMip + MipCount) of layers [BaseLayer, BaseLayer +
 	// LayerCount). A colour attachment is one mip of one layer; a sampled
 	// cube is six layers (of a cube or cube array, at a multiple of six); a
-	// cube array a multiple of six; a 2D array any number.
+	// cube array a multiple of six; a 2D array any number. A 3D texture's
+	// view is 3D (its one layer, all its slices); a 2D view of one of its
+	// slices is refused.
 	struct TextureViewDesc
 	{
 		uint32_t BaseMip = 0;
@@ -260,8 +269,10 @@ namespace hearth::rhi {
 		virtual void SetTextureData(TextureHandle handle, const void* data, uint64_t size) = 0;
 		// One mip of one layer of a texture made with CreateTexture (a cube's
 		// face, a level of a mip chain): its texels in tight rows of the
-		// texture's format (TexelBytes). The bytes reach the texture before
-		// any work submitted after the call.
+		// texture's format (TexelBytes). For a 3D texture `layer` is 0 and
+		// the data is the level's every slice, in order (width x height x
+		// depth texels at that mip). The bytes reach the texture before any
+		// work submitted after the call.
 		virtual void SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size) = 0;
 		// A view of part of a texture (TextureViewDesc), a texture handle of
 		// its own: an attachment, a sampled range, a bindless entry (on
@@ -378,7 +389,8 @@ namespace hearth::rhi {
 		// array) - after the work submitted so far, and calls `done` with it
 		// later (never inside the call): on Vulkan at the Poll after the GPU
 		// has finished the copy, on WebGPU once the browser has the bytes. A
-		// view of a cube or an array is refused (ok = false). `current` is
+		// view of a cube or an array, and a 3D texture, are refused (ok =
+		// false). `current` is
 		// the state the texture is in, and stays in (Vulkan's copy needs the
 		// layout; WebGPU ignores it). Loop thread only.
 		virtual void ReadTextureAsync(TextureHandle texture, TextureState current, TextureReadCallback done) = 0;

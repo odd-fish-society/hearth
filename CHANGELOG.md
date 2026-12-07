@@ -4,6 +4,27 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## Unreleased
+
+Sampled 3D textures. Existing callers don't need to change: a texture's
+`Depth` defaults to 1, and `TextureDimension`'s values keep their numbers.
+
+- `TextureDesc::Depth` above 1 makes a 3D (volume) texture on both devices,
+  seen as the new `TextureDimension::Texture3D` (appended to the enum; its
+  `DimensionName` is "3D"). It is one sampled volume - no cube, no array
+  layers, no attachment - created in the sampled state; each mip halves the
+  width, the height and the depth, and `SetTextureSubresource(texture, mip,
+  0, ...)` writes a level whole: its width x height x depth texels, slice
+  after slice. A resource slot of dimension `Texture3D` binds it, filtered
+  across slices and levels by the texture's own sampler (clamped, as a
+  cube's) or the binding's (a repeating one for a tiling volume): on Vulkan
+  the shader declares the bindless array at binding 0 as `sampler3D[]`, on
+  WebGPU the slot is `texture_3d<f32>`. A view of a 3D texture is 3D (a
+  range of its levels). Texture copies and `ReadTextureAsync` refuse a 3D
+  texture.
+- On Vulkan, a layered texture's creation and `SetTextureSubresource` now
+  hand it to vertex and compute shaders as well as fragment shaders.
+
 ## 0.17.0
 
 Indirect draws and dispatches. Implementations of `CommandList` add

@@ -11,6 +11,11 @@
 
 namespace hearth::rhi {
 
+	// Where a layered image or a volume may be sampled: a vertex, fragment
+	// or compute shader.
+	static constexpr VkPipelineStageFlags2 kSampledStages =
+		VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+
 	static uint32_t CalculateMipCount(uint32_t width, uint32_t height)
 	{
 		return (uint32_t)std::floor(std::log2((double)std::max(width, height))) + 1;
@@ -69,20 +74,26 @@ namespace hearth::rhi {
 	}
 
 	VulkanImage2D::VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, uint32_t mipCount, uint32_t layers, bool cube,
-		TextureUsage usage)
+		TextureUsage usage, uint32_t depth)
 		: m_RhiDevice(&rhiDevice)
 	{
 		HEARTH_ZONE_FUNCTION();
 		HEARTH_ASSERT(!cube || width == height, "a cube's faces are square");
 		HEARTH_ASSERT(!cube || (layers >= 6 && layers % 6 == 0), "a cube array's layers are six per cube");
+		const bool volume = depth > 1;
+		HEARTH_ASSERT(!volume || (!cube && layers <= 1), "a 3D texture is one volume: no cube, no array");
+		HEARTH_ASSERT(!volume || !(HasUsage(usage, TextureUsage::ColorTarget) || HasUsage(usage, TextureUsage::DepthTarget)),
+			"a 3D texture is sampled, not an attachment");
 		m_Width = width;
 		m_Height = height;
+		m_VolumeDepth = std::max(depth, 1u);
 		m_MipLevels = std::max(mipCount, 1u);
 		m_Layers = std::max(layers, 1u);
 		m_Cube = cube;
 		m_Depth = HasUsage(usage, TextureUsage::DepthTarget);
 		m_Format = format;
-		m_ViewDimension = cube ? (m_Layers > 6 ? TextureDimension::CubeArray : TextureDimension::Cube)
+		m_ViewDimension = volume ? TextureDimension::Texture3D
+			: cube ? (m_Layers > 6 ? TextureDimension::CubeArray : TextureDimension::Cube)
 			: (m_Layers > 1 ? TextureDimension::Texture2DArray : TextureDimension::Texture2D);
 		HEARTH_ASSERT(!(cube && m_Depth), "a cube is a colour texture");
 
@@ -102,9 +113,9 @@ namespace hearth::rhi {
 		VkImageCreateInfo imageCreateInfo{};
 		imageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
 		imageCreateInfo.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
-		imageCreateInfo.imageType = VK_IMAGE_TYPE_2D;
+		imageCreateInfo.imageType = volume ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
 		imageCreateInfo.format = m_Format;
-		imageCreateInfo.extent = { width, height, 1 };
+		imageCreateInfo.extent = { width, height, m_VolumeDepth };
 		imageCreateInfo.mipLevels = m_MipLevels;
 		imageCreateInfo.arrayLayers = m_Layers;
 		imageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -120,7 +131,7 @@ namespace hearth::rhi {
 		VmaAllocationCreateInfo allocCreateInfo{};
 		allocCreateInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 		VK_CHECK(vmaCreateImage(device.GetAllocator(), &imageCreateInfo, &allocCreateInfo, &m_Image, &m_Allocation, nullptr));
-		device.SetObjectName(VK_OBJECT_TYPE_IMAGE, (uint64_t)m_Image, cube ? "Cube Image" : "Layered Image");
+		device.SetObjectName(VK_OBJECT_TYPE_IMAGE, (uint64_t)m_Image, volume ? "Volume Image" : cube ? "Cube Image" : "Layered Image");
 
 		const VkImageAspectFlags aspect = m_Depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
 		VkImageViewCreateInfo viewCreateInfo{};
@@ -130,7 +141,7 @@ namespace hearth::rhi {
 		viewCreateInfo.format = m_Format;
 		viewCreateInfo.subresourceRange = { aspect, 0, m_MipLevels, 0, m_Layers };
 		VK_CHECK(vkCreateImageView(device.GetDevice(), &viewCreateInfo, nullptr, &m_ImageView));
-		device.SetObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)m_ImageView, cube ? "Cube Image View" : "Layered Image View");
+		device.SetObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)m_ImageView, volume ? "Volume Image View" : cube ? "Cube Image View" : "Layered Image View");
 
 		VkSamplerCreateInfo samplerCreateInfo{};
 		samplerCreateInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -153,7 +164,7 @@ namespace hearth::rhi {
 		toShaderRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
 		toShaderRead.srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
 		toShaderRead.srcAccessMask = VK_ACCESS_2_NONE;
-		toShaderRead.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+		toShaderRead.dstStageMask = kSampledStages;
 		toShaderRead.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
 		toShaderRead.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 		toShaderRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -177,8 +188,10 @@ namespace hearth::rhi {
 		HEARTH_ASSERT(m_CurrentLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, "UploadSubresource: only a sampled image takes uploads");
 		const uint32_t width = std::max(m_Width >> mip, 1u);
 		const uint32_t height = std::max(m_Height >> mip, 1u);
-		HEARTH_ASSERT(texelBytes != 0 && size == (uint64_t)width * height * texelBytes, "UploadSubresource: the bytes are not the level's tight rows");
-		if (mip >= m_MipLevels || layer >= m_Layers || size != (uint64_t)width * height * texelBytes)
+		const uint32_t slices = std::max(m_VolumeDepth >> mip, 1u);
+		const uint64_t levelBytes = (uint64_t)width * height * slices * texelBytes;
+		HEARTH_ASSERT(texelBytes != 0 && size == levelBytes, "UploadSubresource: the bytes are not the level's tight rows (a 3D level's every slice)");
+		if (mip >= m_MipLevels || layer >= m_Layers || texelBytes == 0 || size != levelBytes)
 			return;
 
 		VulkanDevice& device = *m_RhiDevice->GetVulkan();
@@ -208,16 +221,16 @@ namespace hearth::rhi {
 			dependency.pImageMemoryBarriers = &barrier;
 			vkCmdPipelineBarrier2(cmd, &dependency);
 		};
-		// The previous frame's sampling finishes before the copy overwrites
-		// the level (one graphics queue).
-		transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+		// The previous frame's sampling, at any stage, finishes before the
+		// copy overwrites the level (one graphics queue).
+		transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kSampledStages,
 			VK_ACCESS_2_SHADER_READ_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
 		VkBufferImageCopy copyRegion{};
 		copyRegion.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1 };
-		copyRegion.imageExtent = { width, height, 1 };
+		copyRegion.imageExtent = { width, height, slices };
 		vkCmdCopyBufferToImage(cmd, staging.GetHandle(), m_Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
 		transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-			VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+			VK_ACCESS_2_TRANSFER_WRITE_BIT, kSampledStages, VK_ACCESS_2_SHADER_READ_BIT);
 		device.EndSingleTimeCommands(cmd);
 
 		if (!device.BatchRetireStaging(staging.GetHandle(), staging.GetAllocation()))

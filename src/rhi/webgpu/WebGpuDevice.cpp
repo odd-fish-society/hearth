@@ -62,6 +62,7 @@ namespace hearth::rhi::webgpu {
 			case TextureDimension::Cube: return WGPUTextureViewDimension_Cube;
 			case TextureDimension::Texture2DArray: return WGPUTextureViewDimension_2DArray;
 			case TextureDimension::CubeArray: return WGPUTextureViewDimension_CubeArray;
+			case TextureDimension::Texture3D: return WGPUTextureViewDimension_3D;
 			default: return WGPUTextureViewDimension_2D;
 			}
 		}
@@ -787,8 +788,14 @@ namespace hearth::rhi::webgpu {
 			textureDesc.usage |= WGPUTextureUsage_StorageBinding;
 		HEARTH_ASSERT(!desc.Cube || (desc.Width == desc.Height && !depthTarget), "a cube is a square colour texture");
 		HEARTH_ASSERT(desc.ArrayLayers >= 1, "a texture has at least one layer");
-		const uint32_t layers = desc.Layers();
-		textureDesc.size = { desc.Width, desc.Height, layers };
+		HEARTH_ASSERT(desc.Depth >= 1, "a texture has at least one slice");
+		const bool volume = desc.Depth > 1;
+		HEARTH_ASSERT(!volume || (!desc.Cube && desc.ArrayLayers == 1 && !colourTarget && !depthTarget),
+			"a 3D texture is one sampled volume: no cube, no array, no attachment");
+		HEARTH_ASSERT(!volume || !initialData, "a 3D texture's levels are written with SetTextureSubresource");
+		const uint32_t layers = volume ? 1u : desc.Layers();
+		textureDesc.dimension = volume ? WGPUTextureDimension_3D : WGPUTextureDimension_2D;
+		textureDesc.size = { desc.Width, desc.Height, volume ? desc.Depth : layers };
 		textureDesc.format = format;
 		textureDesc.mipLevelCount = mips;
 		TextureEntry entry;
@@ -799,7 +806,8 @@ namespace hearth::rhi::webgpu {
 			return {};
 		}
 		// The default view is the whole texture.
-		entry.Dimension = desc.Cube ? (desc.ArrayLayers > 1 ? TextureDimension::CubeArray : TextureDimension::Cube)
+		entry.Dimension = volume ? TextureDimension::Texture3D
+			: desc.Cube ? (desc.ArrayLayers > 1 ? TextureDimension::CubeArray : TextureDimension::Cube)
 			: (desc.ArrayLayers > 1 ? TextureDimension::Texture2DArray : TextureDimension::Texture2D);
 		WGPUTextureViewDescriptor viewDesc = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
 		viewDesc.dimension = ToWgpuViewDimension(entry.Dimension);
@@ -808,14 +816,15 @@ namespace hearth::rhi::webgpu {
 		entry.Layers = layers;
 		entry.Width = desc.Width;
 		entry.Height = desc.Height;
+		entry.Depth = volume ? desc.Depth : 1u;
 		entry.MipLevels = mips;
 		entry.PixelFormat = desc.PixelFormat;
 		entry.Owned = true;
 		entry.BindlessIndex = AllocateBindlessIndex();
 		// The Vulkan descriptor's sampler: a single level filters as the
-		// desc says, depth never, a mip chain or a cube linearly through its
-		// levels; all clamp.
-		entry.DefaultLinear = !depthTarget && (mips > 1 || desc.Cube || desc.ArrayLayers > 1 || desc.Sampler == SamplerKind::Linear);
+		// desc says, depth never, a mip chain, a cube, an array or a volume
+		// linearly through its levels; all clamp.
+		entry.DefaultLinear = !depthTarget && (mips > 1 || desc.Cube || desc.ArrayLayers > 1 || volume || desc.Sampler == SamplerKind::Linear);
 		entry.DefaultSampler = DefaultSampler(entry.DefaultLinear, false, mips > 1);
 
 		if (initialData && dataSize > 0)
@@ -960,18 +969,22 @@ namespace hearth::rhi::webgpu {
 		if (!parent || !parent->Owned || parent->Retiring)
 			return {};
 		const bool parentCube = parent->Dimension == TextureDimension::Cube || parent->Dimension == TextureDimension::CubeArray;
+		// A 3D texture is seen as a volume only (WebGPU has no 2D view of a
+		// 3D texture's slices).
+		const bool volume = parent->Dimension == TextureDimension::Texture3D;
 		bool shapeOk = false;
 		switch (desc.Dimension)
 		{
-		case TextureDimension::Texture2D: shapeOk = desc.LayerCount == 1; break;
-		case TextureDimension::Texture2DArray: shapeOk = true; break;
+		case TextureDimension::Texture2D: shapeOk = !volume && desc.LayerCount == 1; break;
+		case TextureDimension::Texture2DArray: shapeOk = !volume; break;
 		case TextureDimension::Cube: shapeOk = parentCube && desc.BaseLayer % 6 == 0 && desc.LayerCount == 6; break;
 		case TextureDimension::CubeArray: shapeOk = parentCube && desc.BaseLayer % 6 == 0 && desc.LayerCount % 6 == 0; break;
+		case TextureDimension::Texture3D: shapeOk = volume && desc.BaseLayer == 0 && desc.LayerCount == 1; break;
 		}
 		const bool inRange = desc.MipCount >= 1 && desc.BaseMip + desc.MipCount <= parent->MipLevels && desc.LayerCount >= 1
 			&& desc.BaseLayer + desc.LayerCount <= parent->Layers && shapeOk;
 		HEARTH_ASSERT(inRange, "a view's mips and layers lie inside its texture (a cube view is six faces of a cube from a multiple of six, a cube "
-							   "array's a multiple of six, a 2D view one layer)");
+							   "array's a multiple of six, a 2D view one layer, a 3D texture's view 3D)");
 		if (!inRange)
 		{
 			HEARTH_LOG_ERROR(LogWebGpu, "texture view '{}' refused: mips {}+{}, layers {}+{} of a texture of {} mips and {} layers", debugName ? debugName : "",
@@ -995,6 +1008,7 @@ namespace hearth::rhi::webgpu {
 		}
 		entry.Width = std::max(parent->Width >> desc.BaseMip, 1u);
 		entry.Height = std::max(parent->Height >> desc.BaseMip, 1u);
+		entry.Depth = volume ? std::max(parent->Depth >> desc.BaseMip, 1u) : 1u;
 		entry.MipLevels = desc.MipCount;
 		entry.Layers = desc.LayerCount;
 		entry.PixelFormat = parent->PixelFormat;
@@ -1020,11 +1034,13 @@ namespace hearth::rhi::webgpu {
 			return;
 		const uint32_t width = std::max(entry->Width >> mip, 1u);
 		const uint32_t height = std::max(entry->Height >> mip, 1u);
+		// A 3D texture's level is written whole: every slice, in order.
+		const uint32_t slices = std::max(entry->Depth >> mip, 1u);
 		const uint32_t texelBytes = TexelBytes(entry->PixelFormat);
-		if (mip >= entry->MipLevels || layer >= entry->Layers || texelBytes == 0 || size != (uint64_t)width * height * texelBytes)
+		if (mip >= entry->MipLevels || layer >= entry->Layers || texelBytes == 0 || size != (uint64_t)width * height * slices * texelBytes)
 		{
-			HEARTH_LOG_ERROR(LogWebGpu, "SetTextureSubresource refused: mip {} layer {}, {} bytes (the level is {}x{} of {}-byte texels, {} mips, {} layers)",
-				mip, layer, size, width, height, texelBytes, entry->MipLevels, entry->Layers);
+			HEARTH_LOG_ERROR(LogWebGpu, "SetTextureSubresource refused: mip {} layer {}, {} bytes (the level is {}x{}x{} of {}-byte texels, {} mips, {} layers)",
+				mip, layer, size, width, height, slices, texelBytes, entry->MipLevels, entry->Layers);
 			return;
 		}
 		WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
@@ -1034,7 +1050,7 @@ namespace hearth::rhi::webgpu {
 		WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
 		layout.bytesPerRow = width * texelBytes;
 		layout.rowsPerImage = height;
-		const WGPUExtent3D extent{ width, height, 1 };
+		const WGPUExtent3D extent{ width, height, slices };
 		wgpuQueueWriteTexture(m_Queue, &destination, data, (size_t)size, &layout, &extent);
 	}
 
@@ -2323,10 +2339,12 @@ namespace hearth::rhi::webgpu {
 				const BufferEntry* src = m_Buffers.Get(c->Src);
 				const TextureEntry* dst = m_Textures.Get(c->Dst);
 				const uint32_t rowBytes = c->Width * (dst ? BytesPerPixel(dst->PixelFormat) : 0);
-				if (r.RenderPass || !src || !dst || !dst->Texture || rowBytes == 0 || rowBytes % 256 != 0)
+				const bool volume = dst && dst->Dimension == TextureDimension::Texture3D;
+				if (r.RenderPass || !src || !dst || !dst->Texture || volume || rowBytes == 0 || rowBytes % 256 != 0)
 				{
 					HEARTH_LOG_ERROR(LogWebGpu, "CopyBufferToTexture refused: {}", r.RenderPass ? "inside BeginRendering"
-						: (!src || !dst || !dst->Texture) ? "the buffer or texture is not live" : "WebGPU needs 256-byte-aligned rows");
+						: (!src || !dst || !dst->Texture) ? "the buffer or texture is not live"
+						: volume ? "a 3D texture is written with SetTextureSubresource" : "WebGPU needs 256-byte-aligned rows");
 					continue;
 				}
 				WGPUTexelCopyBufferInfo from = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
@@ -2396,10 +2414,12 @@ namespace hearth::rhi::webgpu {
 				endPasses();
 				const TextureEntry* src = m_Textures.Get(c->Src);
 				const TextureEntry* dst = m_Textures.Get(c->Dst);
-				if (r.RenderPass || !src || !dst || !src->Texture || !dst->Texture || src->PixelFormat != dst->PixelFormat)
+				const bool volume = (src && src->Dimension == TextureDimension::Texture3D) || (dst && dst->Dimension == TextureDimension::Texture3D);
+				if (r.RenderPass || !src || !dst || !src->Texture || !dst->Texture || volume || src->PixelFormat != dst->PixelFormat)
 				{
 					HEARTH_LOG_ERROR(LogWebGpu, "CopyTexture refused: {}", r.RenderPass ? "inside BeginRendering"
-						: (!src || !dst || !src->Texture || !dst->Texture) ? "a texture is not live" : "the formats differ");
+						: (!src || !dst || !src->Texture || !dst->Texture) ? "a texture is not live"
+						: volume ? "a 3D texture is not copied" : "the formats differ");
 					continue;
 				}
 				const TextureCopy& copy = c->Copy;
@@ -2431,10 +2451,12 @@ namespace hearth::rhi::webgpu {
 				const BufferEntry* dst = m_Buffers.Get(c->Dst);
 				const uint32_t texelRow = c->Width * (src ? BytesPerPixel(src->PixelFormat) : 0);
 				const uint32_t rowBytes = c->RowPitch ? c->RowPitch : texelRow;
-				if (r.RenderPass || !src || !src->Texture || !dst || texelRow == 0 || rowBytes < texelRow || rowBytes % 256 != 0)
+				const bool volume = src && src->Dimension == TextureDimension::Texture3D;
+				if (r.RenderPass || !src || !src->Texture || !dst || volume || texelRow == 0 || rowBytes < texelRow || rowBytes % 256 != 0)
 				{
 					HEARTH_LOG_ERROR(LogWebGpu, "CopyTextureToBuffer refused: {}", r.RenderPass ? "inside BeginRendering"
-						: (!src || !src->Texture || !dst) ? "the texture or buffer is not live" : "WebGPU needs 256-byte-aligned rows (CopyRowPitch)");
+						: (!src || !src->Texture || !dst) ? "the texture or buffer is not live"
+						: volume ? "a 3D texture is not copied" : "WebGPU needs 256-byte-aligned rows (CopyRowPitch)");
 					continue;
 				}
 				WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
@@ -2936,9 +2958,10 @@ struct Out {
 		AssertDeviceThread("ReadTextureAsync");
 		const TextureEntry* entry = m_Textures.Get(handle);
 		const uint32_t bpp = entry ? BytesPerPixel(entry->PixelFormat) : 0;
-		if (!entry || !entry->Texture || bpp == 0 || (IsValid(entry->Parent) && entry->Dimension != TextureDimension::Texture2D))
+		if (!entry || !entry->Texture || bpp == 0 || (IsValid(entry->Parent) && entry->Dimension != TextureDimension::Texture2D)
+			|| entry->Dimension == TextureDimension::Texture3D)
 		{
-			HEARTH_LOG_ERROR(LogWebGpu, "ReadTextureAsync of an invalid texture, one of an unknown format, or a view that is not 2D");
+			HEARTH_LOG_ERROR(LogWebGpu, "ReadTextureAsync of an invalid texture, one of an unknown format, a view that is not 2D, or a 3D texture");
 			m_RefusedReads.push_back([done = std::move(done)] { done(false, {}, 0, 0); });
 			return;
 		}

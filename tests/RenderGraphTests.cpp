@@ -449,6 +449,23 @@ namespace hearth::rg_tests {
 		CHECK(device.TextureCreates == 2);
 	}
 
+	TEST_CASE("rendergraph: the pool recreates a texture whose depth changed, and keeps one whose desc did not")
+	{
+		rg::TransientTexturePool pool;
+		MockDevice device;
+		rhi::TextureDesc desc;
+		desc.Width = 16;
+		desc.Height = 16;
+		desc.Depth = 16;
+		const uint64_t key = rg::TransientTexturePool::MakeKey(0, 0);
+		const rhi::TextureHandle first = pool.GetOrCreate(device, key, desc, "volume");
+		CHECK(pool.GetOrCreate(device, key, desc, "volume").Index == first.Index);
+		CHECK(device.TextureCreates == 1);
+		desc.Depth = 32;
+		CHECK(pool.GetOrCreate(device, key, desc, "volume").Index != first.Index);
+		CHECK(device.TextureCreates == 2);
+	}
+
 	TEST_CASE("rendergraph: the pool reuses a transient across frames and carries its state")
 	{
 		rg::TransientTexturePool pool;

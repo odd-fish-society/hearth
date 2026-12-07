@@ -139,15 +139,22 @@ namespace hearth::rhi {
 
 		virtual void CopyBufferToBuffer(BufferHandle src, BufferHandle dst,
 			uint64_t srcOffset, uint64_t dstOffset, uint64_t size) = 0;
+		// Copies tight rows from the buffer's start into level 0 of the
+		// texture's first layer, a width x height rectangle at its corner
+		// (WebGPU takes only rows of a multiple of 256 bytes). A 3D texture
+		// is refused (logged, nothing recorded): its levels are
+		// written with Device::SetTextureSubresource.
 		virtual void CopyBufferToTexture(BufferHandle src, TextureHandle dst,
 			uint32_t width, uint32_t height) = 0;
 		// `rowPitch` is the buffer's bytes per row: 0 packs the rows tightly,
-		// which WebGPU accepts only for 256-byte rows (CopyRowPitch).
+		// which WebGPU accepts only for 256-byte rows (CopyRowPitch). A 3D
+		// texture is refused (logged, nothing recorded).
 		virtual void CopyTextureToBuffer(TextureHandle src, BufferHandle dst,
 			uint32_t width, uint32_t height, uint32_t rowPitch) = 0;
 		// Outside BeginRendering. A depth copy of part of a subresource
 		// draws on WebGPU (which copies depth whole only); either way the
-		// destination holds the source's values.
+		// destination holds the source's values. A copy naming a 3D texture
+		// is refused (logged, nothing recorded).
 		virtual void CopyTexture(TextureHandle src, TextureHandle dst, const TextureCopy& copy) = 0;
 
 		// timed = false: a debug label only (RenderDoc/Nsight), no GPU

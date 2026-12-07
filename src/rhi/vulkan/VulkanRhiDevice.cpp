@@ -569,6 +569,12 @@ namespace hearth::rhi {
 
 	void VulkanCommandList::CopyBufferToTexture(BufferHandle src, TextureHandle dst, uint32_t width, uint32_t height)
 	{
+		VulkanRhiDevice::CopyTarget target;
+		if (m_Device->GetCopyTarget(dst, target) && target.Dimension == TextureDimension::Texture3D)
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "CopyBufferToTexture: a 3D texture is written with SetTextureSubresource - skipped");
+			return;
+		}
 		VkBufferImageCopy region{};
 		region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
 		region.imageExtent = { width, height, 1 };
@@ -578,11 +584,17 @@ namespace hearth::rhi {
 
 	void VulkanCommandList::CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch)
 	{
+		VulkanRhiDevice::CopyTarget source;
+		const bool known = m_Device->GetCopyTarget(src, source);
+		if (known && source.Dimension == TextureDimension::Texture3D)
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "CopyTextureToBuffer: a 3D texture is not copied - skipped");
+			return;
+		}
 		VkBufferImageCopy region{};
 		if (rowPitch != 0)
 		{
-			VulkanRhiDevice::CopyTarget source;
-			const uint32_t texel = m_Device->GetCopyTarget(src, source) ? TexelBytes(source.Format) : 0;
+			const uint32_t texel = known ? TexelBytes(source.Format) : 0;
 			HEARTH_ASSERT(texel != 0 && rowPitch % texel == 0 && rowPitch / texel >= width,
 				"CopyTextureToBuffer: a row pitch is a whole number of texels, at least the copy's width");
 			if (texel != 0)
@@ -620,6 +632,11 @@ namespace hearth::rhi {
 		if (!m_Device->GetCopyTarget(src, from) || !m_Device->GetCopyTarget(dst, to))
 		{
 			HEARTH_LOG_ERROR(::hearth::LogVulkan, "CopyTexture: the source or destination is not a live texture - skipped");
+			return;
+		}
+		if (from.Dimension == TextureDimension::Texture3D || to.Dimension == TextureDimension::Texture3D)
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "CopyTexture: a 3D texture is not copied - skipped");
 			return;
 		}
 		VkImageCopy region{};
@@ -1974,12 +1991,17 @@ namespace hearth::rhi {
 		HEARTH_ASSERT(!(colourTarget && depthTarget), "a render target is colour or depth, not both");
 		HEARTH_ASSERT(!depthTarget || desc.PixelFormat == Format::D32_SFLOAT, "a depth target is D32_SFLOAT");
 		HEARTH_ASSERT(desc.ArrayLayers >= 1, "a texture has at least one layer");
-		if (desc.Cube || desc.ArrayLayers > 1 || HasUsage(desc.Usage, TextureUsage::Storage) || ((colourTarget || depthTarget) && desc.MipLevels > 1))
+		HEARTH_ASSERT(desc.Depth >= 1, "a texture has at least one slice");
+		HEARTH_ASSERT(desc.Depth == 1 || (!desc.Cube && desc.ArrayLayers == 1 && !colourTarget && !depthTarget),
+			"a 3D texture is one sampled volume: no cube, no array, no attachment");
+		if (desc.Cube || desc.ArrayLayers > 1 || desc.Depth > 1 || HasUsage(desc.Usage, TextureUsage::Storage)
+			|| ((colourTarget || depthTarget) && desc.MipLevels > 1))
 		{
-			// The layered path: created sampled, written a subresource at a
-			// time.
-			HEARTH_ASSERT(!initialData, "a layered texture's levels are written with SetTextureSubresource");
-			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), desc.MipLevels, desc.Layers(), desc.Cube, desc.Usage);
+			// The layered path (a volume too): created sampled, written a
+			// subresource at a time.
+			HEARTH_ASSERT(!initialData, "a layered or 3D texture's levels are written with SetTextureSubresource");
+			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), desc.MipLevels, desc.Layers(), desc.Cube, desc.Usage,
+				std::max(desc.Depth, 1u));
 		}
 		else if (colourTarget || depthTarget)
 		{
@@ -2178,20 +2200,24 @@ namespace hearth::rhi {
 		if (!parentEntry || !parentEntry->Owned)
 			return {};
 		VulkanImage2D& image = *parentEntry->Owned;
+		// A 3D image is seen as a volume only: a 2D view of its slices
+		// would need the image made 2D-array compatible.
+		const bool volume = image.GetViewDimension() == TextureDimension::Texture3D;
 		bool shapeOk = false;
 		switch (desc.Dimension)
 		{
-		case TextureDimension::Texture2D: shapeOk = desc.LayerCount == 1; break;
-		case TextureDimension::Texture2DArray: shapeOk = true; break;
+		case TextureDimension::Texture2D: shapeOk = !volume && desc.LayerCount == 1; break;
+		case TextureDimension::Texture2DArray: shapeOk = !volume; break;
 		case TextureDimension::Cube: shapeOk = image.IsCube() && desc.BaseLayer % 6 == 0 && desc.LayerCount == 6; break;
 		case TextureDimension::CubeArray:
 			shapeOk = image.IsCube() && desc.BaseLayer % 6 == 0 && desc.LayerCount % 6 == 0 && m_Vulkan.IsImageCubeArraySupported();
 			break;
+		case TextureDimension::Texture3D: shapeOk = volume && desc.BaseLayer == 0 && desc.LayerCount == 1; break;
 		}
 		const bool inRange = desc.MipCount >= 1 && desc.BaseMip + desc.MipCount <= image.GetMipLevels() && desc.LayerCount >= 1
 			&& desc.BaseLayer + desc.LayerCount <= image.GetLayers() && shapeOk;
 		HEARTH_ASSERT(inRange, "a view's mips and layers lie inside its texture (a cube view is six faces of a cube from a multiple of six, a cube "
-							   "array's a multiple of six, a 2D view one layer)");
+							   "array's a multiple of six, a 2D view one layer, a 3D texture's view 3D)");
 		if (!inRange)
 			return {};
 
@@ -2209,7 +2235,8 @@ namespace hearth::rhi {
 		VulkanCheckResult(vkCreateImageView(m_Vulkan.GetDevice(), &viewInfo, nullptr, &view->View), "vkCreateImageView", __FILE__, __LINE__);
 		m_Vulkan.SetObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)view->View, debugName ? debugName : "Texture View");
 		// A cube view is sampled through the shaders' samplerCube alias of
-		// the bindless binding, a 2D one through sampler2D.
+		// the bindless binding, a 3D one through sampler3D, a 2D one through
+		// sampler2D.
 		view->Dimension = desc.Dimension;
 		view->BindlessIndex = AllocateBindlessTextureIndex();
 		WriteTextureDescriptor(view->BindlessIndex, view->View, image.GetSampler(),
@@ -2468,7 +2495,7 @@ namespace hearth::rhi {
 		if (!GetCopyTarget(texture, source) || (source.Dimension != TextureDimension::Texture2D && source.Dimension != TextureDimension::Cube
 													&& source.Dimension != TextureDimension::Texture2DArray && source.Dimension != TextureDimension::CubeArray))
 		{
-			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReadTextureAsync: not a live texture - refused");
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReadTextureAsync: not a live 2D, cube or array texture - refused");
 			RefuseRead(std::move(done));
 			return;
 		}

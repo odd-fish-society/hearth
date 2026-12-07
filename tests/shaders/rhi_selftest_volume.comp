@@ -1,0 +1,36 @@
+#version 450
+#extension GL_EXT_nonuniform_qualifier : require
+
+// The RHI self-test's 3D texture check: samples a volume slot at each
+// requested point and level (xyz = the coordinate, w = the level) and writes
+// the red channel to a read-write buffer slot.
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform PushConstants
+{
+	uint u_Count;
+	uint u_Pad[3];
+	uint r_Volume; // Texture, Texture3D
+	uint r_Points; // Buffer
+	uint r_Out;    // BufferRW
+} pc;
+
+layout(set = 0, binding = 0) uniform sampler3D u_Volumes[];
+layout(set = 0, binding = 1) readonly buffer PointBlock
+{
+	vec4 points[];
+} u_Points[];
+layout(set = 0, binding = 1) buffer OutBlock
+{
+	float values[];
+} u_Out[];
+
+void main()
+{
+	const uint i = gl_GlobalInvocationID.x;
+	if (i >= pc.u_Count)
+		return;
+	const vec4 point = u_Points[pc.r_Points].points[i];
+	u_Out[pc.r_Out].values[i] = textureLod(u_Volumes[pc.r_Volume], point.xyz, point.w).r;
+}
