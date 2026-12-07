@@ -9,6 +9,10 @@ the API; every entry says what callers need to change.
 Sampled 3D textures. Existing callers don't need to change: a texture's
 `Depth` defaults to 1, and `TextureDimension`'s values keep their numbers.
 
+- Fixed: on Vulkan, `TextureState::ShaderRead` and `DepthShaderRead`
+  covered only the fragment stage, so a compute or vertex shader reading a
+  texture an earlier pass wrote was not ordered after the write. Both now
+  cover the vertex, fragment and compute stages.
 - `TextureDesc::Depth` above 1 makes a 3D (volume) texture on both devices,
   seen as the new `TextureDimension::Texture3D` (appended to the enum; its
   `DimensionName` is "3D"). It is one sampled volume - no cube, no array

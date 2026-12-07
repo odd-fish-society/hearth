@@ -130,8 +130,12 @@ namespace hearth::rhi {
 			// those samples before the next cast (the WAR edge).
 			case TextureState::DepthRead:    return VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT
 				| VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-			case TextureState::ShaderRead:   return VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-			case TextureState::DepthShaderRead: return VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+			// A sampled read by any shader stage: a vertex stage (a heightfield),
+			// a fragment stage, or a compute pass reading a texture an earlier
+			// pass drew. One state for all, so a barrier into it makes the
+			// writes visible to whichever stage reads.
+			case TextureState::ShaderRead:   return VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+			case TextureState::DepthShaderRead: return VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 			case TextureState::TransferSrc:  return VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 			case TextureState::TransferDst:  return VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 			case TextureState::Present:      return VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
