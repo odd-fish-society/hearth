@@ -324,6 +324,7 @@ namespace hearth::rhi::webgpu {
 			WGPUBuffer Buffer = nullptr;
 			uint64_t Size = 0;
 			bool Storage = false; // made with BufferUsage::Storage
+			bool Indirect = false; // made with BufferUsage::Indirect
 			bool Readback = false; // made with BufferUsage::Readback: mappable, read in place
 			bool Retiring = false;
 			// An index buffer's CPU copy and the edge list built from it for

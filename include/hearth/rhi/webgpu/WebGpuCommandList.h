@@ -42,6 +42,9 @@ namespace hearth::rhi::webgpu {
 		struct Draw { uint32_t VertexCount, InstanceCount, FirstVertex, FirstInstance; };
 		struct DrawIndexed { uint32_t IndexCount, InstanceCount, FirstIndex; int32_t VertexOffset; uint32_t FirstInstance; };
 		struct Dispatch { uint32_t X, Y, Z; };
+		struct DrawIndirect { BufferHandle Arguments; uint64_t Offset; };
+		struct DrawIndexedIndirect { BufferHandle Arguments; uint64_t Offset; };
+		struct DispatchIndirect { BufferHandle Arguments; uint64_t Offset; };
 		struct CopyBufferToBuffer { BufferHandle Src, Dst; uint64_t SrcOffset, DstOffset, Size; };
 		struct CopyBufferToTexture { BufferHandle Src; TextureHandle Dst; uint32_t Width, Height; };
 		struct CopyTextureToBuffer { TextureHandle Src; BufferHandle Dst; uint32_t Width, Height, RowPitch; };
@@ -68,7 +71,7 @@ namespace hearth::rhi::webgpu {
 		struct SetResources { uint32_t First, Count; };
 
 		using Command = std::variant<BeginRendering, EndRendering, SetViewport, SetScissor, BindPipeline, PushConstants,
-			BindVertexBuffer, BindIndexBuffer, Draw, DrawIndexed, Dispatch, CopyBufferToBuffer, CopyBufferToTexture, CopyTextureToBuffer,
+			BindVertexBuffer, BindIndexBuffer, Draw, DrawIndexed, Dispatch, DrawIndirect, DrawIndexedIndirect, DispatchIndirect, CopyBufferToBuffer, CopyBufferToTexture, CopyTextureToBuffer,
 			SetResources, CopyTexture, BeginLabel, EndLabel>;
 
 	} // namespace cmd
@@ -114,6 +117,9 @@ namespace hearth::rhi::webgpu {
 		void Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) override;
 		void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) override;
 		void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) override;
+		void DrawIndirect(BufferHandle arguments, uint64_t offset) override;
+		void DrawIndexedIndirect(BufferHandle arguments, uint64_t offset) override;
+		void DispatchIndirect(BufferHandle arguments, uint64_t offset) override;
 
 		// WebGPU's copies need 4-byte sizes and offsets, and a texture
 		// copy's rows 256-byte aligned: a copy that is not is refused with

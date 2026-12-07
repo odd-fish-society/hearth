@@ -159,6 +159,216 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyBuffer(buffer);
 	}
 
+	TEST_CASE("rhi gpu: a dispatch's arguments written by a compute pass drive an indirect dispatch, through the render graph's indirect barrier")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		const ShaderHandle shader = device.CreateShader(std::span<const uint32_t>(kRhiSelftestFillSpirv), ShaderStage::Compute, "rhi_selftest_fill.comp");
+		ComputePipelineDesc desc;
+		desc.ComputeShader = shader;
+		desc.PushConstantSize = 2 * sizeof(uint32_t);
+		const PipelineHandle pipeline = device.CreateComputePipeline(desc, "fill");
+
+		// The fill writes values[i] = 3i + 7: into the arguments buffer, its
+		// first three are the groups (7, 10, 13).
+		BufferDesc argumentsDesc;
+		argumentsDesc.Size = 4 * sizeof(uint32_t);
+		argumentsDesc.Usage = BufferUsage::Storage | BufferUsage::Indirect;
+		const BufferHandle arguments = device.CreateBuffer(argumentsDesc, "dispatch arguments");
+		BufferDesc targetDesc;
+		targetDesc.Size = kCount * sizeof(uint32_t);
+		targetDesc.HostVisible = true;
+		targetDesc.Usage = BufferUsage::Storage;
+		const BufferHandle target = device.CreateBuffer(targetDesc, "indirect fill target");
+		const std::vector<uint32_t> zeros(kCount, 0u);
+		device.SetBufferData(target, zeros.data(), targetDesc.Size);
+		const uint32_t argumentsIndex = device.GetBindlessIndex(arguments);
+		const uint32_t targetIndex = device.GetBindlessIndex(target);
+		gpu.BeginFrame(1);
+		gpu.BeginFrame(2);
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGBuffer argumentsRg = graph.ImportBuffer(arguments, BufferState::Undefined);
+		const rg::RGBuffer targetRg = graph.ImportBuffer(target, BufferState::Undefined);
+		auto& write = graph.AddPass("Write Arguments");
+		write.Write(argumentsRg, BufferState::ComputeWrite);
+		write.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			const uint32_t push[2] = { argumentsIndex, 3 };
+			list.BindPipeline(pipeline);
+			list.BindGlobalSet();
+			list.PushConstants(kPushStageCompute, 0, push, sizeof(push));
+			list.Dispatch(1, 1, 1);
+		});
+		auto& fill = graph.AddPass("Indirect Fill");
+		fill.Read(argumentsRg, BufferState::Indirect);
+		fill.Write(targetRg, BufferState::ComputeWrite);
+		fill.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			const uint32_t push[2] = { targetIndex, kCount };
+			list.BindPipeline(pipeline);
+			list.BindGlobalSet();
+			list.PushConstants(kPushStageCompute, 0, push, sizeof(push));
+			list.DispatchIndirect(arguments, 0);
+		});
+		auto& readback = graph.AddPass("Readback");
+		readback.Write(targetRg, BufferState::HostRead);
+		graph.Compile();
+		bool computeToIndirect = false;
+		for (const auto& barrier : graph.GetCompiledBarriers())
+			computeToIndirect |= barrier.IsBuffer && barrier.BufferFrom == BufferState::ComputeWrite && barrier.BufferTo == BufferState::Indirect;
+		CHECK(computeToIndirect);
+
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		// Seven groups of 64 along x (y and z repeat them): the first 448
+		// values, and nothing after.
+		const uint32_t* values = static_cast<const uint32_t*>(device.GetBufferMappedData(target));
+		REQUIRE(values != nullptr);
+		uint32_t wrong = 0;
+		for (uint32_t i = 0; i < kCount; i++)
+			if (values[i] != (i < 7u * 64u ? i * 3u + 7u : 0u))
+				wrong++;
+		CHECK(wrong == 0u);
+
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(shader);
+		device.DestroyBuffer(arguments);
+		device.DestroyBuffer(target);
+	}
+
+	TEST_CASE("rhi gpu: indirect draws read their counts from a buffer, an indexed one too, and a zero-instance one draws nothing")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		constexpr uint32_t kSize = 8;
+		constexpr uint32_t kFirst = 0xFF0000FFu, kSecond = 0xFF00FF00u, kNever = 0xFFFF0000u;
+
+		TextureDesc colourDesc;
+		colourDesc.Width = kSize;
+		colourDesc.Height = kSize;
+		colourDesc.PixelFormat = Format::R8G8B8A8_UNORM;
+		colourDesc.Usage |= rhi::TextureUsage::ColorTarget;
+		const TextureHandle colour = device.CreateTexture(colourDesc, nullptr, 0, "indirect target");
+
+		// Three full-screen triangles, one value each.
+		struct Vertex
+		{
+			float Position[2];
+			uint32_t Value;
+		};
+		const Vertex vertices[9] = {
+			{ { -1.0f, -1.0f }, kFirst }, { { 3.0f, -1.0f }, kFirst }, { { -1.0f, 3.0f }, kFirst },
+			{ { -1.0f, -1.0f }, kSecond }, { { 3.0f, -1.0f }, kSecond }, { { -1.0f, 3.0f }, kSecond },
+			{ { -1.0f, -1.0f }, kNever }, { { 3.0f, -1.0f }, kNever }, { { -1.0f, 3.0f }, kNever },
+		};
+		BufferDesc vertexDesc;
+		vertexDesc.Size = sizeof vertices;
+		vertexDesc.HostVisible = true;
+		vertexDesc.Usage = BufferUsage::Vertex;
+		const BufferHandle vertexBuffer = device.CreateBuffer(vertexDesc, "indirect vertices");
+		device.SetBufferData(vertexBuffer, vertices, sizeof vertices, 0);
+		const uint32_t indices[3] = { 0, 1, 2 };
+		BufferDesc indexDesc;
+		indexDesc.Size = sizeof indices;
+		indexDesc.HostVisible = true;
+		indexDesc.Usage = BufferUsage::Index;
+		const BufferHandle indexBuffer = device.CreateBuffer(indexDesc, "indirect indices");
+		device.SetBufferData(indexBuffer, indices, sizeof indices, 0);
+
+		// The first triangle; the second through the index buffer (vertex
+		// offset 3); the third with no instances.
+		const uint32_t args[13] = {
+			3, 1, 0, 0,
+			3, 1, 0, 3, 0,
+			3, 0, 6, 0,
+		};
+		BufferDesc argumentsDesc;
+		argumentsDesc.Size = sizeof args;
+		argumentsDesc.HostVisible = true;
+		argumentsDesc.Usage = BufferUsage::Indirect;
+		const BufferHandle arguments = device.CreateBuffer(argumentsDesc, "draw arguments");
+		device.SetBufferData(arguments, args, sizeof args, 0);
+
+		const ShaderHandle vertex = device.CreateShader(std::span<const uint32_t>(kRhiSelftestUintVertSpirv), ShaderStage::Vertex, "rhi_selftest_uint.vert");
+		const ShaderHandle fragment = device.CreateShader(std::span<const uint32_t>(kRhiSelftestUintFragSpirv), ShaderStage::Fragment, "rhi_selftest_uint.frag");
+		PipelineStateDesc desc;
+		desc.VertexShader = vertex;
+		desc.FragmentShader = fragment;
+		desc.VertexStride = sizeof(Vertex);
+		const PipelineStateDesc::Attribute attributes[] = {
+			{ 0, Format::R32G32_SFLOAT, offsetof(Vertex, Position) },
+			{ 1, Format::R32_UINT, offsetof(Vertex, Value) },
+		};
+		desc.VertexAttributes = attributes;
+		desc.EnableBlend = false;
+		desc.ColorAttachmentFormats[0] = Format::R8G8B8A8_UNORM;
+		desc.ColorAttachmentCount = 1;
+		const PipelineHandle pipeline = device.CreatePipeline(desc, "indirect draws");
+		REQUIRE(IsValid(pipeline));
+
+		BufferDesc readbackDesc;
+		readbackDesc.Size = kSize * kSize * 4;
+		readbackDesc.HostVisible = true;
+		readbackDesc.Usage = BufferUsage::TransferDst;
+		const BufferHandle readback = device.CreateBuffer(readbackDesc, "indirect readback");
+		gpu.BeginFrame(1);
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGTexture colourTarget = graph.Import(colour, TextureState::Undefined);
+		const rg::RGBuffer argumentsRg = graph.ImportBuffer(arguments, BufferState::Undefined);
+		const rg::RGBuffer readbackTarget = graph.ImportBuffer(readback, BufferState::Undefined);
+		auto& draw = graph.AddPass("Draw");
+		draw.Read(argumentsRg, BufferState::Indirect);
+		draw.Write(colourTarget, TextureState::RenderTarget);
+		draw.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.Colors[0] = colour;
+			list.BeginRendering({ &attachments, 1 });
+			list.SetViewport(0.0f, 0.0f, (float)kSize, (float)kSize, 0.0f, 1.0f);
+			list.SetScissor(0, 0, kSize, kSize);
+			list.BindPipeline(pipeline);
+			list.BindVertexBuffer(vertexBuffer, 0);
+			list.BindIndexBuffer(indexBuffer, 0);
+			list.DrawIndirect(arguments, 0);
+			list.DrawIndexedIndirect(arguments, 16);
+			list.DrawIndirect(arguments, 36);
+			list.EndRendering();
+		});
+		auto& copy = graph.AddPass("Copy");
+		copy.Read(colourTarget, TextureState::TransferSrc);
+		copy.Write(readbackTarget, BufferState::TransferDst);
+		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(colour, readback, kSize, kSize, 0); });
+		auto& host = graph.AddPass("Readback");
+		host.Write(readbackTarget, BufferState::HostRead);
+		graph.Compile();
+
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		const uint8_t* pixels = static_cast<const uint8_t*>(device.GetBufferMappedData(readback));
+		REQUIRE(pixels != nullptr);
+		uint32_t wrong = 0;
+		for (uint32_t i = 0; i < kSize * kSize; i++)
+		{
+			uint32_t texel;
+			std::memcpy(&texel, pixels + i * 4, sizeof texel);
+			if (texel != kSecond)
+				wrong++;
+		}
+		CAPTURE(pixels[0]);
+		CAPTURE(pixels[1]);
+		CHECK(wrong == 0u);
+
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(vertex);
+		device.DestroyShader(fragment);
+		device.DestroyBuffer(vertexBuffer);
+		device.DestroyBuffer(indexBuffer);
+		device.DestroyBuffer(arguments);
+		device.DestroyBuffer(readback);
+		device.DestroyTexture(colour);
+	}
+
 	TEST_CASE("rhi gpu: a destroyed texture stays resolvable to records, and its bindless index live, until the retire queue frees it")
 	{
 		Gpu gpu;
@@ -1074,6 +1284,29 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyTexture(atlas);
 	}
 
+
+	TEST_CASE("rhi gpu: a texture made with initial data keeps its format: 32-bit float texels read back as written")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		constexpr uint32_t kSize = 5; // a row of 20 bytes: no 4-texel alignment to lean on
+		std::vector<float> values(kSize * kSize);
+		for (uint32_t i = 0; i < kSize * kSize; i++)
+			values[i] = 0.125f * (float)i - 1.5f;
+		TextureDesc desc;
+		desc.Width = kSize;
+		desc.Height = kSize;
+		desc.PixelFormat = Format::R32_SFLOAT;
+		desc.Usage = TextureUsage::Sampled | TextureUsage::CopySrc;
+		desc.Sampler = SamplerKind::Nearest;
+		const TextureHandle texture = device.CreateTexture(desc, values.data(), values.size() * sizeof(float), "float texels");
+		REQUIRE(IsValid(texture));
+		uint32_t width = 0, height = 0;
+		const std::vector<uint8_t> bytes = ReadBack(device, texture, TextureState::ShaderRead, width, height);
+		REQUIRE(bytes.size() == values.size() * sizeof(float));
+		CHECK(std::memcmp(bytes.data(), values.data(), bytes.size()) == 0);
+		device.DestroyTexture(texture);
+	}
 
 	TEST_CASE("rhi gpu: a pass with a render area clears and renders only that rectangle; an adopted view is an attachment, and a slot with its owner's bindless entry")
 	{

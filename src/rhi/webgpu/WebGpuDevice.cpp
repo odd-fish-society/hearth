@@ -567,6 +567,8 @@ namespace hearth::rhi::webgpu {
 			usage |= WGPUBufferUsage_Index;
 		if (HasUsage(desc.Usage, BufferUsage::Storage))
 			usage |= WGPUBufferUsage_Storage;
+		if (HasUsage(desc.Usage, BufferUsage::Indirect))
+			usage |= WGPUBufferUsage_Indirect;
 		WGPUBufferDescriptor bufferDesc = WGPU_BUFFER_DESCRIPTOR_INIT;
 		bufferDesc.label = Label(debugName);
 		bufferDesc.usage = usage;
@@ -575,6 +577,7 @@ namespace hearth::rhi::webgpu {
 		entry.Buffer = wgpuDeviceCreateBuffer(m_Device, &bufferDesc);
 		entry.Size = desc.Size;
 		entry.Storage = HasUsage(desc.Usage, BufferUsage::Storage);
+		entry.Indirect = HasUsage(desc.Usage, BufferUsage::Indirect);
 		entry.Readback = readback;
 		// A line pipeline draws an index buffer's edges, built from a copy.
 		if (HasUsage(desc.Usage, BufferUsage::Index))
@@ -1996,6 +1999,62 @@ namespace hearth::rhi::webgpu {
 			}
 			return true;
 		};
+		// The compute pass's state for a dispatch: the bindings, the pipeline,
+		// the push constants (a compute pass opened when none is).
+		const auto prepareDispatch = [&]() -> bool {
+			const PipelineEntry* pipeline = m_Pipelines.Get(r.Pipeline);
+			if (r.RenderPass || !pipeline || !pipeline->Compute)
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "a dispatch {} - skipped", r.RenderPass ? "inside BeginRendering" : "with no compute pipeline bound");
+				return false;
+			}
+			WGPUBindGroup group0 = m_EmptyGroup;
+			if (!pipeline->Group0.Empty())
+			{
+				group0 = MakeGroup0(pipeline->Group0, r.Resources, r.Entries);
+				if (!group0)
+					return false;
+			}
+			if (!r.ComputePass)
+			{
+				WGPUComputePassDescriptor passDesc = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+				passDesc.timestampWrites = timePass();
+				r.ComputePass = wgpuCommandEncoderBeginComputePass(r.Encoder, &passDesc);
+				r.PushSet = false;
+			}
+			wgpuComputePassEncoderSetBindGroup(r.ComputePass, 0, group0, 0, nullptr);
+			wgpuComputePassEncoderSetPipeline(r.ComputePass, pipeline->Compute);
+			if (pushOffset(*pipeline))
+			{
+				wgpuComputePassEncoderSetBindGroup(r.ComputePass, 1, m_PushGroup[1], 1, &r.PushOffset);
+				r.PushSet = true;
+			}
+			return true;
+		};
+		// An indirect call's argument buffer: live, made with
+		// BufferUsage::Indirect, the arguments inside it at an aligned offset.
+		const auto indirectArguments = [&](BufferHandle handle, uint64_t offset, uint64_t size) -> const BufferEntry* {
+			const BufferEntry* arguments = m_Buffers.Get(handle);
+			if (!arguments || !arguments->Indirect || offset % 4 != 0 || offset + size > arguments->Size)
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "an indirect call {} - skipped", !arguments ? "whose argument buffer is not live"
+					: !arguments->Indirect ? "whose argument buffer was made without BufferUsage::Indirect"
+					: "whose arguments are misaligned or past the buffer's end");
+				return nullptr;
+			}
+			return arguments;
+		};
+		// A line pipeline draws edges it builds from counts the CPU knows,
+		// which an indirect draw's are not.
+		const auto notLines = [&]() -> bool {
+			const PipelineEntry* pipeline = m_Pipelines.Get(r.Pipeline);
+			if (pipeline && pipeline->Lines)
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "an indirect draw with a line-fill pipeline (its edges need the counts on the CPU) - skipped");
+				return false;
+			}
+			return true;
+		};
 
 		const std::vector<uint8_t>& bytes = list.Bytes();
 		for (const cmd::Command& command : list.Commands())
@@ -2224,34 +2283,26 @@ namespace hearth::rhi::webgpu {
 			}
 			else if (const auto* c = std::get_if<cmd::Dispatch>(&command))
 			{
-				const PipelineEntry* pipeline = m_Pipelines.Get(r.Pipeline);
-				if (r.RenderPass || !pipeline || !pipeline->Compute)
-				{
-					HEARTH_LOG_ERROR(LogWebGpu, "a dispatch {} - skipped", r.RenderPass ? "inside BeginRendering" : "with no compute pipeline bound");
-					continue;
-				}
-				WGPUBindGroup group0 = m_EmptyGroup;
-				if (!pipeline->Group0.Empty())
-				{
-					group0 = MakeGroup0(pipeline->Group0, r.Resources, r.Entries);
-					if (!group0)
-						continue;
-				}
-				if (!r.ComputePass)
-				{
-					WGPUComputePassDescriptor passDesc = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
-					passDesc.timestampWrites = timePass();
-					r.ComputePass = wgpuCommandEncoderBeginComputePass(r.Encoder, &passDesc);
-					r.PushSet = false;
-				}
-				wgpuComputePassEncoderSetBindGroup(r.ComputePass, 0, group0, 0, nullptr);
-				wgpuComputePassEncoderSetPipeline(r.ComputePass, pipeline->Compute);
-				if (pushOffset(*pipeline))
-				{
-					wgpuComputePassEncoderSetBindGroup(r.ComputePass, 1, m_PushGroup[1], 1, &r.PushOffset);
-					r.PushSet = true;
-				}
-				wgpuComputePassEncoderDispatchWorkgroups(r.ComputePass, c->X, c->Y, c->Z);
+				if (prepareDispatch())
+					wgpuComputePassEncoderDispatchWorkgroups(r.ComputePass, c->X, c->Y, c->Z);
+			}
+			else if (const auto* c = std::get_if<cmd::DispatchIndirect>(&command))
+			{
+				const BufferEntry* arguments = indirectArguments(c->Arguments, c->Offset, 12);
+				if (arguments && prepareDispatch())
+					wgpuComputePassEncoderDispatchWorkgroupsIndirect(r.ComputePass, arguments->Buffer, c->Offset);
+			}
+			else if (const auto* c = std::get_if<cmd::DrawIndirect>(&command))
+			{
+				const BufferEntry* arguments = indirectArguments(c->Arguments, c->Offset, 16);
+				if (arguments && notLines() && prepareDraw(false))
+					wgpuRenderPassEncoderDrawIndirect(r.RenderPass, arguments->Buffer, c->Offset);
+			}
+			else if (const auto* c = std::get_if<cmd::DrawIndexedIndirect>(&command))
+			{
+				const BufferEntry* arguments = indirectArguments(c->Arguments, c->Offset, 20);
+				if (arguments && notLines() && prepareDraw(true))
+					wgpuRenderPassEncoderDrawIndexedIndirect(r.RenderPass, arguments->Buffer, c->Offset);
 			}
 			else if (const auto* c = std::get_if<cmd::CopyBufferToBuffer>(&command))
 			{
@@ -2694,7 +2745,8 @@ struct Out {
 				work += (*list)->WorkCount();
 				for (const cmd::Command& command : (*list)->Commands())
 				{
-					passes += std::holds_alternative<cmd::BeginRendering>(command) || std::holds_alternative<cmd::Dispatch>(command) ? 1u : 0u;
+					passes += std::holds_alternative<cmd::BeginRendering>(command) || std::holds_alternative<cmd::Dispatch>(command)
+						|| std::holds_alternative<cmd::DispatchIndirect>(command) ? 1u : 0u;
 					if (const auto* label = std::get_if<cmd::BeginLabel>(&command))
 						timedLabels = timedLabels || label->Timed;
 				}

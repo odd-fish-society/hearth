@@ -38,6 +38,9 @@ namespace hearth::rhi {
 		// WebGPU: a mappable buffer, which allows no use but TransferDst).
 		// From the read's call until its callback, no work may write it.
 		Readback    = 1 << 5,
+		// The arguments of an indirect draw or dispatch (usually Storage too,
+		// so a compute pass writes them).
+		Indirect    = 1 << 6,
 	};
 	constexpr BufferUsage operator|(BufferUsage a, BufferUsage b) { return (BufferUsage)((uint8_t)a | (uint8_t)b); }
 	constexpr bool HasUsage(BufferUsage set, BufferUsage flag) { return ((uint8_t)set & (uint8_t)flag) != 0; }

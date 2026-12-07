@@ -4,6 +4,22 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## Unreleased
+
+- `CommandList::DrawIndirect`, `DrawIndexedIndirect` and `DispatchIndirect`
+  read their arguments (the plain forms' arguments, in order) from a buffer
+  made with the new `BufferUsage::Indirect`, at a 4-byte-aligned offset: one
+  draw per call on both devices. A pass that writes the arguments and the
+  pass that reads them declare `BufferState::ComputeWrite` and
+  `BufferState::Indirect`, and the render graph puts the barrier between.
+  Keep `firstInstance` 0 (WebGPU without `indirect-first-instance` skips
+  such a draw silently). A line-fill pipeline refuses an indirect draw on
+  WebGPU, whose line emulation needs the counts on the CPU.
+- Fixed: on Vulkan, a single-level texture of any format but RGBA8 made
+  with `CreateTexture` (with or without initial data) was made RGBA8 - its
+  data reinterpreted (a float or single-channel texture read garbage, an
+  sRGB colour lost its decode). It is made in its own format now.
+
 ## 0.16.1
 
 Docs with Lantern. Existing callers don't need to change.

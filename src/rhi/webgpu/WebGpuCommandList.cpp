@@ -138,6 +138,24 @@ namespace hearth::rhi::webgpu {
 		++m_WorkCount;
 	}
 
+	void WebGpuCommandList::DrawIndirect(BufferHandle arguments, uint64_t offset)
+	{
+		m_Commands.emplace_back(cmd::DrawIndirect{ arguments, offset });
+		++m_WorkCount;
+	}
+
+	void WebGpuCommandList::DrawIndexedIndirect(BufferHandle arguments, uint64_t offset)
+	{
+		m_Commands.emplace_back(cmd::DrawIndexedIndirect{ arguments, offset });
+		++m_WorkCount;
+	}
+
+	void WebGpuCommandList::DispatchIndirect(BufferHandle arguments, uint64_t offset)
+	{
+		m_Commands.emplace_back(cmd::DispatchIndirect{ arguments, offset });
+		++m_WorkCount;
+	}
+
 	void WebGpuCommandList::CopyBufferToBuffer(BufferHandle src, BufferHandle dst, uint64_t srcOffset, uint64_t dstOffset, uint64_t size)
 	{
 		m_Commands.emplace_back(cmd::CopyBufferToBuffer{ src, dst, srcOffset, dstOffset, size });

@@ -543,6 +543,24 @@ namespace hearth::rhi {
 		vkCmdDispatch(m_CommandBuffer, groupX, groupY, groupZ);
 	}
 
+	void VulkanCommandList::DrawIndirect(BufferHandle arguments, uint64_t offset)
+	{
+		HEARTH_ASSERT(offset % 4 == 0, "an indirect draw's arguments sit at a 4-byte-aligned offset");
+		vkCmdDrawIndirect(m_CommandBuffer, m_Device->GetBufferHandle(arguments), offset, 1, 0);
+	}
+
+	void VulkanCommandList::DrawIndexedIndirect(BufferHandle arguments, uint64_t offset)
+	{
+		HEARTH_ASSERT(offset % 4 == 0, "an indirect draw's arguments sit at a 4-byte-aligned offset");
+		vkCmdDrawIndexedIndirect(m_CommandBuffer, m_Device->GetBufferHandle(arguments), offset, 1, 0);
+	}
+
+	void VulkanCommandList::DispatchIndirect(BufferHandle arguments, uint64_t offset)
+	{
+		HEARTH_ASSERT(offset % 4 == 0, "an indirect dispatch's arguments sit at a 4-byte-aligned offset");
+		vkCmdDispatchIndirect(m_CommandBuffer, m_Device->GetBufferHandle(arguments), offset);
+	}
+
 	void VulkanCommandList::CopyBufferToBuffer(BufferHandle src, BufferHandle dst, uint64_t srcOffset, uint64_t dstOffset, uint64_t size)
 	{
 		VkBufferCopy region{ srcOffset, dstOffset, size };
@@ -1869,6 +1887,8 @@ namespace hearth::rhi {
 			usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
 		if (HasUsage(desc.Usage, BufferUsage::Storage))
 			usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+		if (HasUsage(desc.Usage, BufferUsage::Indirect))
+			usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 		if (HasUsage(desc.Usage, BufferUsage::TransferSrc))
 			usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 		// A device-local buffer is filled only through UploadBufferViaStaging
@@ -1964,6 +1984,22 @@ namespace hearth::rhi {
 		else if (colourTarget || depthTarget)
 		{
 			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), depthTarget);
+		}
+		else if (desc.MipLevels == 1 && desc.PixelFormat != Format::R8G8B8A8_UNORM)
+		{
+			// Any other format (a float, an sRGB colour, a single channel):
+			// made in that format and its one level written as given (the
+			// RGBA8 upload below would make it RGBA8 whatever it was asked).
+			HEARTH_ASSERT(!initialData || dataSize == (uint64_t)desc.Width * desc.Height * TexelBytes(desc.PixelFormat),
+				"a texture's initial data is width * height texels of its format");
+			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), 1, 1, false, desc.Usage);
+			if (initialData && dataSize > 0)
+				texture->UploadSubresource(0, 0, initialData, dataSize, TexelBytes(desc.PixelFormat));
+			else
+			{
+				const std::vector<uint8_t> zeros((size_t)desc.Width * desc.Height * TexelBytes(desc.PixelFormat), 0);
+				texture->UploadSubresource(0, 0, zeros.data(), zeros.size(), TexelBytes(desc.PixelFormat));
+			}
 		}
 		else if (desc.MipLevels == 1)
 		{

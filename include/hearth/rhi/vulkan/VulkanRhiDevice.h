@@ -77,6 +77,9 @@ namespace hearth::rhi {
 		void DrawIndexed(uint32_t indexCount, uint32_t instanceCount = 1,
 			uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0) override;
 		void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) override;
+		void DrawIndirect(BufferHandle arguments, uint64_t offset) override;
+		void DrawIndexedIndirect(BufferHandle arguments, uint64_t offset) override;
+		void DispatchIndirect(BufferHandle arguments, uint64_t offset) override;
 		void CopyBufferToBuffer(BufferHandle src, BufferHandle dst,
 			uint64_t srcOffset, uint64_t dstOffset, uint64_t size) override;
 		void CopyBufferToTexture(BufferHandle src, TextureHandle dst,

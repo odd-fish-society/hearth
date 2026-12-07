@@ -114,6 +114,21 @@ namespace hearth::rhi {
 		// Outside BeginRendering, with a compute pipeline bound.
 		virtual void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) = 0;
 
+		// The indirect forms read their arguments from a buffer made with
+		// BufferUsage::Indirect, at a 4-byte-aligned offset; a pass that
+		// writes them declares the buffer's read as BufferState::Indirect.
+		// One draw per call (WebGPU has no multi-draw or draw count).
+		// The arguments are the plain forms' in order:
+		//   DrawIndirect        { vertexCount, instanceCount, firstVertex, firstInstance }   (16 bytes)
+		//   DrawIndexedIndirect { indexCount, instanceCount, firstIndex, vertexOffset, firstInstance } (20 bytes)
+		//   DispatchIndirect    { groupX, groupY, groupZ }                                   (12 bytes)
+		// Keep firstInstance 0: WebGPU without the indirect-first-instance
+		// feature skips a draw whose firstInstance is not, silently. A zero
+		// instance or group count is a valid empty call.
+		virtual void DrawIndirect(BufferHandle arguments, uint64_t offset) = 0;
+		virtual void DrawIndexedIndirect(BufferHandle arguments, uint64_t offset) = 0;
+		virtual void DispatchIndirect(BufferHandle arguments, uint64_t offset) = 0;
+
 		virtual void CopyBufferToBuffer(BufferHandle src, BufferHandle dst,
 			uint64_t srcOffset, uint64_t dstOffset, uint64_t size) = 0;
 		virtual void CopyBufferToTexture(BufferHandle src, TextureHandle dst,
