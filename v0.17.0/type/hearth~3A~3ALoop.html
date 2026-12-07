@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::Loop - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-loop">hearth::Loop</h1>
+<p><em>Type</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.Loop.html">Loop</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.Add.html">Add</a></td><td>Registers a client; refused (0, with an error logged) inside a frame, for Phase::Fixed (AddFixed is its form), for an order key another client of the phase holds, or for a name another client holds.</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.AddFixed.html">AddFixed</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.Remove.html">Remove</a></td><td>Refused inside a frame.</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.SetClock.html">SetClock</a></td><td>The clock in seconds, monotonic (default: std::chrono::steady_clock).</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.SetSleep.html">SetSleep</a></td><td>How the frame cap waits (default: std::this_thread::sleep_for).</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.SetFixedStep.html">SetFixedStep</a></td><td>The fixed step and the most steps a frame runs; time beyond them is dropped, so a long frame does not spiral.</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.SetFixedDelta.html">SetFixedDelta</a></td><td>Every frame's delta pinned (a deterministic run); 0 = measured.</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.SetFrameCap.html">SetFrameCap</a></td><td>The shortest frame: the loop sleeps off what a frame leaves of it, measured from the frame's start (0 = uncapped).</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.SetPausedFrameCap.html">SetPausedFrameCap</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.Run.html">Run</a></td><td>Runs frames until Stop.</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.RunFrame.html">RunFrame</a></td><td>Runs one frame, the phases Run runs, and returns whether the loop goes on (false once it is stopping; a stop before the call runs no frame).</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.RunPaused.html">RunPaused</a></td><td>Runs paused frames until <code>keepPaused</code> returns false or the loop stops; called from a client inside a frame (or outside Run).</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.Stop.html">Stop</a></td><td>Ends the loop after the running frame (which completes, without the cap's wait).</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.IsStopping.html">IsStopping</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.IsRunning.html">IsRunning</a></td><td>Run is running, or a RunFrame frame is.</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.InFrame.html">InFrame</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.IsPaused.html">IsPaused</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.FrameIndex.html">FrameIndex</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.FixedTick.html">FixedTick</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.LastDelta.html">LastDelta</a></td><td>The running loop's last frame delta (paused frames leave it).</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.Order.html">Order</a></td><td>The clients in the order a frame runs them, &quot;&lt;Phase&gt; &lt;name&gt;&quot;.</td></tr>
+<tr><td><a href="../method/hearth~3A~3ALoop.LogOrder.html">LogOrder</a></td><td>Logs the order (LogLoop), one line per client.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1547 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::Phase - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-phase">hearth::Phase</h1>
+<p><em>Enumeration</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="values">Values</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Value</th><th>Description</th></tr>
+<tr><td>BeginFrame</td><td></td><td>per-frame bookkeeping before anything reads input</td></tr>
+<tr><td>Pump</td><td></td><td>the window system's events</td></tr>
+<tr><td>Events</td><td></td><td>the program's event dispatch</td></tr>
+<tr><td>Input</td><td></td><td>input devices sampled (after the events are dispatched)</td></tr>
+<tr><td>Update</td><td></td><td>the per-frame update</td></tr>
+<tr><td>Fixed</td><td></td><td>once per fixed step</td></tr>
+<tr><td>Simulate</td><td></td><td>simulation driven by the frame's delta</td></tr>
+<tr><td>Present</td><td></td><td>the windows' frames</td></tr>
+<tr><td>EndFrame</td><td></td><td>per-frame bookkeeping after the present</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1547 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

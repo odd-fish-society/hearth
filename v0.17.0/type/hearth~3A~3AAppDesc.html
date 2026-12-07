@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::AppDesc - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-appdesc">hearth::AppDesc</h1>
+<p><em>Type</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.Title.html">Title</a></td><td><code>std::string</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.Width.html">Width</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.Height.html">Height</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.MinWidth.html">MinWidth</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.MinHeight.html">MinHeight</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.Center.html">Center</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.Display.html">Display</a></td><td><code>DisplayMode</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.PlatformBackend.html">PlatformBackend</a></td><td><code>platform::Backend</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.RenderTargetWidth.html">RenderTargetWidth</a></td><td><code>uint32_t</code></td><td>The offscreen image's size; 0 = Width x Height.</td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.RenderTargetHeight.html">RenderTargetHeight</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.CaptureUiPath.html">CaptureUiPath</a></td><td><code>std::string</code></td><td>Where the capture's PNG goes (its sidecar beside it, <code>.json</code>); empty = no capture.</td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.FixedDelta.html">FixedDelta</a></td><td><code>double</code></td><td>Every frame's delta pinned (a deterministic run); 0 = measured.</td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.FrameLimit.html">FrameLimit</a></td><td><code>uint64_t</code></td><td>The run ends after this many frames (0 = no limit).</td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.MinFrames.html">MinFrames</a></td><td><code>uint64_t</code></td><td>The capture waits at least this many frames (and always 2).</td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.Vsync.html">Vsync</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.Workers.html">Workers</a></td><td><code>int</code></td><td>The thread pool's workers (-1 = loom's default), when the App makes the pool: a program with a loom pool already running keeps its own.</td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.AppName.html">AppName</a></td><td><code>std::string</code></td><td>The sidecar's &quot;app&quot; (empty: the title).</td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.Args.html">Args</a></td><td><code>std::vector&lt;std::string&gt;</code></td><td>The command-line arguments ParseArgs did not take, in order.</td></tr>
+<tr><td><a href="../member/hearth~3A~3AAppDesc.ArgError.html">ArgError</a></td><td><code>std::string</code></td><td>A flag ParseArgs could not read; Run then exits 2.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1547 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

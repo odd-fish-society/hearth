@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::AttachmentDesc - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-attachmentdesc">hearth::rhi::AttachmentDesc</h1>
+<p><em>Type</em></p>
+<p>One dynamic-rendering attachment set (the backend uses dynamic rendering, so there are no render-pass objects).</p>
+<p>The render area comes from the first colour attachment's size. The colour side is an ARRAY (MRT for the G-buffer pass); LoadColor still clears every colour attachment with the device's single clear colour (no per-attachment clear values).</p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.kMaxColorAttachments.html">kMaxColorAttachments</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.Colors.html">Colors</a></td><td><code>TextureHandle[kMaxColorAttachments]</code></td><td>invalid = absent</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.ColorCount.html">ColorCount</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.ClearValues.html">ClearValues</a></td><td><code>float[kMaxColorAttachments][4]</code></td><td>Per-attachment clear values (the G-buffer pass clears GB/SceneColor to different defaults than the display target's clear colour).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.Depth.html">Depth</a></td><td><code>TextureHandle</code></td><td>invalid = no depth attachment</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.DepthReadOnly.html">DepthReadOnly</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.LoadColor.html">LoadColor</a></td><td><code>bool</code></td><td>true = clear (the per-attachment values above)</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.LoadDepth.html">LoadDepth</a></td><td><code>bool</code></td><td>true = clear to DepthClearValue</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.DepthClearValue.html">DepthClearValue</a></td><td><code>float</code></td><td>What a depth clear writes: 1 for a pass testing less-than, 0 for a reversed-depth one.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.StoreColor.html">StoreColor</a></td><td><code>bool</code></td><td>false: the pass's results are not kept (a depth only the pass itself tests against).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.StoreDepth.html">StoreDepth</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.RenderAreaX.html">RenderAreaX</a></td><td><code>uint32_t</code></td><td>The rectangle the pass renders and clears (the rest of each attachment keeps its contents); an empty one is the attachments' whole size.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.RenderAreaY.html">RenderAreaY</a></td><td><code>uint32_t</code></td><td>The rectangle the pass renders and clears (the rest of each attachment keeps its contents); an empty one is the attachments' whole size.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.RenderAreaWidth.html">RenderAreaWidth</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAttachmentDesc.RenderAreaHeight.html">RenderAreaHeight</a></td><td><code>uint32_t</code></td><td></td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1547 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>
