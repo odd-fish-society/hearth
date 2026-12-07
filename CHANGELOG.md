@@ -4,7 +4,7 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
-## Unreleased
+## 0.18.0
 
 Sampled 3D textures. Existing callers don't need to change: a texture's
 `Depth` defaults to 1, and `TextureDimension`'s values keep their numbers.
