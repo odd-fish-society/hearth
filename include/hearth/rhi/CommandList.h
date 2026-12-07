@@ -114,19 +114,27 @@ namespace hearth::rhi {
 		// Outside BeginRendering, with a compute pipeline bound.
 		virtual void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) = 0;
 
-		// The indirect forms read their arguments from a buffer made with
-		// BufferUsage::Indirect, at a 4-byte-aligned offset; a pass that
-		// writes them declares the buffer's read as BufferState::Indirect.
-		// One draw per call (WebGPU has no multi-draw or draw count).
-		// The arguments are the plain forms' in order:
-		//   DrawIndirect        { vertexCount, instanceCount, firstVertex, firstInstance }   (16 bytes)
-		//   DrawIndexedIndirect { indexCount, instanceCount, firstIndex, vertexOffset, firstInstance } (20 bytes)
-		//   DispatchIndirect    { groupX, groupY, groupZ }                                   (12 bytes)
-		// Keep firstInstance 0: WebGPU without the indirect-first-instance
-		// feature skips a draw whose firstInstance is not, silently. A zero
-		// instance or group count is a valid empty call.
+		/// Draws with its arguments read from a buffer: `{ vertexCount, instanceCount, firstVertex, firstInstance }`, 16 bytes.
+		///
+		/// The buffer is made with `BufferUsage::Indirect` and `offset` is a
+		/// multiple of 4. A pass that writes the arguments declares
+		/// `BufferState::ComputeWrite` and this pass `BufferState::Indirect`, and
+		/// the render graph puts the barrier between. One draw per call (WebGPU
+		/// has no multi-draw or draw count). Keep `firstInstance` 0: WebGPU
+		/// without the `indirect-first-instance` feature skips such a draw
+		/// silently. A zero instance count is a valid empty draw. A line-fill
+		/// pipeline refuses it on WebGPU, whose line emulation needs the counts
+		/// on the CPU.
 		virtual void DrawIndirect(BufferHandle arguments, uint64_t offset) = 0;
+		/// Draws indexed with its arguments read from a buffer: `{ indexCount, instanceCount, firstIndex, vertexOffset, firstInstance }`, 20 bytes.
+		///
+		/// The rules are `DrawIndirect`'s.
 		virtual void DrawIndexedIndirect(BufferHandle arguments, uint64_t offset) = 0;
+		/// Dispatches with its group counts read from a buffer: `{ groupX, groupY, groupZ }`, 12 bytes.
+		///
+		/// Outside `BeginRendering`, with a compute pipeline bound; the buffer
+		/// and offset follow `DrawIndirect`'s rules. A zero group count is a
+		/// valid empty dispatch.
 		virtual void DispatchIndirect(BufferHandle arguments, uint64_t offset) = 0;
 
 		virtual void CopyBufferToBuffer(BufferHandle src, BufferHandle dst,

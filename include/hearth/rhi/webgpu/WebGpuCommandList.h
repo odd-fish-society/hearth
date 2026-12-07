@@ -117,8 +117,11 @@ namespace hearth::rhi::webgpu {
 		void Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) override;
 		void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) override;
 		void Dispatch(uint32_t groupX, uint32_t groupY, uint32_t groupZ) override;
+		/// Records an indirect draw, replayed into the render pass encoder; the arguments are checked at replay.
 		void DrawIndirect(BufferHandle arguments, uint64_t offset) override;
+		/// Records an indexed indirect draw, replayed into the render pass encoder; the arguments are checked at replay.
 		void DrawIndexedIndirect(BufferHandle arguments, uint64_t offset) override;
+		/// Records an indirect dispatch, replayed into a compute pass encoder; the arguments are checked at replay.
 		void DispatchIndirect(BufferHandle arguments, uint64_t offset) override;
 
 		// WebGPU's copies need 4-byte sizes and offsets, and a texture
