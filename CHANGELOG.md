@@ -4,6 +4,22 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.19.0
+
+Texture region uploads. A caller needs no change; a `Device` implementation
+outside Hearth must implement the new `SetTextureRegion`.
+
+- `Device::SetTextureRegion(texture, mip, layer, x, y, width, height, data,
+  size)` writes a rectangle of one mip of one layer of a 2D texture made
+  with data (tight rows of the texture's texels) and keeps the rest of the
+  level, so a large texture (a terrain's tiles) can be edited in part
+  without sending the whole level. On Vulkan it copies through a staging
+  buffer between the sampled layout and the transfer layout, as
+  `SetTextureSubresource` does; on WebGPU it writes through the queue. A
+  rectangle outside the level, the wrong byte count or a 3D texture is
+  refused and logged. The bytes reach the texture before any work submitted
+  after the call.
+
 ## 0.18.0
 
 Sampled 3D textures. Existing callers don't need to change: a texture's
