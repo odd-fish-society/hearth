@@ -2171,29 +2171,47 @@ namespace hearth::rhi {
 		QueueRetire(std::move(slot));
 	}
 
+	namespace
+	{
+		// The bytes of one texel of the formats a texture upload takes (0:
+		// not one of them).
+		uint32_t UploadTexelBytes(VkFormat format)
+		{
+			switch (format)
+			{
+			case VK_FORMAT_R8_UNORM: return 1;
+			case VK_FORMAT_R8G8B8A8_UNORM:
+			case VK_FORMAT_R8G8B8A8_SRGB:
+			case VK_FORMAT_B8G8R8A8_UNORM:
+			case VK_FORMAT_B8G8R8A8_SRGB:
+			case VK_FORMAT_R16G16_UNORM:
+			case VK_FORMAT_R16G16_SFLOAT:
+			case VK_FORMAT_R32_SFLOAT: return 4;
+			case VK_FORMAT_R16G16B16A16_SFLOAT:
+			case VK_FORMAT_R32G32_SFLOAT: return 8;
+			case VK_FORMAT_R32G32B32A32_SFLOAT: return 16;
+			default: return 0;
+			}
+		}
+	}
+
 	void VulkanRhiDevice::SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size)
 	{
 		VulkanTextureEntry* entry = m_Textures.Get(handle);
 		HEARTH_ASSERT(entry && entry->Owned, "SetTextureSubresource on a texture the device does not own (or a view)");
 		if (!entry || !entry->Owned)
 			return;
-		uint32_t texelBytes = 0;
-		switch (entry->Owned->GetFormat())
-		{
-		case VK_FORMAT_R8_UNORM: texelBytes = 1; break;
-		case VK_FORMAT_R8G8B8A8_UNORM:
-		case VK_FORMAT_R8G8B8A8_SRGB:
-		case VK_FORMAT_B8G8R8A8_UNORM:
-		case VK_FORMAT_B8G8R8A8_SRGB:
-		case VK_FORMAT_R16G16_UNORM:
-		case VK_FORMAT_R16G16_SFLOAT:
-		case VK_FORMAT_R32_SFLOAT: texelBytes = 4; break;
-		case VK_FORMAT_R16G16B16A16_SFLOAT:
-		case VK_FORMAT_R32G32_SFLOAT: texelBytes = 8; break;
-		case VK_FORMAT_R32G32B32A32_SFLOAT: texelBytes = 16; break;
-		default: break;
-		}
-		entry->Owned->UploadSubresource(mip, layer, data, size, texelBytes);
+		entry->Owned->UploadSubresource(mip, layer, data, size, UploadTexelBytes(entry->Owned->GetFormat()));
+	}
+
+	void VulkanRhiDevice::SetTextureRegion(TextureHandle handle, uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+		const void* data, uint64_t size)
+	{
+		VulkanTextureEntry* entry = m_Textures.Get(handle);
+		HEARTH_ASSERT(entry && entry->Owned, "SetTextureRegion on a texture the device does not own (or a view)");
+		if (!entry || !entry->Owned)
+			return;
+		entry->Owned->UploadRegion(mip, layer, x, y, width, height, data, size, UploadTexelBytes(entry->Owned->GetFormat()));
 	}
 
 	TextureHandle VulkanRhiDevice::CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName)

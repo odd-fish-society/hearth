@@ -2,6 +2,7 @@
 #include "hearth/rhi/vulkan/VulkanBuffer.h"
 #include "hearth/rhi/vulkan/VulkanDevice.h"
 #include "hearth/rhi/vulkan/VulkanRhiDevice.h"
+#include "hearth/Log.h"
 #include "hearth/Zone.h"
 
 #include <algorithm>
@@ -185,7 +186,6 @@ namespace hearth::rhi {
 	{
 		HEARTH_ZONE_FUNCTION();
 		HEARTH_ASSERT(mip < m_MipLevels && layer < m_Layers, "UploadSubresource: the mip or layer is out of range");
-		HEARTH_ASSERT(m_CurrentLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, "UploadSubresource: only a sampled image takes uploads");
 		const uint32_t width = std::max(m_Width >> mip, 1u);
 		const uint32_t height = std::max(m_Height >> mip, 1u);
 		const uint32_t slices = std::max(m_VolumeDepth >> mip, 1u);
@@ -193,7 +193,28 @@ namespace hearth::rhi {
 		HEARTH_ASSERT(texelBytes != 0 && size == levelBytes, "UploadSubresource: the bytes are not the level's tight rows (a 3D level's every slice)");
 		if (mip >= m_MipLevels || layer >= m_Layers || texelBytes == 0 || size != levelBytes)
 			return;
+		Upload(mip, layer, { 0, 0, 0 }, { width, height, slices }, data, size);
+	}
 
+	void VulkanImage2D::UploadRegion(uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* data,
+		uint64_t size, uint32_t texelBytes)
+	{
+		HEARTH_ZONE_FUNCTION();
+		const bool inLevel = mip < m_MipLevels && layer < m_Layers && m_VolumeDepth <= 1 && width > 0 && height > 0
+			&& (uint64_t)x + width <= std::max(m_Width >> mip, 1u) && (uint64_t)y + height <= std::max(m_Height >> mip, 1u);
+		const bool tight = texelBytes != 0 && size == (uint64_t)width * height * texelBytes;
+		if (!inLevel || !tight)
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "SetTextureRegion refused: mip {} layer {}, {}x{} at ({}, {}), {} bytes (the image is {}x{}x{}, {} mips, {} layers)",
+				mip, layer, width, height, x, y, size, m_Width, m_Height, m_VolumeDepth, m_MipLevels, m_Layers);
+			return;
+		}
+		Upload(mip, layer, { (int32_t)x, (int32_t)y, 0 }, { width, height, 1 }, data, size);
+	}
+
+	void VulkanImage2D::Upload(uint32_t mip, uint32_t layer, VkOffset3D offset, VkExtent3D extent, const void* data, uint64_t size)
+	{
+		HEARTH_ASSERT(m_CurrentLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, "an upload reaches only a sampled image");
 		VulkanDevice& device = *m_RhiDevice->GetVulkan();
 		VulkanBuffer staging;
 		staging.Init(device, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanBuffer::Memory::HostWrite, "Subresource Upload Staging Buffer");
@@ -222,12 +243,14 @@ namespace hearth::rhi {
 			vkCmdPipelineBarrier2(cmd, &dependency);
 		};
 		// The previous frame's sampling, at any stage, finishes before the
-		// copy overwrites the level (one graphics queue).
+		// copy overwrites the texels (one graphics queue). A region keeps
+		// the rest of the level: the old layout is kept, not discarded.
 		transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kSampledStages,
 			VK_ACCESS_2_SHADER_READ_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
 		VkBufferImageCopy copyRegion{};
 		copyRegion.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1 };
-		copyRegion.imageExtent = { width, height, slices };
+		copyRegion.imageOffset = offset;
+		copyRegion.imageExtent = extent;
 		vkCmdCopyBufferToImage(cmd, staging.GetHandle(), m_Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
 		transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
 			VK_ACCESS_2_TRANSFER_WRITE_BIT, kSampledStages, VK_ACCESS_2_SHADER_READ_BIT);

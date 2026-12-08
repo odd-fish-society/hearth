@@ -1054,6 +1054,37 @@ namespace hearth::rhi::webgpu {
 		wgpuQueueWriteTexture(m_Queue, &destination, data, (size_t)size, &layout, &extent);
 	}
 
+	void WebGpuDevice::SetTextureRegion(TextureHandle handle, uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+		const void* data, uint64_t size)
+	{
+		AssertDeviceThread("SetTextureRegion");
+		const TextureEntry* entry = m_Textures.Get(handle);
+		HEARTH_ASSERT(entry && entry->Owned, "SetTextureRegion on a texture the device did not make (or a view)");
+		if (!entry || !entry->Owned)
+			return;
+		const uint32_t levelWidth = std::max(entry->Width >> mip, 1u);
+		const uint32_t levelHeight = std::max(entry->Height >> mip, 1u);
+		const uint32_t texelBytes = TexelBytes(entry->PixelFormat);
+		if (mip >= entry->MipLevels || layer >= entry->Layers || entry->Depth > 1 || texelBytes == 0 || width == 0 || height == 0
+			|| (uint64_t)x + width > levelWidth || (uint64_t)y + height > levelHeight || size != (uint64_t)width * height * texelBytes)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "SetTextureRegion refused: mip {} layer {}, {}x{} at ({}, {}), {} bytes (the level is {}x{} of {}-byte texels, {} mips, {} layers, depth {})",
+				mip, layer, width, height, x, y, size, levelWidth, levelHeight, texelBytes, entry->MipLevels, entry->Layers, entry->Depth);
+			return;
+		}
+		// The queue's write takes rows at any pitch (the 256-byte rule is
+		// a buffer copy's), so the tight rows go as they are.
+		WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+		destination.texture = entry->Texture;
+		destination.mipLevel = mip;
+		destination.origin = { x, y, layer };
+		WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+		layout.bytesPerRow = width * texelBytes;
+		layout.rowsPerImage = height;
+		const WGPUExtent3D extent{ width, height, 1 };
+		wgpuQueueWriteTexture(m_Queue, &destination, data, (size_t)size, &layout, &extent);
+	}
+
 	void WebGpuDevice::SetTextureData(TextureHandle handle, const void* data, uint64_t size)
 	{
 		AssertDeviceThread("SetTextureData");

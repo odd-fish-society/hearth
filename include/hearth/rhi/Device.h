@@ -274,6 +274,15 @@ namespace hearth::rhi {
 		// depth texels at that mip). The bytes reach the texture before any
 		// work submitted after the call.
 		virtual void SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size) = 0;
+		// A rectangle of one mip of one layer of a 2D texture made with
+		// CreateTexture: `width` x `height` texels from (x, y), in tight rows
+		// of the texture's format (TexelBytes); the rest of the level keeps
+		// its texels. For editing part of a large texture (a terrain's tiles)
+		// without sending the whole level. The bytes reach the texture
+		// before any work submitted after the call; a rectangle outside the
+		// level, or a 3D texture, is refused (logged).
+		virtual void SetTextureRegion(TextureHandle handle, uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+			const void* data, uint64_t size) = 0;
 		// A view of part of a texture (TextureViewDesc), a texture handle of
 		// its own: an attachment, a sampled range, a bindless entry (on
 		// Vulkan). Its size is the texture's at BaseMip. The render graph

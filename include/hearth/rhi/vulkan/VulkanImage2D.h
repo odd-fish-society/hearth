@@ -99,6 +99,11 @@ namespace hearth::rhi {
 		// sampled (not a plain render target, whose layouts the render graph
 		// owns).
 		void UploadSubresource(uint32_t mip, uint32_t layer, const void* data, uint64_t size, uint32_t texelBytes);
+		// A rectangle of one mip of one layer of a 2D image (tight rows),
+		// the same transitions as UploadSubresource; the rest of the level
+		// keeps its texels.
+		void UploadRegion(uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* data, uint64_t size,
+			uint32_t texelBytes);
 
 		uint32_t GetMipLevels() const { return m_MipLevels; }
 		uint32_t GetLayers() const { return m_Layers; }
@@ -145,6 +150,9 @@ namespace hearth::rhi {
 		// The streaming first promotion - copy the coarse prefix and blit
 		// the finest resident level up into every finer level.
 		void UploadPrefixAndFillMips(const std::vector<std::vector<uint8_t>>& mipLevels, uint32_t firstMipCount);
+		// A staged copy into one subresource's box, between the sampled
+		// layout and the transfer layout.
+		void Upload(uint32_t mip, uint32_t layer, VkOffset3D offset, VkExtent3D extent, const void* data, uint64_t size);
 
 	private:
 		VulkanRhiDevice* m_RhiDevice = nullptr;

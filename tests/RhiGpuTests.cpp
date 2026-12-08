@@ -1470,6 +1470,44 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyTexture(texture);
 	}
 
+	TEST_CASE("rhi gpu: a region upload replaces a rectangle of a level and keeps the rest; one outside the level is refused")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		constexpr uint32_t kWidth = 7, kHeight = 5; // odd rows: no alignment to lean on
+		std::vector<float> values(kWidth * kHeight);
+		for (uint32_t i = 0; i < kWidth * kHeight; i++)
+			values[i] = (float)i;
+		TextureDesc desc;
+		desc.Width = kWidth;
+		desc.Height = kHeight;
+		desc.PixelFormat = Format::R32_SFLOAT;
+		desc.Usage = TextureUsage::Sampled | TextureUsage::CopySrc;
+		desc.Sampler = SamplerKind::Nearest;
+		const TextureHandle texture = device.CreateTexture(desc, values.data(), values.size() * sizeof(float), "region texels");
+		REQUIRE(IsValid(texture));
+
+		// A 3 x 2 rectangle at (2, 1), then one at the far corner.
+		const float block[6] = { -1.0f, -2.0f, -3.0f, -4.0f, -5.0f, -6.0f };
+		device.SetTextureRegion(texture, 0, 0, 2, 1, 3, 2, block, sizeof block);
+		for (uint32_t y = 0; y < 2; y++)
+			for (uint32_t x = 0; x < 3; x++)
+				values[(1 + y) * kWidth + 2 + x] = block[y * 3 + x];
+		const float corner = 99.0f;
+		device.SetTextureRegion(texture, 0, 0, kWidth - 1, kHeight - 1, 1, 1, &corner, sizeof corner);
+		values[kWidth * kHeight - 1] = corner;
+		// Past the edge, or the wrong byte count: refused, nothing written.
+		const float wide[8] = {};
+		device.SetTextureRegion(texture, 0, 0, kWidth - 2, 0, 4, 2, wide, sizeof wide);
+		device.SetTextureRegion(texture, 0, 0, 0, 0, 2, 2, wide, sizeof wide);
+
+		uint32_t width = 0, height = 0;
+		const std::vector<uint8_t> bytes = ReadBack(device, texture, TextureState::ShaderRead, width, height);
+		REQUIRE(bytes.size() == values.size() * sizeof(float));
+		CHECK(std::memcmp(bytes.data(), values.data(), bytes.size()) == 0);
+		device.DestroyTexture(texture);
+	}
+
 	TEST_CASE("rhi gpu: a pass with a render area clears and renders only that rectangle; an adopted view is an attachment, and a slot with its owner's bindless entry")
 	{
 		Gpu gpu;
