@@ -325,6 +325,7 @@ namespace hearth::rhi {
 		void DestroyTexture(TextureHandle handle) override;
 		void SetTextureData(TextureHandle handle, const void* data, uint64_t size) override;
 		void SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size) override;
+		/// Writes a rectangle of one mip of one layer of a 2D texture (Device::SetTextureRegion), through a staging buffer.
 		void SetTextureRegion(TextureHandle handle, uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
 			const void* data, uint64_t size) override;
 		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
