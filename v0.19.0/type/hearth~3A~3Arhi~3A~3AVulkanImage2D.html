@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::VulkanImage2D - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-vulkanimage2d">hearth::rhi::VulkanImage2D</h1>
+<p><em>Type</em></p>
+<p>A sampled 2D image in the global bindless set: always RGBA8 (the one four-channel format every conformant driver supports; three-channel formats are optional), with a full mip chain built by blits, or a baked chain uploaded level by level, or a render target of any format, or a layered image (a cube, or a colour target with a mip chain) or a volume of any colour format whose subresources are written one at a time.</p>
+<p>Its destruction is deferred through the device's retire queue, so an in-flight frame may still sample it.</p>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.VulkanImage2D.html">VulkanImage2D</a></td><td>Zero-filled (a texture filled later through SetData).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.~7EVulkanImage2D.html">~VulkanImage2D</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.QueueDestruction.html">QueueDestruction</a></td><td>Queues the image, its views and their bindless entries on the retire queue now; the handles stay readable (a record of a frame in flight resolves them) until the queue frees them, and the destructor queues nothing more.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetWidth.html">GetWidth</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetHeight.html">GetHeight</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetVolumeDepth.html">GetVolumeDepth</a></td><td>A 3D image's slices at level 0 (1 for every other image).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.SetData.html">SetData</a></td><td>The whole image's RGBA8 pixels; the mip chain is rebuilt.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.UpdateBakedMips.html">UpdateBakedMips</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.UploadMipLevel.html">UploadMipLevel</a></td><td>Single-level in-place upload (the streaming follow-up batch).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.UploadSubresource.html">UploadSubresource</a></td><td>One mip of one layer, in tight rows of <code>texelBytes</code> texels (a 3D image's level: every slice, in order): that subresource SHADER_READ -&gt; TRANSFER_DST, the copy, and back.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.UploadRegion.html">UploadRegion</a></td><td>A rectangle of one mip of one layer of a 2D image (tight rows), the same transitions as UploadSubresource; the rest of the level keeps its texels.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetMipLevels.html">GetMipLevels</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetLayers.html">GetLayers</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.IsCube.html">IsCube</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetViewDimension.html">GetViewDimension</a></td><td>How the default view samples.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.IsDepth.html">IsDepth</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetFormat.html">GetFormat</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.ViewCount.html">ViewCount</a></td><td>The views made of it (VulkanRhiDevice::CreateTextureView), which must all be gone before it is.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetImageView.html">GetImageView</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetImage.html">GetImage</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetSampler.html">GetSampler</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.SetSampler.html">SetSampler</a></td><td>Rewrites the image's bindless entries with <code>sampler</code> (one of the device's AcquireSampler ones), promising <code>layout</code> at draw time; views made afterwards inherit the sampler.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetCurrentLayout.html">GetCurrentLayout</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.TransitionAll.html">TransitionAll</a></td><td>Every subresource from the image's layout to <code>layout</code>, now (a one-off submit before the call returns).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetBindlessIndex.html">GetBindlessIndex</a></td><td>The image's slot in the global bindless set (assigned at creation, written immediately, recycled through the retire queue).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetBindlessIndexSrgb.html">GetBindlessIndexSrgb</a></td><td>The <code>_SRGB</code> view's own bindless slot (equal to GetBindlessIndex for linear textures - one entry).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.IsSrgb.html">IsSrgb</a></td><td></td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1554 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

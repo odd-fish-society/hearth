@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::VulkanPipelineSpec - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-vulkanpipelinespec">hearth::rhi::VulkanPipelineSpec</h1>
+<p><em>Type</em></p>
+<p>Everything Vulkan needs baked into a pipeline object up front: shader stages, vertex layout, and fixed function state (blend/depth/raster).</p>
+<p>State that was runtime toggles in OpenGL (glEnable(GL_BLEND) etc) has to be known at pipeline creation time here instead.</p>
+<p>Depth support: DepthTestEnable/DepthWriteEnable/DepthCompareOp/ DepthAttachmentFormat below. A pipeline that leaves depth test/write off but draws into a target with depth-tested geometry must still declare the matching DepthAttachmentFormat (see VulkanCommon.h's kSharedDepthFormat for why that has to match exactly).</p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.VertexShader.html">VertexShader</a></td><td><code>VulkanShaderModule*</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.FragmentShader.html">FragmentShader</a></td><td><code>VulkanShaderModule*</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.ComputeShader.html">ComputeShader</a></td><td><code>VulkanShaderModule*</code></td><td>Set = a compute pipeline: the vertex/fragment shaders and every fixed-function field below are ignored.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.VertexStride.html">VertexStride</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.VertexAttributes.html">VertexAttributes</a></td><td><code>std::vector&lt;VulkanVertexAttribute&gt;</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.DescriptorSetLayout.html">DescriptorSetLayout</a></td><td><code>VkDescriptorSetLayout</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.PushConstantSize.html">PushConstantSize</a></td><td><code>uint32_t</code></td><td>The pipeline's single push-constant range.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.PushConstantStages.html">PushConstantStages</a></td><td><code>VkShaderStageFlags</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.ResourceSlots.html">ResourceSlots</a></td><td><code>std::vector&lt;ResourceSlot&gt;</code></td><td>The resource layout (Resources.h): its slots (names held apart, so the spec owns them) and where their uints go in the push range.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.ResourceNames.html">ResourceNames</a></td><td><code>std::vector&lt;std::string&gt;</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.ResourcePushOffset.html">ResourcePushOffset</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.ColorAttachmentFormats.html">ColorAttachmentFormats</a></td><td><code>VkFormat[8]</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.ColorAttachmentCount.html">ColorAttachmentCount</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.EnableBlend.html">EnableBlend</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.ColorBlendSrc.html">ColorBlendSrc</a></td><td><code>VkBlendFactor</code></td><td>The colour-blend factors (mapped from rhi::BlendFactor in VulkanRhiDevice::CreatePipeline; default = the classic alpha blend).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.ColorBlendDst.html">ColorBlendDst</a></td><td><code>VkBlendFactor</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.PreserveDestinationAlpha.html">PreserveDestinationAlpha</a></td><td><code>bool</code></td><td>When true, the alpha channel is blended with (ZERO, ONE) instead of the default (ONE, ZERO), i.e. the destination alpha is left completely untouched.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.DepthTestEnable.html">DepthTestEnable</a></td><td><code>bool</code></td><td>All default to off.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.DepthWriteEnable.html">DepthWriteEnable</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.DepthCompareOp.html">DepthCompareOp</a></td><td><code>VkCompareOp</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.DepthAttachmentFormat.html">DepthAttachmentFormat</a></td><td><code>VkFormat</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.DepthBiasEnable.html">DepthBiasEnable</a></td><td><code>bool</code></td><td>The hardware slope-scaled depth bias (dynamic state; the local shadow caster's pipeline).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.DepthBiasConstantFactor.html">DepthBiasConstantFactor</a></td><td><code>float</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.DepthBiasSlopeFactor.html">DepthBiasSlopeFactor</a></td><td><code>float</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.PolygonMode.html">PolygonMode</a></td><td><code>VkPolygonMode</code></td><td>FILL by default; the wireframe debug view's pipeline declares LINE (baked at creation - fixed-function state).</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1554 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::App - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-app">hearth::App</h1>
+<p><em>Type</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3AApp.kWebWorkers.html">kWebWorkers</a></td><td><code>int</code></td><td>The loom pool's workers on the web when the description asks for loom's default (a page starts its threads before main, so the count is fixed).</td></tr>
+</table></div>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.Main.html">Main</a></td><td>The portable entry: makes the App, starts the program when the device is there and runs the frames (see above).</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.ParseArgs.html">ParseArgs</a></td><td>The shared flags over <code>defaults</code>: --display-mode windowed|hidden|offscreen, --render-target WxH, --capture-ui &lt;png&gt;, --fixed-dt &lt;seconds&gt;, --frames N, --min-frames N and --platform &lt;backend&gt; (each <code>--flag value</code> or <code>--flag=value</code>).</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.App.html">App</a></td><td>Creates the platform, the window and the pool, asks for the device (natively it and the presenter are there when this returns; on the web they arrive later - use Main), and registers the App's loop clients.</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.~7EApp.html">~App</a></td><td>Stops the presenter, then destroys the device, the pool, the window and the platform.</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.Run.html">Run</a></td><td>Runs the loop until Close (or the frame limit, or the capture).</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.Close.html">Close</a></td><td>Ends the run after the current frame.</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.SetExitCode.html">SetExitCode</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.GetExitCode.html">GetExitCode</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.Desc.html">Desc</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.GetLoop.html">GetLoop</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.GetPlatform.html">GetPlatform</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.GetWindow.html">GetWindow</a></td><td>Null offscreen.</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.HasDevice.html">HasDevice</a></td><td>The device and the main window's presenter (once the device is there: HasDevice).</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.GetDevice.html">GetDevice</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.GetPresenter.html">GetPresenter</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.CreateWindowPresenter.html">CreateWindowPresenter</a></td><td>A presenter for another window of the platform (a torn-out panel): natively a window presenter with the App's vsync; null on the web, whose page has one canvas.</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.WaitForAllRecordIdle.html">WaitForAllRecordIdle</a></td><td>Blocks until no window's record is running (every presenter of the device's).</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.IsOffscreen.html">IsOffscreen</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.FrameSize.html">FrameSize</a></td><td>The main window's drawable size (the render target's offscreen).</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.AddEventHandler.html">AddEventHandler</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.RemoveEventHandler.html">RemoveEventHandler</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.PostEvent.html">PostEvent</a></td><td>Queues an event for the next Events phase as if the platform had sent it (a script's input; a null Source is the offscreen window).</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.AddFrameClient.html">AddFrameClient</a></td><td>The main window's frame clients, in call order.</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.RemoveFrameClient.html">RemoveFrameClient</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.SetCaptureReady.html">SetCaptureReady</a></td><td>What the capture waits for besides the frame count (a program that settles over several frames).</td></tr>
+<tr><td><a href="../method/hearth~3A~3AApp.IsCapturing.html">IsCapturing</a></td><td>A --capture-ui run that has not written its capture yet.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1554 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

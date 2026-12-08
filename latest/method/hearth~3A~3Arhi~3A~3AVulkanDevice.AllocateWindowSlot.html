@@ -32,7 +32,7 @@
 <p>Reserves the lowest free window slot and returns its base frame index (slotIndex * FramesInFlight).</p>
 <p>Must be called between frames (a window's creation), never while another window's submission is in flight. Asserts when every slot is claimed. The slot records its owning context until ReleaseWindowSlot (the context's destructor), so the loop thread's parks can wait EVERY live window, not only the main one. A released slot is handed out again only after RecycleWindowSlot - the old owner's destructor calls it once its last GPU work has completed and its command buffers are freed - so the cap counts the LIVE windows. The lowest free slot is taken.</p>
 </article>
-    <footer class="foot">Hearth documentation · 1550 entries</footer>
+    <footer class="foot">Hearth documentation · 1554 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

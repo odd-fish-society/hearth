@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PushConstants - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="pushconstants">PushConstants</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.html">hearth::rhi::webgpu::WebGpuCommandList</a></p>
+<pre><code>void PushConstants(uint32_t stages, uint32_t offset, const void* data, uint32_t size)</code></pre>
+<p>The block (at most kMaxPushConstantBytes) goes to the device's push-constant buffer at each draw or dispatch that follows a change, bound at group 1 with a dynamic offset.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1554 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>
