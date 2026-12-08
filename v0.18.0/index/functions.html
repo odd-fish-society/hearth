@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Functions - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html" class="current">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="functions">Functions</h1>
+<h2 id="functions-1">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../function/hearth~3A~3ADisplayModeName.html">hearth::DisplayModeName</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3AHEARTH_LOG_CATEGORY.html">hearth::HEARTH_LOG_CATEGORY</a></td><td>The GPU layer's log category: validation messages, device and swapchain lifetime, failed Vulkan calls.</td></tr>
+<tr><td><a href="../function/hearth~3A~3APhaseName.html">hearth::PhaseName</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Ahost~3A~3AAssertFailed.html">hearth::host::AssertFailed</a></td><td>A failed HEARTH_ASSERT (hearth/Assert.h).</td></tr>
+<tr><td><a href="../function/hearth~3A~3Ahost~3A~3ABeginZone.html">hearth::host::BeginZone</a></td><td>A profiler zone (hearth/Zone.h): Begin returns a handle End is given back.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Ahost~3A~3AEndZone.html">hearth::host::EndZone</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Ahost~3A~3ALog.html">hearth::host::Log</a></td><td>One formatted line in a category (hearth/Log.h).</td></tr>
+<tr><td><a href="../function/hearth~3A~3Ahost~3A~3ANoteGpu.html">hearth::host::NoteGpu</a></td><td>The GPU the program runs on, once known: a crash report names it.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Aplatform~3A~3ABackendName.html">hearth::platform::BackendName</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Aplatform~3A~3AParseBackend.html">hearth::platform::ParseBackend</a></td><td>&quot;x11&quot;, &quot;wayland&quot;, &quot;win32&quot;, &quot;cocoa&quot;, &quot;null&quot;, &quot;web&quot;, &quot;native&quot;/&quot;any&quot;; nullopt for anything else.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3ABufferStateName.html">hearth::rhi::BufferStateName</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3ABuildPipelineCacheFile.html">hearth::rhi::BuildPipelineCacheFile</a></td><td>Wraps a driver blob into the file image.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3ACopyRowPitch.html">hearth::rhi::CopyRowPitch</a></td><td>The smallest row pitch for <code>rowBytes</code> the device's copies accept.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3ADimensionName.html">hearth::rhi::DimensionName</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3ADropSupersededEntries.html">hearth::rhi::DropSupersededEntries</a></td><td>A recycled bindless index's earlier entries in ONE binding are superseded by its new owner's write - dropped so the log stays bounded per index.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3AHasUsage.html">hearth::rhi::HasUsage</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3AIsFilterableFormat.html">hearth::rhi::IsFilterableFormat</a></td><td>Whether every device filters a sampled colour format: WebGPU filters neither the 32-bit floats nor the 16-bit normalized formats (it reads them as unfilterable floats, through a nearest sampler and a ResourceKind::TextureUnfilterable slot).</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3AIsValid.html">hearth::rhi::IsValid</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3AParsePipelineCacheFile.html">hearth::rhi::ParsePipelineCacheFile</a></td><td>Validates a file image.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3APipelineCacheFileStatusName.html">hearth::rhi::PipelineCacheFileStatusName</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3ARequestDevice.html">hearth::rhi::RequestDevice</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3ATexelBytes.html">hearth::rhi::TexelBytes</a></td><td>The bytes one texel of a sampled colour format takes, the row pitch of an upload; 0 for a depth format (never uploaded).</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3ATextureStateName.html">hearth::rhi::TextureStateName</a></td><td>A display name for a texture state (the GPU frame debugger's barrier list uses the graph's vocabulary, not the backend's layout names).</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3AToVkImageViewType.html">hearth::rhi::ToVkImageViewType</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3AVulkanCheckResult.html">hearth::rhi::VulkanCheckResult</a></td><td>A failed Vulkan call is an assertion, not a half-made device or swapchain carrying on.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3AWriteCombinedImageSamplerDescriptor.html">hearth::rhi::WriteCombinedImageSamplerDescriptor</a></td><td>Points a combined image sampler descriptor at a specific texture.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3AWritePipelineCacheFileAtomic.html">hearth::rhi::WritePipelineCacheFileAtomic</a></td><td>Writes a per-writer unique sibling temp file, then renames it over <code>path</code>: a concurrent reader or writer sees the whole old file or the whole new one (last writer wins), never a mix.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3AWriteTextureArrayDescriptors.html">hearth::rhi::WriteTextureArrayDescriptors</a></td><td>Writes one or more array elements of a texture-array binding (as created by VulkanDescriptorSetLayout::InitTextureArray) in a single vkUpdateDescriptorSets call.</td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3Aoperator~7C.html">hearth::rhi::operator|</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3Aoperator~7C~3D.html">hearth::rhi::operator|=</a></td><td></td></tr>
+<tr><td><a href="../function/hearth~3A~3Arhi~3A~3Awebgpu~3A~3ARequestDevice.html">hearth::rhi::webgpu::RequestDevice</a></td><td>Asks the browser for an adapter and a device, and for a surface on the canvas <code>canvasSelector</code> (a CSS selector, &quot;#canvas&quot;; null for none), then calls <code>done</code> on this thread with the device - or null, with the reason logged.</td></tr>
+</table></div>
+<h2 id="macros">Macros</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../macro/HEARTH_VERSION_MAJOR.html">HEARTH_VERSION_MAJOR</a></td><td>Hearth's version, set once here (CMakeLists.txt reads it).</td></tr>
+<tr><td><a href="../macro/HEARTH_VERSION_MINOR.html">HEARTH_VERSION_MINOR</a></td><td>Hearth's version, set once here (CMakeLists.txt reads it).</td></tr>
+<tr><td><a href="../macro/HEARTH_VERSION_PATCH.html">HEARTH_VERSION_PATCH</a></td><td>Hearth's version, set once here (CMakeLists.txt reads it).</td></tr>
+<tr><td><a href="../macro/HEARTH_VERSION_STRING.html">HEARTH_VERSION_STRING</a></td><td>Hearth's version, set once here (CMakeLists.txt reads it).</td></tr>
+<tr><td><a href="../macro/VMA_DYNAMIC_VULKAN_FUNCTIONS.html">VMA_DYNAMIC_VULKAN_FUNCTIONS</a></td><td>VMA is told to fetch every Vulkan function it needs itself, dynamically, starting from just vkGetInstanceProcAddr/vkGetDeviceProcAddr (handed to it from volk when the allocator is created).</td></tr>
+<tr><td><a href="../macro/VMA_STATIC_VULKAN_FUNCTIONS.html">VMA_STATIC_VULKAN_FUNCTIONS</a></td><td>VMA is told to fetch every Vulkan function it needs itself, dynamically, starting from just vkGetInstanceProcAddr/vkGetDeviceProcAddr (handed to it from volk when the allocator is created).</td></tr>
+</table></div>
+<h2 id="constants">Constants</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../constant/hearth~3A~3AkExitBadArguments.html">hearth::kExitBadArguments</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3AkExitCaptured.html">hearth::kExitCaptured</a></td><td>The exit codes Run returns besides the program's own.</td></tr>
+<tr><td><a href="../constant/hearth~3A~3AkExitNoDevice.html">hearth::kExitNoDevice</a></td><td>no GPU device could be had (the web)</td></tr>
+<tr><td><a href="../constant/hearth~3A~3AkExitNotSettled.html">hearth::kExitNotSettled</a></td><td>the frame limit came before the capture</td></tr>
+<tr><td><a href="../constant/hearth~3A~3AkPhaseCount.html">hearth::kPhaseCount</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Aaxis~3A~3ALeftTrigger.html">hearth::platform::axis::LeftTrigger</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Aaxis~3A~3ALeftX.html">hearth::platform::axis::LeftX</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Aaxis~3A~3ALeftY.html">hearth::platform::axis::LeftY</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Aaxis~3A~3ARightTrigger.html">hearth::platform::axis::RightTrigger</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Aaxis~3A~3ARightX.html">hearth::platform::axis::RightX</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Aaxis~3A~3ARightY.html">hearth::platform::axis::RightY</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3AA.html">hearth::platform::gamepad::A</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3AB.html">hearth::platform::gamepad::B</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3ABack.html">hearth::platform::gamepad::Back</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3ADpadDown.html">hearth::platform::gamepad::DpadDown</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3ADpadLeft.html">hearth::platform::gamepad::DpadLeft</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3ADpadRight.html">hearth::platform::gamepad::DpadRight</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3ADpadUp.html">hearth::platform::gamepad::DpadUp</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3AGuide.html">hearth::platform::gamepad::Guide</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3ALeftBumper.html">hearth::platform::gamepad::LeftBumper</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3ALeftThumb.html">hearth::platform::gamepad::LeftThumb</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3ARightBumper.html">hearth::platform::gamepad::RightBumper</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3ARightThumb.html">hearth::platform::gamepad::RightThumb</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3AStart.html">hearth::platform::gamepad::Start</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3AX.html">hearth::platform::gamepad::X</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Agamepad~3A~3AY.html">hearth::platform::gamepad::Y</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AA.html">hearth::platform::key::A</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AApostrophe.html">hearth::platform::key::Apostrophe</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AB.html">hearth::platform::key::B</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ABackslash.html">hearth::platform::key::Backslash</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ABackspace.html">hearth::platform::key::Backspace</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AC.html">hearth::platform::key::C</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ACapsLock.html">hearth::platform::key::CapsLock</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AComma.html">hearth::platform::key::Comma</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AD.html">hearth::platform::key::D</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ADelete.html">hearth::platform::key::Delete</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ADown.html">hearth::platform::key::Down</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AE.html">hearth::platform::key::E</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AEnd.html">hearth::platform::key::End</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AEnter.html">hearth::platform::key::Enter</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AEqual.html">hearth::platform::key::Equal</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AEscape.html">hearth::platform::key::Escape</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF.html">hearth::platform::key::F</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF1.html">hearth::platform::key::F1</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF10.html">hearth::platform::key::F10</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF11.html">hearth::platform::key::F11</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF12.html">hearth::platform::key::F12</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF13.html">hearth::platform::key::F13</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF14.html">hearth::platform::key::F14</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF15.html">hearth::platform::key::F15</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF16.html">hearth::platform::key::F16</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF17.html">hearth::platform::key::F17</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF18.html">hearth::platform::key::F18</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF19.html">hearth::platform::key::F19</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF2.html">hearth::platform::key::F2</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF20.html">hearth::platform::key::F20</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF21.html">hearth::platform::key::F21</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF22.html">hearth::platform::key::F22</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF23.html">hearth::platform::key::F23</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF24.html">hearth::platform::key::F24</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF25.html">hearth::platform::key::F25</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF3.html">hearth::platform::key::F3</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF4.html">hearth::platform::key::F4</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF5.html">hearth::platform::key::F5</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF6.html">hearth::platform::key::F6</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF7.html">hearth::platform::key::F7</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF8.html">hearth::platform::key::F8</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AF9.html">hearth::platform::key::F9</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AG.html">hearth::platform::key::G</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AGraveAccent.html">hearth::platform::key::GraveAccent</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AH.html">hearth::platform::key::H</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AHome.html">hearth::platform::key::Home</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AI.html">hearth::platform::key::I</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AInsert.html">hearth::platform::key::Insert</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AJ.html">hearth::platform::key::J</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AK.html">hearth::platform::key::K</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypad0.html">hearth::platform::key::Keypad0</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypad1.html">hearth::platform::key::Keypad1</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypad2.html">hearth::platform::key::Keypad2</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypad3.html">hearth::platform::key::Keypad3</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypad4.html">hearth::platform::key::Keypad4</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypad5.html">hearth::platform::key::Keypad5</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypad6.html">hearth::platform::key::Keypad6</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypad7.html">hearth::platform::key::Keypad7</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypad8.html">hearth::platform::key::Keypad8</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypad9.html">hearth::platform::key::Keypad9</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypadAdd.html">hearth::platform::key::KeypadAdd</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypadDecimal.html">hearth::platform::key::KeypadDecimal</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypadDivide.html">hearth::platform::key::KeypadDivide</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypadEnter.html">hearth::platform::key::KeypadEnter</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypadEqual.html">hearth::platform::key::KeypadEqual</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypadMultiply.html">hearth::platform::key::KeypadMultiply</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AKeypadSubtract.html">hearth::platform::key::KeypadSubtract</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AL.html">hearth::platform::key::L</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ALeft.html">hearth::platform::key::Left</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ALeftAlt.html">hearth::platform::key::LeftAlt</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ALeftBracket.html">hearth::platform::key::LeftBracket</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ALeftControl.html">hearth::platform::key::LeftControl</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ALeftShift.html">hearth::platform::key::LeftShift</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ALeftSuper.html">hearth::platform::key::LeftSuper</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AM.html">hearth::platform::key::M</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AMenu.html">hearth::platform::key::Menu</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AMinus.html">hearth::platform::key::Minus</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AN.html">hearth::platform::key::N</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANum0.html">hearth::platform::key::Num0</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANum1.html">hearth::platform::key::Num1</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANum2.html">hearth::platform::key::Num2</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANum3.html">hearth::platform::key::Num3</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANum4.html">hearth::platform::key::Num4</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANum5.html">hearth::platform::key::Num5</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANum6.html">hearth::platform::key::Num6</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANum7.html">hearth::platform::key::Num7</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANum8.html">hearth::platform::key::Num8</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANum9.html">hearth::platform::key::Num9</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ANumLock.html">hearth::platform::key::NumLock</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AO.html">hearth::platform::key::O</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AP.html">hearth::platform::key::P</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3APageDown.html">hearth::platform::key::PageDown</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3APageUp.html">hearth::platform::key::PageUp</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3APause.html">hearth::platform::key::Pause</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3APeriod.html">hearth::platform::key::Period</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3APrintScreen.html">hearth::platform::key::PrintScreen</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AQ.html">hearth::platform::key::Q</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AR.html">hearth::platform::key::R</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ARight.html">hearth::platform::key::Right</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ARightAlt.html">hearth::platform::key::RightAlt</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ARightBracket.html">hearth::platform::key::RightBracket</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ARightControl.html">hearth::platform::key::RightControl</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ARightShift.html">hearth::platform::key::RightShift</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ARightSuper.html">hearth::platform::key::RightSuper</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AS.html">hearth::platform::key::S</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AScrollLock.html">hearth::platform::key::ScrollLock</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ASemicolon.html">hearth::platform::key::Semicolon</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ASlash.html">hearth::platform::key::Slash</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ASpace.html">hearth::platform::key::Space</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AT.html">hearth::platform::key::T</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3ATab.html">hearth::platform::key::Tab</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AU.html">hearth::platform::key::U</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AUnknown.html">hearth::platform::key::Unknown</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AUp.html">hearth::platform::key::Up</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AV.html">hearth::platform::key::V</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AW.html">hearth::platform::key::W</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AWorld1.html">hearth::platform::key::World1</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AWorld2.html">hearth::platform::key::World2</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AX.html">hearth::platform::key::X</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AY.html">hearth::platform::key::Y</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Akey~3A~3AZ.html">hearth::platform::key::Z</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amod~3A~3AAlt.html">hearth::platform::mod::Alt</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amod~3A~3ACapsLock.html">hearth::platform::mod::CapsLock</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amod~3A~3AControl.html">hearth::platform::mod::Control</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amod~3A~3ANumLock.html">hearth::platform::mod::NumLock</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amod~3A~3AShift.html">hearth::platform::mod::Shift</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amod~3A~3ASuper.html">hearth::platform::mod::Super</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3AButton1.html">hearth::platform::mouse::Button1</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3AButton2.html">hearth::platform::mouse::Button2</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3AButton3.html">hearth::platform::mouse::Button3</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3AButton4.html">hearth::platform::mouse::Button4</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3AButton5.html">hearth::platform::mouse::Button5</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3AButton6.html">hearth::platform::mouse::Button6</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3AButton7.html">hearth::platform::mouse::Button7</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3AButton8.html">hearth::platform::mouse::Button8</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3ALeft.html">hearth::platform::mouse::Left</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3AMiddle.html">hearth::platform::mouse::Middle</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Aplatform~3A~3Amouse~3A~3ARight.html">hearth::platform::mouse::Right</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkFramesInFlight.html">hearth::rhi::kFramesInFlight</a></td><td>The frames a window has in flight: its frame slots on the device.</td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkMainWindowOwner.html">hearth::rhi::kMainWindowOwner</a></td><td>A registered framebuffer target's default owner: the main window, resolved through WindowFrame::IsMain at publish and at record (no main-context lookup at registration).</td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkMaxWindows.html">hearth::rhi::kMaxWindows</a></td><td>The windows a device presents to at once, and so its frame slots: a window's frame N lives at slot WindowSlotBase + N.</td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkPipelineCacheUuidSize.html">hearth::rhi::kPipelineCacheUuidSize</a></td><td>VK_UUID_SIZE</td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkPushStageCompute.html">hearth::rhi::kPushStageCompute</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkPushStageFragment.html">hearth::rhi::kPushStageFragment</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkPushStageVertex.html">hearth::rhi::kPushStageVertex</a></td><td>The shader stages a push-constant range covers (a pipeline's PushConstantStages, a PushConstants call's stages).</td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkRemainingArrayLayers.html">hearth::rhi::kRemainingArrayLayers</a></td><td></td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkRemainingMipLevels.html">hearth::rhi::kRemainingMipLevels</a></td><td>The &quot;remaining subresources&quot; sentinels (the Vulkan VK_REMAINING_MIP_LEVELS / VK_REMAINING_ARRAY_LAYERS convention, expressed backend-neutrally).</td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkSharedDepthFormat.html">hearth::rhi::kSharedDepthFormat</a></td><td>The one depth format of every target the layer makes (swapchain and framebuffers alike): a pipeline's depthAttachmentFormat must match the target it is bound against, even with depth test and write off, so one format lets one pipeline draw into any of them.</td></tr>
+<tr><td><a href="../constant/hearth~3A~3Arhi~3A~3AkTotalFrameSlots.html">hearth::rhi::kTotalFrameSlots</a></td><td></td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

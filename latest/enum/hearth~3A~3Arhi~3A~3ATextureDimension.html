@@ -28,7 +28,8 @@
 <article>
 <h1 id="hearth-rhi-texturedimension">hearth::rhi::TextureDimension</h1>
 <p><em>Enumeration</em></p>
-<p>How a texture is seen: one 2D level range of one layer, a cube (six layers), an array of 2D layers, or an array of cubes (six layers each, +X -X +Y -Y +Z -Z per cube).</p>
+<p>How a texture is seen: one 2D level range of one layer, a cube (six layers), an array of 2D layers, an array of cubes (six layers each, +X -X +Y -Y +Z -Z per cube), or a volume (TextureDesc::Depth above one, filtered across its slices too).</p>
+<p>New values go at the end: hosts store the numbers.</p>
 <h2 id="values">Values</h2>
 <div class="table-wrap"><table>
 <tr><th>Name</th><th>Value</th><th>Description</th></tr>
@@ -36,9 +37,10 @@
 <tr><td>Cube</td><td></td><td></td></tr>
 <tr><td>Texture2DArray</td><td></td><td></td></tr>
 <tr><td>CubeArray</td><td></td><td></td></tr>
+<tr><td>Texture3D</td><td></td><td></td></tr>
 </table></div>
 </article>
-    <footer class="foot">Hearth documentation · 1547 entries</footer>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

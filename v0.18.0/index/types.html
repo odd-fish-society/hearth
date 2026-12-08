@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Types - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html" class="current">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="types">Types</h1>
+<h2 id="types-1">Types</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../type/VkInstance.html">VkInstance</a></td><td>Vulkan's handle types, declared the way vulkan_core.h declares them, so a program that uses the surface helpers needs no Vulkan header from here (and one that includes Vulkan's own headers sees the same types).</td></tr>
+<tr><td><a href="../type/VkPhysicalDevice.html">VkPhysicalDevice</a></td><td></td></tr>
+<tr><td><a href="../type/VkSurfaceKHR.html">VkSurfaceKHR</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3AApp.html">hearth::App</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3AApp~3A~3AEventFn.html">hearth::App::EventFn</a></td><td>A handler for every window's events, called in registration order at the Events phase; the first that returns true takes the event.</td></tr>
+<tr><td><a href="../type/hearth~3A~3AApp~3A~3AHandlerId.html">hearth::App::HandlerId</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3AApp~3A~3AProgram.html">hearth::App::Program</a></td><td>What Main starts once the device is there: the program's own state, destroyed before the App.</td></tr>
+<tr><td><a href="../type/hearth~3A~3AApp~3A~3AStartFn.html">hearth::App::StartFn</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3AAppDesc.html">hearth::AppDesc</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3AClientId.html">hearth::ClientId</a></td><td>0 = refused</td></tr>
+<tr><td><a href="../type/hearth~3A~3AClientOptions.html">hearth::ClientOptions</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3AFixedStep.html">hearth::FixedStep</a></td><td>The fixed step a Fixed client runs in.</td></tr>
+<tr><td><a href="../type/hearth~3A~3AFrame.html">hearth::Frame</a></td><td>The frame a client runs in.</td></tr>
+<tr><td><a href="../type/hearth~3A~3ALogCategory.html">hearth::LogCategory</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3ALoop.html">hearth::Loop</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3ALoop~3A~3AFixedFn.html">hearth::Loop::FixedFn</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3ALoop~3A~3AFrameFn.html">hearth::Loop::FrameFn</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3AZone.html">hearth::Zone</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Aplatform~3A~3ACaps.html">hearth::platform::Caps</a></td><td>What the window system lets a program do.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Aplatform~3A~3AEvent.html">hearth::platform::Event</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Aplatform~3A~3AGamepadState.html">hearth::platform::GamepadState</a></td><td>The standard gamepad mapping: buttons (hearth/platform/Keys.h <code>gamepad</code>) and axes (<code>axis</code>, -1..1; triggers rest at -1).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Aplatform~3A~3APlatform.html">hearth::platform::Platform</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Aplatform~3A~3APlatformDesc.html">hearth::platform::PlatformDesc</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Aplatform~3A~3AWindow.html">hearth::platform::Window</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Aplatform~3A~3AWindowDesc.html">hearth::platform::WindowDesc</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3APassResources.html">hearth::rg::PassResources</a></td><td>The concrete resources one pass reads/writes, resolved at Execute.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3APassResources~3A~3ABufferRef.html">hearth::rg::PassResources::BufferRef</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3APassResources~3A~3ATextureRef.html">hearth::rg::PassResources::TextureRef</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3ARGBuffer.html">hearth::rg::RGBuffer</a></td><td>An imported buffer (a compute pass's output, a vertex stream a draw reads).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3ARGTexture.html">hearth::rg::RGTexture</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3ARenderGraph.html">hearth::rg::RenderGraph</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3ARenderGraph~3A~3ACompiledBarrier.html">hearth::rg::RenderGraph::CompiledBarrier</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3ARenderGraph~3A~3ACompiledPass.html">hearth::rg::RenderGraph::CompiledPass</a></td><td>The compiled plan (the tests and GpuFrameDebugInfo read these).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3ARenderGraph~3A~3APassBuilder.html">hearth::rg::RenderGraph::PassBuilder</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3ATransientTexturePool.html">hearth::rg::TransientTexturePool</a></td><td>Owns the physical transient textures across frames.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AAttachmentDesc.html">hearth::rhi::AttachmentDesc</a></td><td>One dynamic-rendering attachment set (the backend uses dynamic rendering, so there are no render-pass objects).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ABarrierDesc.html">hearth::rhi::BarrierDesc</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ABufferBarrier.html">hearth::rhi::BufferBarrier</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ABufferDesc.html">hearth::rhi::BufferDesc</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ABufferHandle.html">hearth::rhi::BufferHandle</a></td><td>Distinct types, not aliases: a BufferHandle must not be passable where a TextureHandle is expected.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ABufferReadCallback.html">hearth::rhi::BufferReadCallback</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ACommandList.html">hearth::rhi::CommandList</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ACommandListHandle.html">hearth::rhi::CommandListHandle</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AComputePipelineDesc.html">hearth::rhi::ComputePipelineDesc</a></td><td>A compute pipeline: one shader, the global bindless set at set 0 (as every pipeline), a push-constant range for the compute stage (kPushStageCompute) and its resources, as a graphics pipeline's.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ADevice.html">hearth::rhi::Device</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ADevice~3A~3AShaderReloadResult.html">hearth::rhi::Device::ShaderReloadResult</a></td><td>Every live shader created with <code>name</code> as its debug name (its source file name, &quot;post.frag&quot;) takes the new code in place - the SPIR-V on Vulkan, the WGSL on WebGPU - and every pipeline baking one is rebuilt in place: every shader and pipeline handle stays valid.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ADeviceLimits.html">hearth::rhi::DeviceLimits</a></td><td>What one draw or dispatch may bind, per shader stage, and how big a push block may be - queried, never assumed: the WebGPU device asks the adapter for its maximums.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ADeviceReady.html">hearth::rhi::DeviceReady</a></td><td>The device, or null when none could be had (the reason is logged; a Vulkan device that fails to be made ends the program, as its own creation always has).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ADeviceRequest.html">hearth::rhi::DeviceRequest</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AFrameClient.html">hearth::rhi::FrameClient</a></td><td>What a program adds to every frame of a window.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AFrameRecord.html">hearth::rhi::FrameRecord</a></td><td>One frame's record.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AFrameUpdate.html">hearth::rhi::FrameUpdate</a></td><td>The loop thread's update of one frame: the target's size is final, before the wait for the frame slot's previous record.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AGpuBarrierRecord.html">hearth::rhi::GpuBarrierRecord</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AGpuClockMapping.html">hearth::rhi::GpuClockMapping</a></td><td>The device-tick -&gt; CPU-ns mapping from one calibration sample (a device tick and the CPU ns read at the same instant).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AGpuFrameDebugInfo.html">hearth::rhi::GpuFrameDebugInfo</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AGpuFrameDebugSink.html">hearth::rhi::GpuFrameDebugSink</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AGpuFrameDebugSink~3A~3AWriter.html">hearth::rhi::GpuFrameDebugSink::Writer</a></td><td>A writer's scope: the lock is held for the Writer's lifetime.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AGpuHeapBudget.html">hearth::rhi::GpuHeapBudget</a></td><td>One VMA heap's live budget (the per-heap usage/budget reported by the allocator at frame end).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AGpuPassTiming.html">hearth::rhi::GpuPassTiming</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AGpuTimingSink.html">hearth::rhi::GpuTimingSink</a></td><td>Where the device reports GPU timing to the program's profiler: each timed scope's begin and end (in the profiler's clock when the GPU clock is calibrated, else in device-clock nanoseconds), the frame it was submitted in, and the calibration's quality as plotted values.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AHandle.html">hearth::rhi::Handle</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3APipelineCacheIdentity.html">hearth::rhi::PipelineCacheIdentity</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3APipelineHandle.html">hearth::rhi::PipelineHandle</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3APipelineStateDesc.html">hearth::rhi::PipelineStateDesc</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3APipelineStateDesc~3A~3AAttribute.html">hearth::rhi::PipelineStateDesc::Attribute</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3APresenter.html">hearth::rhi::Presenter</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AQueueHandle.html">hearth::rhi::QueueHandle</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AResourceBinding.html">hearth::rhi::ResourceBinding</a></td><td>One slot's resource: a texture (or a view) and its sampler for the texture kinds - an invalid sampler is the texture's own (the one its TextureDesc::Sampler chose); a buffer for the buffer kinds; for a set, its textures in entry order, and their samplers (empty: each texture's own; one: that sampler for every entry; else one per texture).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AResourceLayout.html">hearth::rhi::ResourceLayout</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AResourceSlot.html">hearth::rhi::ResourceSlot</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ASamplerDesc.html">hearth::rhi::SamplerDesc</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ASamplerHandle.html">hearth::rhi::SamplerHandle</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AShaderDesc.html">hearth::rhi::ShaderDesc</a></td><td>A shader in every form a backend may need.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AShaderHandle.html">hearth::rhi::ShaderHandle</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AShaderIdentity.html">hearth::rhi::ShaderIdentity</a></td><td>A shader's identity: its source and the permutation variant key (0 = no variants).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AShaderSourceId.html">hearth::rhi::ShaderSourceId</a></td><td>The identity of a shader's source, chosen by the program (its asset id, say): 128 bits, all zero for none.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ASwapchainGraph.html">hearth::rhi::SwapchainGraph</a></td><td>The graph a frame builds over its target: the target is imported and cleared before the clients add their passes, and the presenter ends the graph (with the present transition where there is one).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ASwapchainHandle.html">hearth::rhi::SwapchainHandle</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ATargetReadCallback.html">hearth::rhi::TargetReadCallback</a></td><td>A frame's target as opaque RGBA8, row by row from the top (false: the target could not be read).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ATextureBarrier.html">hearth::rhi::TextureBarrier</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ATextureCopy.html">hearth::rhi::TextureCopy</a></td><td>One texture-to-texture copy: <code>LayerCount</code> layers of one mip, a Width x Height rectangle (0: the source mip's whole size) from (SrcX, SrcY) of the source to (DstX, DstY) of the destination.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ATextureDesc.html">hearth::rhi::TextureDesc</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ATextureHandle.html">hearth::rhi::TextureHandle</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ATextureReadCallback.html">hearth::rhi::TextureReadCallback</a></td><td>A readback's result: the texels in tightly packed rows of the texture's format (or the buffer's bytes), or ok = false.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ATextureViewDesc.html">hearth::rhi::TextureViewDesc</a></td><td>A part of a texture seen as a texture of its own (CreateTextureView): mips [BaseMip, BaseMip + MipCount) of layers [BaseLayer, BaseLayer + LayerCount).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ATimelineSignal.html">hearth::rhi::TimelineSignal</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3ATimelineWait.html">hearth::rhi::TimelineWait</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanBuffer.html">hearth::rhi::VulkanBuffer</a></td><td>Thin RAII wrapper around a VkBuffer and its VMA managed device memory.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanCommandList.html">hearth::rhi::VulkanCommandList</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanDescriptorAllocator.html">hearth::rhi::VulkanDescriptorAllocator</a></td><td>Growable descriptor pool - descriptorsPerSet defaults to 1 (a plain combined image sampler set); pass the array size when allocating sets built from InitTextureArray instead.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanDescriptorSetLayout.html">hearth::rhi::VulkanDescriptorSetLayout</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanDevice.html">hearth::rhi::VulkanDevice</a></td><td>Owns everything about the Vulkan backend that exists once for the whole application: the instance, the physical/logical device pair, the graphics queue, the VMA allocator, and one command pool per frame in flight.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanImage2D.html">hearth::rhi::VulkanImage2D</a></td><td>A sampled 2D image in the global bindless set: always RGBA8 (the one four-channel format every conformant driver supports; three-channel formats are optional), with a full mip chain built by blits, or a baked chain uploaded level by level, or a render target of any format, or a layered image (a cube, or a colour target with a mip chain) or a volume of any colour format whose subresources are written one at a time.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanPipeline.html">hearth::rhi::VulkanPipeline</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.html">hearth::rhi::VulkanPipelineSpec</a></td><td>Everything Vulkan needs baked into a pipeline object up front: shader stages, vertex layout, and fixed function state (blend/depth/raster).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.html">hearth::rhi::VulkanRhiDevice</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3ACopyTarget.html">hearth::rhi::VulkanRhiDevice::CopyTarget</a></td><td>What a copy names for a texture or a view: its image, aspect, the view's first mip and layer (0 for a texture), the size at that mip, and its view dimension.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanSampler.html">hearth::rhi::VulkanSampler</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanShaderModule.html">hearth::rhi::VulkanShaderModule</a></td><td>Thin wrapper over a single VkShaderModule.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanShaderReflection.html">hearth::rhi::VulkanShaderReflection</a></td><td>SPIRV-Cross based reflection (vendored in the third_party plugin), kept deliberately minimal: just enough to sanity check that the hand declared descriptor set layout and push constant range in VulkanDescriptor.h/VulkanPipeline.h actually match what a given shader expects, rather than silently drawing with a mismatched layout and getting garbage or a validation error at draw time instead of at load time.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanShaderReflectionInfo.html">hearth::rhi::VulkanShaderReflectionInfo</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanSwapchain.html">hearth::rhi::VulkanSwapchain</a></td><td>Owns the window's VkSurfaceKHR, its VkSwapchainKHR, and the sync objects needed to safely acquire and present images.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanTextureArrayEntry.html">hearth::rhi::VulkanTextureArrayEntry</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanTextureEntry.html">hearth::rhi::VulkanTextureEntry</a></td><td>One TextureHandle space: an entry is EXACTLY one of an owned VulkanImage2D, a wrapped external image or a view of an owned image (two tables sharing the same handle type would alias {index, generation} and mis-resolve).</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanTextureView.html">hearth::rhi::VulkanTextureView</a></td><td>A view of part of an owned image (CreateTextureView): its own image view and bindless entry (with the image's sampler), and the subresource range its barriers cover.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanVertexAttribute.html">hearth::rhi::VulkanVertexAttribute</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanWindowContext.html">hearth::rhi::VulkanWindowContext</a></td><td>A window the device renders into, as the device sees it.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanWrappedTexture.html">hearth::rhi::VulkanWrappedTexture</a></td><td>A wrapped external image (CreateTextureFromNativeImage) - the caller owns the VkImage; the RHI owns only the view + the bindless slot.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AWindowFrame.html">hearth::rhi::WindowFrame</a></td><td>The publish descriptor.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AWindowPresenter.html">hearth::rhi::WindowPresenter</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AWindowPresenterDesc.html">hearth::rhi::WindowPresenterDesc</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3Awebgpu~3A~3ACanvasSurface.html">hearth::rhi::webgpu::CanvasSurface</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3Awebgpu~3A~3ADeviceCallback.html">hearth::rhi::webgpu::DeviceCallback</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.html">hearth::rhi::webgpu::WebGpuCommandList</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.html">hearth::rhi::webgpu::WebGpuDevice</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuPresenter.html">hearth::rhi::webgpu::WebGpuPresenter</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuPresenterDesc.html">hearth::rhi::webgpu::WebGpuPresenterDesc</a></td><td></td></tr>
+</table></div>
+<h2 id="enumerations">Enumerations</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../enum/hearth~3A~3ADisplayMode.html">hearth::DisplayMode</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3APhase.html">hearth::Phase</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Ahost~3A~3ALogLevel.html">hearth::host::LogLevel</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Aplatform~3A~3AAction.html">hearth::platform::Action</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Aplatform~3A~3ABackend.html">hearth::platform::Backend</a></td><td>The window system the platform runs on.</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Aplatform~3A~3ACursorMode.html">hearth::platform::CursorMode</a></td><td>Normal: shown and free.</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Aplatform~3A~3ACursorShape.html">hearth::platform::CursorShape</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Aplatform~3A~3AEventType.html">hearth::platform::EventType</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ABlendFactor.html">hearth::rhi::BlendFactor</a></td><td>The colour-blend factors a pipeline can declare (added for the PBR lighting passes' additive SceneColor accumulation; extended on demand).</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ABufferState.html">hearth::rhi::BufferState</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ABufferUsage.html">hearth::rhi::BufferUsage</a></td><td>A buffer's explicit usage - CreateBuffer creates exactly the flags it is given (no fixed superset).</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ACompareOp.html">hearth::rhi::CompareOp</a></td><td>The depth compare operations a pipeline can declare (extended on demand).</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AFormat.html">hearth::rhi::Format</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3APipelineCacheFileStatus.html">hearth::rhi::PipelineCacheFileStatus</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3APolygonFillMode.html">hearth::rhi::PolygonFillMode</a></td><td>The rasterization polygon mode a pipeline declares (added for the wireframe debug view's line-rasterised pipeline).</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AQueueKind.html">hearth::rhi::QueueKind</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AResourceKind.html">hearth::rhi::ResourceKind</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ASamplerKind.html">hearth::rhi::SamplerKind</a></td><td>The small fixed sampler table a texture picks from at creation (the per-texture sampler choice).</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AShaderStage.html">hearth::rhi::ShaderStage</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ATextureDimension.html">hearth::rhi::TextureDimension</a></td><td>How a texture is seen: one 2D level range of one layer, a cube (six layers), an array of 2D layers, an array of cubes (six layers each, +X -X +Y -Y +Z -Z per cube), or a volume (TextureDesc::Depth above one, filtered across its slices too).</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ATextureState.html">hearth::rhi::TextureState</a></td><td></td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ATextureUsage.html">hearth::rhi::TextureUsage</a></td><td>What a texture is made for: exactly these uses (the default suits a texture filled from the CPU and sampled).</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AVulkanBuffer~3A~3AMemory.html">hearth::rhi::VulkanBuffer::Memory</a></td><td>Where the buffer lives.</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AVulkanSwapchain~3A~3AAcquireResult.html">hearth::rhi::VulkanSwapchain::AcquireResult</a></td><td>Waits on the frame slot's previous submit value, then acquires the next swapchain image.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

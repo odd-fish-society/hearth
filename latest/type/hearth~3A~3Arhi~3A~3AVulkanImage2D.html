@@ -28,7 +28,7 @@
 <article>
 <h1 id="hearth-rhi-vulkanimage2d">hearth::rhi::VulkanImage2D</h1>
 <p><em>Type</em></p>
-<p>A sampled 2D image in the global bindless set: always RGBA8 (the one four-channel format every conformant driver supports; three-channel formats are optional), with a full mip chain built by blits, or a baked chain uploaded level by level, or a render target of any format, or a layered image (a cube, or a colour target with a mip chain) of any colour format whose subresources are written one at a time.</p>
+<p>A sampled 2D image in the global bindless set: always RGBA8 (the one four-channel format every conformant driver supports; three-channel formats are optional), with a full mip chain built by blits, or a baked chain uploaded level by level, or a render target of any format, or a layered image (a cube, or a colour target with a mip chain) or a volume of any colour format whose subresources are written one at a time.</p>
 <p>Its destruction is deferred through the device's retire queue, so an in-flight frame may still sample it.</p>
 <h2 id="functions">Functions</h2>
 <div class="table-wrap"><table>
@@ -38,10 +38,11 @@
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.QueueDestruction.html">QueueDestruction</a></td><td>Queues the image, its views and their bindless entries on the retire queue now; the handles stay readable (a record of a frame in flight resolves them) until the queue frees them, and the destructor queues nothing more.</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetWidth.html">GetWidth</a></td><td></td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetHeight.html">GetHeight</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetVolumeDepth.html">GetVolumeDepth</a></td><td>A 3D image's slices at level 0 (1 for every other image).</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.SetData.html">SetData</a></td><td>The whole image's RGBA8 pixels; the mip chain is rebuilt.</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.UpdateBakedMips.html">UpdateBakedMips</a></td><td></td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.UploadMipLevel.html">UploadMipLevel</a></td><td>Single-level in-place upload (the streaming follow-up batch).</td></tr>
-<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.UploadSubresource.html">UploadSubresource</a></td><td>One mip of one layer, in tight rows of <code>texelBytes</code> texels: that subresource SHADER_READ -&gt; TRANSFER_DST, the copy, and back.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.UploadSubresource.html">UploadSubresource</a></td><td>One mip of one layer, in tight rows of <code>texelBytes</code> texels (a 3D image's level: every slice, in order): that subresource SHADER_READ -&gt; TRANSFER_DST, the copy, and back.</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetMipLevels.html">GetMipLevels</a></td><td></td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.GetLayers.html">GetLayers</a></td><td></td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.IsCube.html">IsCube</a></td><td></td></tr>
@@ -60,7 +61,7 @@
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanImage2D.IsSrgb.html">IsSrgb</a></td><td></td></tr>
 </table></div>
 </article>
-    <footer class="foot">Hearth documentation · 1547 entries</footer>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

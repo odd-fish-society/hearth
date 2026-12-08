@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::TargetReadCallback - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-targetreadcallback">hearth::rhi::TargetReadCallback</h1>
+<p><em>Type</em></p>
+<p>A frame's target as opaque RGBA8, row by row from the top (false: the target could not be read).</p>
+<div class="table-wrap"><table>
+<tr><th></th><th></th></tr>
+<tr><td>Type</td><td><code>std::function&lt;void(bool ok, std::vector&lt;uint8_t&gt; rgba, uint32_t width, uint32_t height)&gt;</code></td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

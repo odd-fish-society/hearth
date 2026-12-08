@@ -122,7 +122,7 @@
 <tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanDescriptorAllocator.html">hearth::rhi::VulkanDescriptorAllocator</a></td><td>Growable descriptor pool - descriptorsPerSet defaults to 1 (a plain combined image sampler set); pass the array size when allocating sets built from InitTextureArray instead.</td></tr>
 <tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanDescriptorSetLayout.html">hearth::rhi::VulkanDescriptorSetLayout</a></td><td></td></tr>
 <tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanDevice.html">hearth::rhi::VulkanDevice</a></td><td>Owns everything about the Vulkan backend that exists once for the whole application: the instance, the physical/logical device pair, the graphics queue, the VMA allocator, and one command pool per frame in flight.</td></tr>
-<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanImage2D.html">hearth::rhi::VulkanImage2D</a></td><td>A sampled 2D image in the global bindless set: always RGBA8 (the one four-channel format every conformant driver supports; three-channel formats are optional), with a full mip chain built by blits, or a baked chain uploaded level by level, or a render target of any format, or a layered image (a cube, or a colour target with a mip chain) of any colour format whose subresources are written one at a time.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanImage2D.html">hearth::rhi::VulkanImage2D</a></td><td>A sampled 2D image in the global bindless set: always RGBA8 (the one four-channel format every conformant driver supports; three-channel formats are optional), with a full mip chain built by blits, or a baked chain uploaded level by level, or a render target of any format, or a layered image (a cube, or a colour target with a mip chain) or a volume of any colour format whose subresources are written one at a time.</td></tr>
 <tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanPipeline.html">hearth::rhi::VulkanPipeline</a></td><td></td></tr>
 <tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanPipelineSpec.html">hearth::rhi::VulkanPipelineSpec</a></td><td>Everything Vulkan needs baked into a pipeline object up front: shader stages, vertex layout, and fixed function state (blend/depth/raster).</td></tr>
 <tr><td><a href="../type/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.html">hearth::rhi::VulkanRhiDevice</a></td><td></td></tr>
@@ -170,14 +170,14 @@
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AResourceKind.html">hearth::rhi::ResourceKind</a></td><td></td></tr>
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ASamplerKind.html">hearth::rhi::SamplerKind</a></td><td>The small fixed sampler table a texture picks from at creation (the per-texture sampler choice).</td></tr>
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AShaderStage.html">hearth::rhi::ShaderStage</a></td><td></td></tr>
-<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ATextureDimension.html">hearth::rhi::TextureDimension</a></td><td>How a texture is seen: one 2D level range of one layer, a cube (six layers), an array of 2D layers, or an array of cubes (six layers each, +X -X +Y -Y +Z -Z per cube).</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ATextureDimension.html">hearth::rhi::TextureDimension</a></td><td>How a texture is seen: one 2D level range of one layer, a cube (six layers), an array of 2D layers, an array of cubes (six layers each, +X -X +Y -Y +Z -Z per cube), or a volume (TextureDesc::Depth above one, filtered across its slices too).</td></tr>
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ATextureState.html">hearth::rhi::TextureState</a></td><td></td></tr>
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ATextureUsage.html">hearth::rhi::TextureUsage</a></td><td>What a texture is made for: exactly these uses (the default suits a texture filled from the CPU and sampled).</td></tr>
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AVulkanBuffer~3A~3AMemory.html">hearth::rhi::VulkanBuffer::Memory</a></td><td>Where the buffer lives.</td></tr>
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AVulkanSwapchain~3A~3AAcquireResult.html">hearth::rhi::VulkanSwapchain::AcquireResult</a></td><td>Waits on the frame slot's previous submit value, then acquires the next swapchain image.</td></tr>
 </table></div>
 </article>
-    <footer class="foot">Hearth documentation · 1547 entries</footer>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

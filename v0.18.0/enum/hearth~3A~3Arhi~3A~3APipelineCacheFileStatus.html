@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::PipelineCacheFileStatus - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-pipelinecachefilestatus">hearth::rhi::PipelineCacheFileStatus</h1>
+<p><em>Enumeration</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="values">Values</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Value</th><th>Description</th></tr>
+<tr><td>Ok</td><td><code>0</code></td><td></td></tr>
+<tr><td>TooSmall</td><td></td><td>shorter than the container header</td></tr>
+<tr><td>BadMagic</td><td></td><td>not this container (includes an earlier UUID-prefixed format)</td></tr>
+<tr><td>BadVersion</td><td></td><td>a container revision this build cannot read</td></tr>
+<tr><td>IdentityMismatch</td><td></td><td>another GPU/driver/display mode wrote it - expected, not damage</td></tr>
+<tr><td>SizeMismatch</td><td></td><td>the recorded payload size disagrees with the file</td></tr>
+<tr><td>HashMismatch</td><td></td><td>the payload's bytes are damaged</td></tr>
+<tr><td>BadDriverHeader</td><td></td><td>the payload's VkPipelineCacheHeaderVersionOne is unusable</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

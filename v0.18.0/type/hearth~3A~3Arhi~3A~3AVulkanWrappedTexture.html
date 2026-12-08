@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::VulkanWrappedTexture - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-vulkanwrappedtexture">hearth::rhi::VulkanWrappedTexture</h1>
+<p><em>Type</em></p>
+<p>A wrapped external image (CreateTextureFromNativeImage) - the caller owns the VkImage; the RHI owns only the view + the bindless slot.</p>
+<p>Destruction retires the view + slot (no image, no sampler - the shared fixed sampler must never enter a retire entry). The image itself is recorded so barrier targets resolve through the same handle (the swapchain images are adopted this way).</p>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanWrappedTexture.VulkanWrappedTexture.html">VulkanWrappedTexture</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanWrappedTexture.GetBindlessIndex.html">GetBindlessIndex</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanWrappedTexture.GetView.html">GetView</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanWrappedTexture.GetImage.html">GetImage</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanWrappedTexture.GetOwnsView.html">GetOwnsView</a></td><td>False for a view the image's owner keeps (AdoptImageView).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanWrappedTexture.GetWidth.html">GetWidth</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanWrappedTexture.GetHeight.html">GetHeight</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanWrappedTexture.IsDepth.html">IsDepth</a></td><td></td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

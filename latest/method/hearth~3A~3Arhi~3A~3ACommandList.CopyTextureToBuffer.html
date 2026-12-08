@@ -30,8 +30,9 @@
 <p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3ACommandList.html">hearth::rhi::CommandList</a></p>
 <pre><code>void CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch)</code></pre>
 <p><code>rowPitch</code> is the buffer's bytes per row: 0 packs the rows tightly, which WebGPU accepts only for 256-byte rows (CopyRowPitch).</p>
+<p>A 3D texture is refused (logged, nothing recorded).</p>
 </article>
-    <footer class="foot">Hearth documentation · 1547 entries</footer>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

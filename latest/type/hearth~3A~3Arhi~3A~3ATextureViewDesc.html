@@ -29,7 +29,7 @@
 <h1 id="hearth-rhi-textureviewdesc">hearth::rhi::TextureViewDesc</h1>
 <p><em>Type</em></p>
 <p>A part of a texture seen as a texture of its own (CreateTextureView): mips [BaseMip, BaseMip + MipCount) of layers [BaseLayer, BaseLayer + LayerCount).</p>
-<p>A colour attachment is one mip of one layer; a sampled cube is six layers (of a cube or cube array, at a multiple of six); a cube array a multiple of six; a 2D array any number.</p>
+<p>A colour attachment is one mip of one layer; a sampled cube is six layers (of a cube or cube array, at a multiple of six); a cube array a multiple of six; a 2D array any number. A 3D texture's view is 3D (its one layer, all its slices); a 2D view of one of its slices is refused.</p>
 <h2 id="members">Members</h2>
 <div class="table-wrap"><table>
 <tr><th>Name</th><th>Type</th><th>Description</th></tr>
@@ -40,7 +40,7 @@
 <tr><td><a href="../member/hearth~3A~3Arhi~3A~3ATextureViewDesc.Dimension.html">Dimension</a></td><td><code>TextureDimension</code></td><td></td></tr>
 </table></div>
 </article>
-    <footer class="foot">Hearth documentation · 1547 entries</footer>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

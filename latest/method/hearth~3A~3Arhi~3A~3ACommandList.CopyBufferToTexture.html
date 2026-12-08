@@ -29,9 +29,10 @@
 <h1 id="copybuffertotexture">CopyBufferToTexture</h1>
 <p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3ACommandList.html">hearth::rhi::CommandList</a></p>
 <pre><code>void CopyBufferToTexture(BufferHandle src, TextureHandle dst, uint32_t width, uint32_t height)</code></pre>
-<p><em>No description yet.</em></p>
+<p>Copies tight rows from the buffer's start into level 0 of the texture's first layer, a width x height rectangle at its corner (WebGPU takes only rows of a multiple of 256 bytes).</p>
+<p>A 3D texture is refused (logged, nothing recorded): its levels are written with Device::SetTextureSubresource.</p>
 </article>
-    <footer class="foot">Hearth documentation · 1547 entries</footer>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

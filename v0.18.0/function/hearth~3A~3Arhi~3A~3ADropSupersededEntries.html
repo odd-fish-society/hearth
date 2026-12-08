@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::DropSupersededEntries - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-dropsupersededentries">hearth::rhi::DropSupersededEntries</h1>
+<p><em>Function</em></p>
+<pre><code>template &lt;typename Entry&gt; void DropSupersededEntries(std::vector&lt;Entry&gt;&amp; log, uint32_t index, uint32_t binding)</code></pre>
+<p>A recycled bindless index's earlier entries in ONE binding are superseded by its new owner's write - dropped so the log stays bounded per index.</p>
+<p>The other binding shares the index numbers and must keep its entries (a texture recycle that dropped them would lose a pending buffer write at the same number). The log's seq order is preserved.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1550 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>
