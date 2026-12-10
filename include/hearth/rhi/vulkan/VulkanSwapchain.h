@@ -54,6 +54,14 @@ namespace hearth::rhi {
 		// True while a SetVsync request is unconsumed (the apply may
 		// rebuild, so the loop thread parks before it runs).
 		bool HasPendingVsync() const { return m_PendingVsync.load(std::memory_order_relaxed) < 2u; }
+		/// Asks for a display output: an extended linear (scRGB) surface format when the surface offers one, else standard dynamic range. Any thread; applied by ApplyPendingOutput.
+		void RequestOutput(rhi::DisplayOutput output) { m_PendingOutput.store((uint32_t)output, std::memory_order_relaxed); }
+		/// Whether a RequestOutput is waiting for ApplyPendingOutput.
+		bool HasPendingOutput() const { return m_PendingOutput.load(std::memory_order_relaxed) != kNoPendingOutput; }
+		/// Takes the pending request and rebuilds the swapchain when it changes the output; the caller has parked the records and submits.
+		void ApplyPendingOutput();
+		/// The output the swapchain's format gives: extended linear for half floats, else standard dynamic range.
+		rhi::DisplayOutput GetOutput() const { return m_ImageFormat == VK_FORMAT_R16G16B16A16_SFLOAT ? rhi::DisplayOutput::ExtendedLinear : rhi::DisplayOutput::Sdr; }
 
 		// Waits on the frame slot's previous submit value, then acquires the
 		// next swapchain image. OutOfDate means the swapchain came back out of date and had to
@@ -132,10 +140,9 @@ namespace hearth::rhi {
 		// as a deferred lighting pass).
 		uint32_t GetDepthBindlessIndex() const { return m_DepthBindlessIndex; }
 
-		// The swapchain's fixed colour format (ChooseSurfaceFormat
-		// prefers B8G8R8A8_UNORM - the same format the framebuffer spec
-		// the program's framebuffers default to, which is what lets its
-		// pipelines stay valid for both target kinds).
+		// The swapchain's standard-dynamic-range colour format (the one
+		// ChooseSurfaceFormat prefers outside an extended linear output; the
+		// presenter's TargetFormat reports the current one).
 		static VkFormat GetColourFormat() { return VK_FORMAT_B8G8R8A8_UNORM; }
 
 		// The frame's submit timeline value (0 = never submitted) - a
@@ -171,6 +178,9 @@ namespace hearth::rhi {
 		VkSwapchainKHR m_Swapchain = VK_NULL_HANDLE;
 
 		VkFormat m_ImageFormat = VK_FORMAT_UNDEFINED;
+		rhi::DisplayOutput m_RequestedOutput = rhi::DisplayOutput::Sdr;
+		static constexpr uint32_t kNoPendingOutput = 0xFFu;
+		std::atomic<uint32_t> m_PendingOutput{ kNoPendingOutput };
 		VkExtent2D m_Extent{};
 		VkPresentModeKHR m_PresentMode = VK_PRESENT_MODE_FIFO_KHR;
 		uint32_t m_RequestedWidth = 0;

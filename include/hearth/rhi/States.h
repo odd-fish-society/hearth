@@ -30,6 +30,13 @@ namespace hearth::rhi {
 		SwapchainAcquired,
 	};
 
+	/// The encoding a window's swapchain presents in: standard dynamic range, or extended linear sRGB (scRGB: half floats, 1.0 the sRGB white of 80 nits, beyond 1 brighter, below 0 wider colour) for a high-dynamic-range display.
+	enum class DisplayOutput : uint8_t
+	{
+		Sdr,
+		ExtendedLinear,
+	};
+
 	enum class BufferState : uint8_t
 	{
 		Undefined,

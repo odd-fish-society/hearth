@@ -760,7 +760,6 @@ method:hearth::rhi::WindowPresenter.IsOffscreen
 method:hearth::rhi::WindowPresenter.ReadTargetAsync
 method:hearth::rhi::WindowPresenter.SetClients
 method:hearth::rhi::WindowPresenter.SetVsync
-method:hearth::rhi::WindowPresenter.TargetFormat
 method:hearth::rhi::WindowPresenter.TargetHeight
 method:hearth::rhi::WindowPresenter.TargetWidth
 method:hearth::rhi::WindowPresenter.WaitForAllSubmitIdle

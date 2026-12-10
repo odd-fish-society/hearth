@@ -29,6 +29,8 @@ namespace hearth::rhi {
 	class VulkanDevice
 	{
 	public:
+		/// Whether the instance enabled VK_EXT_swapchain_colorspace (the surface formats beyond standard dynamic range).
+		bool IsSwapchainColourSpaceEnabled() const { return m_SwapchainColourSpaceEnabled; }
 		// How many frames worth of command pools/buffers are kept alive at once,
 		// so recording frame N+1 never has to wait on frame N's GPU work to
 		// actually finish first. Two is a plain double buffer; going higher
@@ -371,6 +373,7 @@ namespace hearth::rhi {
 		// the timeline anchors them.
 		static constexpr uint32_t kCalibrationInterval = 64;
 		const char* m_CalibrationExtension = nullptr; // enabled at device creation
+		bool m_SwapchainColourSpaceEnabled = false; // VK_EXT_swapchain_colorspace, when the instance offers it
 		VkTimeDomainKHR m_HostTimeDomain = VK_TIME_DOMAIN_DEVICE_KHR;
 		PFN_vkGetCalibratedTimestampsKHR m_GetCalibratedTimestamps = nullptr;
 		bool m_GpuClockValid = false;

@@ -136,6 +136,13 @@ namespace hearth::rhi {
 	public:
 		virtual ~Presenter() = default;
 
+		/// Asks for the display output the window presents in; a surface that cannot present it keeps standard dynamic range. Loop thread. It applies at the end of the next Present (after that frame's record), so TargetFormat changes between two frames, never between a frame's build and its record.
+		virtual void RequestDisplayOutput(DisplayOutput output) { (void)output; }
+		/// The display output the window presents in now (TargetFormat follows it).
+		virtual DisplayOutput GetDisplayOutput() const { return DisplayOutput::Sdr; }
+		/// Whether a RequestDisplayOutput has not been applied yet (GetDisplayOutput still reports the output before it).
+		virtual bool IsDisplayOutputPending() const { return false; }
+
 		// The clients, in call order (replaced whole; loop thread, between
 		// frames).
 		virtual void SetClients(std::span<FrameClient* const> clients) = 0;

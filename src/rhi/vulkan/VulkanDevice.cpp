@@ -278,6 +278,18 @@ namespace hearth::rhi {
 			m_Platform = &windowForExtensionQuery->GetPlatform();
 			extensions = m_Platform->VulkanInstanceExtensions();
 			HEARTH_ASSERT(!extensions.empty(), "the window system could not provide the instance extensions Vulkan surface creation needs on this platform!");
+			// The colour spaces past standard dynamic range (a swapchain's
+			// extended linear output), where the loader offers them.
+			uint32_t available = 0;
+			vkEnumerateInstanceExtensionProperties(nullptr, &available, nullptr);
+			std::vector<VkExtensionProperties> properties(available);
+			vkEnumerateInstanceExtensionProperties(nullptr, &available, properties.data());
+			for (const VkExtensionProperties& property : properties)
+				if (std::strcmp(property.extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == 0)
+				{
+					extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+					m_SwapchainColourSpaceEnabled = true;
+				}
 		}
 
 #ifdef HEARTH_ENABLE_ASSERTS

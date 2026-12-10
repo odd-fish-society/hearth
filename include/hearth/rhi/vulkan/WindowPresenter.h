@@ -100,7 +100,21 @@ namespace hearth::rhi {
 		void* GetOwner() const override { return m_Owner; }
 		uint32_t TargetWidth() const override { return GetTargetExtent().width; }
 		uint32_t TargetHeight() const override { return GetTargetExtent().height; }
-		Format TargetFormat() const override { return Format::B8G8R8A8_UNORM; }
+		/// The swapchain's colour format: half floats in extended linear output, else BGRA8 (an offscreen target's is BGRA8).
+		Format TargetFormat() const override
+		{
+			return !m_Offscreen && m_Swapchain.GetOutput() == DisplayOutput::ExtendedLinear ? Format::R16G16B16A16_SFLOAT : Format::B8G8R8A8_UNORM;
+		}
+		/// Asks the swapchain for a display output, applied at the end of the next Present (an offscreen presenter ignores it).
+		void RequestDisplayOutput(DisplayOutput output) override
+		{
+			if (!m_Offscreen)
+				m_Swapchain.RequestOutput(output);
+		}
+		/// The output the swapchain presents in now (standard dynamic range offscreen).
+		DisplayOutput GetDisplayOutput() const override { return m_Offscreen ? DisplayOutput::Sdr : m_Swapchain.GetOutput(); }
+		/// Whether the swapchain's output request waits for the end of a Present.
+		bool IsDisplayOutputPending() const override { return !m_Offscreen && m_Swapchain.HasPendingOutput(); }
 		Format DepthFormat() const override { return Format::D32_SFLOAT; }
 
 		// The extent the swapchain graph draws into (the swapchain's, or the

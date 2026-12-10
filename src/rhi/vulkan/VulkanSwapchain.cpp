@@ -110,6 +110,12 @@ namespace hearth::rhi {
 		// bytes through unmodified — writing that through an _SRGB attachment
 		// double-encodes it, which reads as washed out, lower contrast colour.
 		// The swapchain keeps those bytes untouched all the way through.
+		// An extended linear output (scRGB) where it is asked for and the
+		// surface offers it: half floats in linear sRGB, 1.0 at 80 nits.
+		if (m_RequestedOutput == rhi::DisplayOutput::ExtendedLinear && m_Device->IsSwapchainColourSpaceEnabled())
+			for (const VkSurfaceFormatKHR& format : available)
+				if (format.format == VK_FORMAT_R16G16B16A16_SFLOAT && format.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT)
+					return format;
 		for (const VkSurfaceFormatKHR& format : available)
 		{
 			if (format.format == VK_FORMAT_B8G8R8A8_UNORM && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
@@ -179,6 +185,21 @@ namespace hearth::rhi {
 			m_VsyncEnabled = enabled;
 		}
 		m_PendingVsync.store(2u, std::memory_order_relaxed); // consumed
+	}
+
+	void VulkanSwapchain::ApplyPendingOutput()
+	{
+		const uint32_t pending = m_PendingOutput.exchange(kNoPendingOutput, std::memory_order_relaxed);
+		if (pending == kNoPendingOutput)
+			return;
+		const rhi::DisplayOutput output = (rhi::DisplayOutput)pending;
+		if (output == m_RequestedOutput)
+			return;
+		m_RequestedOutput = output;
+		// The surface format is chosen at build time: a rebuild (none before
+		// the first build, which reads the request itself).
+		if (m_RequestedWidth != 0 && m_RequestedHeight != 0)
+			RecreateFromSurfaceCapabilities();
 	}
 
 	VkExtent2D VulkanSwapchain::ChooseExtent(const VkSurfaceCapabilitiesKHR& capabilities, uint32_t width, uint32_t height) const

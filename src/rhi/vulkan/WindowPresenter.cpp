@@ -368,6 +368,19 @@ namespace hearth::rhi {
 
 		WaitForSlot();
 		Enqueue();
+
+		// A display output change rebuilds the swapchain in another format.
+		// It applies after this frame's record was enqueued (the clients
+		// built it for the old format) and before the next frame's clients
+		// build anything, so a frame's build and its record always see one
+		// TargetFormat. The rebuild waits for this frame's record and submit.
+		if (m_Swapchain.HasPendingOutput())
+		{
+			WaitForRecordIdle();
+			WaitForSubmitIdle();
+			m_Swapchain.ApplyPendingOutput();
+			EnsureDepthHandle();
+		}
 	}
 
 	void WindowPresenter::EnsureDepthHandle()
