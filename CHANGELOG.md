@@ -4,6 +4,25 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.22.0
+
+Bottom levels rebuilt on a command list. A caller needs no change; a
+`Device` or `CommandList` implementation outside Hearth gets the new
+members' defaults.
+
+- `Device::CreateDynamicBottomLevel(geometries, name)` sizes a bottom level
+  for geometry that moves - a skinned mesh's vertices - and keeps its build
+  scratch. `CommandList::BuildBottomLevel(bottomLevel, geometries)` rebuilds
+  it from geometries of the same number and no more triangles or vertices
+  each (this frame's vertex buffer), ordered after the vertices' writes and
+  the structure's earlier uses, and before later builds and rays. It must
+  run before any top level built in the same frame names the structure; it
+  returns false (and logs) when it refuses, so the caller can hide the
+  instances that name it.
+- `BottomLevelGeometry`, `TopLevelInstance` and `TopLevelInstanceFlag` are
+  declared in `Resources.h` (where `CommandList.h` sees them); `Device.h`
+  still includes it.
+
 ## 0.21.0
 
 Ray queries. A caller needs no change; a `Device` or `CommandList`
