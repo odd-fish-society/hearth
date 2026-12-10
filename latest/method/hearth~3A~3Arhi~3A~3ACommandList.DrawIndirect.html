@@ -32,7 +32,7 @@
 <p>Draws with its arguments read from a buffer: <code>{ vertexCount, instanceCount, firstVertex, firstInstance }</code>, 16 bytes.</p>
 <p>The buffer is made with <code>BufferUsage::Indirect</code> and <code>offset</code> is a multiple of 4. A pass that writes the arguments declares <code>BufferState::ComputeWrite</code> and this pass <code>BufferState::Indirect</code>, and the render graph puts the barrier between. One draw per call (WebGPU has no multi-draw or draw count). Keep <code>firstInstance</code> 0: WebGPU without the <code>indirect-first-instance</code> feature skips such a draw silently. A zero instance count is a valid empty draw. A line-fill pipeline refuses it on WebGPU, whose line emulation needs the counts on the CPU.</p>
 </article>
-    <footer class="foot">Hearth documentation · 1627 entries</footer>
+    <footer class="foot">Hearth documentation · 1635 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

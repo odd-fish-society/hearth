@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BuildBottomLevel - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="buildbottomlevel">BuildBottomLevel</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3ACommandList.html">hearth::rhi::CommandList</a></p>
+<pre><code>bool BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span&lt;const BottomLevelGeometry&gt; geometries)</code></pre>
+<p>Rebuilds a dynamic bottom level (Device::CreateDynamicBottomLevel) from geometries of the same number and no more triangles or vertices each - this frame's vertices.</p>
+<p>Outside BeginRendering. Ordered after every earlier shader, transfer or host write (a skinning dispatch's) and every earlier use of the structure; later builds and rays wait for it. False when refused (logged): the structure keeps what it held, so a top level built this frame must not name it (an instance's mask of 0 hides it).</p>
+</article>
+    <footer class="foot">Hearth documentation · 1635 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

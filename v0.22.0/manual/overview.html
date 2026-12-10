@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html" class="current">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="overview">Overview</h1>
+<p>Hearth is the base a real-time application stands on: the OS platform (windows, events, input), the frame loop and the GPU layer, shared by an engine and the tools around it. A game engine is one Hearth program; a small tool window built with a UI library is another, with nothing else linked.</p>
+<h2 id="the-parts">The parts</h2>
+<div class="table-wrap"><table>
+<tr><th>Part</th><th>Module</th><th>What it is</th></tr>
+<tr><td>The host seam</td><td><code>hearth/core</code></td><td>how Hearth and the libraries on it log, assert, profile and report a GPU through free functions the program defines (<code>hearth/Host.h</code>, <a href="../function/hearth~3A~3Ahost~3A~3ALog.html">hearth::host::Log</a> and its neighbours), resolved at link time; <code>hearth/default_host</code> writes lines to stderr for a program without its own</td></tr>
+<tr><td>The frame loop</td><td><code>hearth/core</code></td><td><a href="../type/hearth~3A~3ALoop.html">hearth::Loop</a>: fixed phases (BeginFrame, Pump, Events, Input, Update, Fixed, Simulate, Present, EndFrame) that a program's per-frame steps register into, ordered by a key; the loop owns the clock, the frame's number and delta, the fixed step and the frame cap</td></tr>
+<tr><td>The platform</td><td><code>hearth/platform</code></td><td>one <a href="../type/hearth~3A~3Aplatform~3A~3APlatform.html">hearth::platform::Platform</a> per process and the <a href="../type/hearth~3A~3Aplatform~3A~3AWindow.html">hearth::platform::Window</a>s made from it; <a href="../type/hearth~3A~3Aplatform~3A~3AEvent.html">hearth::platform::Event</a>s are values naming the window they came from. GLFW stays inside its sources; in a browser the platform is the page</td></tr>
+<tr><td>The GPU layer</td><td><code>hearth/rhi</code></td><td>a Vulkan 1.3 device (WebGPU in a browser) behind a small interface, <a href="../type/hearth~3A~3Arhi~3A~3ADevice.html">hearth::rhi::Device</a> and <a href="../type/hearth~3A~3Arhi~3A~3ACommandList.html">hearth::rhi::CommandList</a>; <a href="../type/hearth~3A~3Arg~3A~3ARenderGraph.html">hearth::rg::RenderGraph</a> orders passes, culls the unused ones and derives every barrier; a window's frame is a <a href="../type/hearth~3A~3Arhi~3A~3APresenter.html">hearth::rhi::Presenter</a> driving its <a href="../type/hearth~3A~3Arhi~3A~3AFrameClient.html">hearth::rhi::FrameClient</a>s</td></tr>
+<tr><td>The app</td><td><code>hearth/app</code></td><td><a href="../type/hearth~3A~3AApp.html">hearth::App</a>: all of the above for a program that is not an engine, with the command-line flags such programs share (<code>--display-mode</code>, <code>--render-target</code>, <code>--capture-ui</code>, <code>--fixed-dt</code>, <code>--frames</code>, <code>--min-frames</code>)</td></tr>
+</table></div>
+<h2 id="a-frame-loop">A frame loop</h2>
+<pre><code class="language-cpp">#include &quot;hearth/Loop.h&quot;
+
+hearth::Loop loop;
+loop.SetFixedStep(1.0 / 60.0, 8);   // at most 8 steps a frame; the rest is dropped
+loop.Add(hearth::Phase::Pump, 100, &quot;pump&quot;, [&amp;](const hearth::Frame&amp;) { platform.Pump(); }, { .RunsPaused = true });
+loop.Add(hearth::Phase::Update, 100, &quot;game.update&quot;, [&amp;](const hearth::Frame&amp; frame) { game.Update(frame.Delta); });
+loop.AddFixed(100, &quot;game.step&quot;, [&amp;](const hearth::Frame&amp;, const hearth::FixedStep&amp; step) { game.Step(step.Step); });
+loop.Add(hearth::Phase::Present, 100, &quot;present&quot;, [&amp;](const hearth::Frame&amp;) { presenter.Present(); }, { .RunsPaused = true });
+loop.Run();                         // until loop.Stop()</code></pre>
+<h2 id="a-program-on-the-app">A program on the app</h2>
+<pre><code class="language-cpp">#include &quot;hearth/App.h&quot;
+
+int main(int argc, char** argv)
+{
+    hearth::App app(hearth::App::ParseArgs(argc, argv, { .Title = &quot;Hello&quot;, .Width = 640, .Height = 400 }));
+    app.AddFrameClient(scene);                                  // what the window draws
+    app.GetLoop().Add(hearth::Phase::Update, 100, &quot;scene.update&quot;, [&amp;](const hearth::Frame&amp; f) { scene.Update(f.Delta); });
+    return app.Run();
+}</code></pre>
+<p>Offscreen (<code>--display-mode offscreen</code>) there is no window and no display server: the frames draw into the presenter's offscreen image, and <code>--capture-ui &lt;png&gt;</code> writes the first settled frame with a sidecar holding the BLAKE3 of its pixels.</p>
+<p>The README covers each part at length, building with Kiln or CMake, and the web build.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1635 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

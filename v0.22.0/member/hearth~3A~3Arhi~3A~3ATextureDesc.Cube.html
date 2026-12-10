@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cube - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="cube">Cube</h1>
+<p><em>Member</em> of <a href="../type/hearth~3A~3Arhi~3A~3ATextureDesc.html">hearth::rhi::TextureDesc</a></p>
+<p>A cube: six square layers, +X -X +Y -Y +Z -Z, sampled as one cube (colour formats only).</p>
+<p>A cube, an array, and a colour target with more than one mip, is created in the sampled state, its contents undefined until written (SetTextureSubresource, a copy, or a pass rendering into a view of it); its default view is the whole texture (a cube, a cube array, a 2D array) with every mip.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th></th></tr>
+<tr><td>Type</td><td><code>bool</code></td></tr>
+<tr><td>Default</td><td><code>false</code></td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1635 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>
