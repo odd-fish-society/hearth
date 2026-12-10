@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::PipelineStateDesc - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-pipelinestatedesc">hearth::rhi::PipelineStateDesc</h1>
+<p><em>Type</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.VertexShader.html">VertexShader</a></td><td><code>ShaderHandle</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.FragmentShader.html">FragmentShader</a></td><td><code>ShaderHandle</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.VertexStride.html">VertexStride</a></td><td><code>uint32_t</code></td><td>Vertex layout: stride + one entry per attribute (location, format, offset).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.VertexAttributes.html">VertexAttributes</a></td><td><code>std::span&lt;const Attribute&gt;</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.EnableBlend.html">EnableBlend</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.ColorBlendSrc.html">ColorBlendSrc</a></td><td><code>BlendFactor</code></td><td>The colour-blend factors when EnableBlend is true.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.ColorBlendDst.html">ColorBlendDst</a></td><td><code>BlendFactor</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.PreserveDestinationAlpha.html">PreserveDestinationAlpha</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.AlphaBlendSrc.html">AlphaBlendSrc</a></td><td><code>BlendFactor</code></td><td>The factor the source's alpha is blended by when EnableBlend is true and the destination alpha is not preserved.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.AlphaBlendDst.html">AlphaBlendDst</a></td><td><code>BlendFactor</code></td><td>The factor the destination's alpha is blended by when EnableBlend is true and the destination alpha is not preserved.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.DepthTestEnable.html">DepthTestEnable</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.DepthWriteEnable.html">DepthWriteEnable</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.DepthCompareOp.html">DepthCompareOp</a></td><td><code>CompareOp</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.DepthBiasEnable.html">DepthBiasEnable</a></td><td><code>bool</code></td><td>The hardware slope-scaled depth bias, part of the pipeline (a shadow caster's).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.DepthBiasConstantFactor.html">DepthBiasConstantFactor</a></td><td><code>float</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.DepthBiasSlopeFactor.html">DepthBiasSlopeFactor</a></td><td><code>float</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.PolygonMode.html">PolygonMode</a></td><td><code>PolygonFillMode</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.kMaxColorAttachments.html">kMaxColorAttachments</a></td><td><code>uint32_t</code></td><td>An ARRAY of colour attachment formats (MRT for the G-buffer pass); single-colour pipelines set count 1.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.ColorAttachmentFormats.html">ColorAttachmentFormats</a></td><td><code>Format[kMaxColorAttachments]</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.ColorAttachmentCount.html">ColorAttachmentCount</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.DepthAttachmentFormat.html">DepthAttachmentFormat</a></td><td><code>Format</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.PushConstantSize.html">PushConstantSize</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.PushConstantStages.html">PushConstantStages</a></td><td><code>uint32_t</code></td><td>vertex = 1; VERTEX|FRAGMENT = 1 | 16</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3APipelineStateDesc.Resources.html">Resources</a></td><td><code>ResourceLayout</code></td><td>The resources the shaders read (Resources.h), bound per draw with CommandList::SetResources.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1627 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

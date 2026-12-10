@@ -41,9 +41,10 @@
 <tr><td>TransferSrc</td><td><code>1 &lt;&lt; 4</code></td><td>a copy's source, a readback (ReadBufferAsync)</td></tr>
 <tr><td>Readback</td><td><code>1 &lt;&lt; 5</code></td><td>A copy's destination the CPU reads where it lies: ReadBufferAsync reads it with no copy of its own (Vulkan: cached host memory; WebGPU: a mappable buffer, which allows no use but TransferDst).</td></tr>
 <tr><td>Indirect</td><td><code>1 &lt;&lt; 6</code></td><td>The arguments of an indirect draw or dispatch (usually Storage too, so a compute pass writes them).</td></tr>
+<tr><td>AccelerationInput</td><td><code>1 &lt;&lt; 7</code></td><td>Read by an acceleration structure's build: a bottom level's vertices and indices, or a top level's instances (where Device::SupportsRayQuery).</td></tr>
 </table></div>
 </article>
-    <footer class="foot">Hearth documentation · 1572 entries</footer>
+    <footer class="foot">Hearth documentation · 1627 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RunFrame - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="runframe">RunFrame</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3ALoop.html">hearth::Loop</a></p>
+<pre><code>bool RunFrame()</code></pre>
+<p>Runs one frame, the phases Run runs, and returns whether the loop goes on (false once it is stopping; a stop before the call runs no frame).</p>
+<p>For a program whose frames are driven from outside, such as a browser's animation callback: the first call logs the order, and no call waits off the frame cap (that wait is Run's, between its frames). Refused (false) inside a frame or while Run runs.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1627 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

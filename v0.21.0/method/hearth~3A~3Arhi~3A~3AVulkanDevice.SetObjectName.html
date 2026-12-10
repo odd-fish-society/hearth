@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SetObjectName - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="setobjectname">SetObjectName</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3AVulkanDevice.html">hearth::rhi::VulkanDevice</a></p>
+<pre><code>void SetObjectName(VkObjectType type, uint64_t handle, const std::string&amp; name) const</code></pre>
+<p>Thin wrapper over vkSetDebugUtilsObjectNameEXT.</p>
+<p>Safe to call even when validation/debug utils aren't active, it just becomes a no-op, so callers don't need to guard every call site themselves. This is what makes a RenderDoc/Nsight capture and a frame debugger show real names instead of raw handles.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1627 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

@@ -32,7 +32,7 @@
 <p>The upload batch.</p>
 <p>While a batch is active, BeginSingleTimeCommands returns the batch's command buffer and EndSingleTimeCommands is a no-op - every upload records into one buffer. EndUploadBatch ends + submits it once on the graphics queue WITHOUT a device waitIdle (the queue's submission order + the frame's acquire timeline wait order it before the frame that samples the uploads). Loop thread only, like the single-time commands (the batch is the m_UploadBatch member; every entry point asserts the loop thread). A batch with no recorded commands submits nothing.</p>
 </article>
-    <footer class="foot">Hearth documentation · 1572 entries</footer>
+    <footer class="foot">Hearth documentation · 1627 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

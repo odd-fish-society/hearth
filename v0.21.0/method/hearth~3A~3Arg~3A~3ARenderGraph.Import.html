@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="import">Import</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arg~3A~3ARenderGraph.html">hearth::rg::RenderGraph</a></p>
+<pre><code>RGTexture Import(TextureHandle handle, TextureState currentState)</code></pre>
+<p>External resources (the swapchain image, framebuffer targets, the program's own textures): the graph tracks their state from <code>currentState</code> and derives barriers against it.</p>
+<p>The final state at the end of the frame is whatever the last user leaves.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1627 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

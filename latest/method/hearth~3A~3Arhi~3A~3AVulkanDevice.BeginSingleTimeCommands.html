@@ -32,7 +32,7 @@
 <p>Used for one-off resource setup work that doesn't happen inside the normal per-frame recording, buffer/texture uploads mainly.</p>
 <p>Loop thread only (asserted - the transient pool and the upload batch are not synchronized; the swapchain's depth transition uses the swapchain's own pool). Allocates from a dedicated transient pool (separate from the per-frame-in-flight pools, which get reset wholesale every frame and would be the wrong place for something that might outlive a single frame's turnaround), records nothing itself, and blocks until the GPU has finished before returning from EndSingleTimeCommands. That's an intentional simplification: resource uploads happen rarely enough (texture/mesh load, not every frame) that stalling for them is acceptable, an async transfer queue can replace this later if upload volume ever justifies it.</p>
 </article>
-    <footer class="foot">Hearth documentation · 1572 entries</footer>
+    <footer class="foot">Hearth documentation · 1627 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>
