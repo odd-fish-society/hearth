@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IsSamplerAnisotropySupported - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="issampleranisotropysupported">IsSamplerAnisotropySupported</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3AVulkanDevice.html">hearth::rhi::VulkanDevice</a></p>
+<pre><code>bool IsSamplerAnisotropySupported() const</code></pre>
+<p>Anisotropic filtering is an optional device feature, not something every Vulkan implementation is required to support, unlike GL where GL_TEXTURE_MAX_ANISOTROPY is just always there to query a limit from.</p>
+<p>Checked once at device creation and requested if available; callers (VulkanImage2D's sampler) need to check this rather than assume it's on, requesting VK_TRUE without the feature enabled is a validation error.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1635 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InitTextureArray - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="inittexturearray">InitTextureArray</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3AVulkanDescriptorSetLayout.html">hearth::rhi::VulkanDescriptorSetLayout</a></p>
+<pre><code>void InitTextureArray(VulkanDevice&amp; device, uint32_t arrayCount, VkShaderStageFlags stageFlags, const std::string&amp; debugName)</code></pre>
+<p>A bindless-ish texture array a quad batch indexes by a per-vertex TexIndex.</p>
+<p>This is hand declared policy, not something reflection can infer (PARTIALLY_BOUND_BIT specifically, so slots beyond whatever a given batch actually used don't need writing — the shader only ever reads the slots the batch itself assigned).</p>
+</article>
+    <footer class="foot">Hearth documentation · 1635 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

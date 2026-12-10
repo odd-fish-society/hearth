@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::TextureDimension - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-texturedimension">hearth::rhi::TextureDimension</h1>
+<p><em>Enumeration</em></p>
+<p>How a texture is seen: one 2D level range of one layer, a cube (six layers), an array of 2D layers, an array of cubes (six layers each, +X -X +Y -Y +Z -Z per cube), or a volume (TextureDesc::Depth above one, filtered across its slices too).</p>
+<p>New values go at the end: hosts store the numbers.</p>
+<h2 id="values">Values</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Value</th><th>Description</th></tr>
+<tr><td>Texture2D</td><td></td><td></td></tr>
+<tr><td>Cube</td><td></td><td></td></tr>
+<tr><td>Texture2DArray</td><td></td><td></td></tr>
+<tr><td>CubeArray</td><td></td><td></td></tr>
+<tr><td>Texture3D</td><td></td><td></td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1635 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

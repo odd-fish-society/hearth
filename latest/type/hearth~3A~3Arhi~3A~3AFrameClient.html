@@ -37,7 +37,7 @@
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.WantsPark.html">WantsPark</a></td><td>Asked first each frame: work that needs every window's GPU work idle (a shader or code reload).</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.Parked.html">Parked</a></td><td></td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.Update.html">Update</a></td><td>The frame's size is final here; the slot's previous record may still be running.</td></tr>
-<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.Publish.html">Publish</a></td><td>The slot's previous record is done: the frame's data goes into it.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.Publish.html">Publish</a></td><td>The slot's previous record and its GPU work are done: the frame's data goes into it (host-visible buffers may be written in place).</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.RecordTargets.html">RecordTargets</a></td><td>Record thread: graphs of the client's own (offscreen targets).</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.RecordSwapchain.html">RecordSwapchain</a></td><td>Record thread: passes into the frame's target graph (every frame that has a target - a window, a canvas or an offscreen image).</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arhi~3A~3AFrameClient.SwapchainRecorded.html">SwapchainRecorded</a></td><td>Record thread, after the target graph recorded (its final states are known).</td></tr>

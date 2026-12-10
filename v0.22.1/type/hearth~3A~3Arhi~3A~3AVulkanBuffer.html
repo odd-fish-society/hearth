@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::VulkanBuffer - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-vulkanbuffer">hearth::rhi::VulkanBuffer</h1>
+<p><em>Type</em></p>
+<p>Thin RAII wrapper around a VkBuffer and its VMA managed device memory.</p>
+<p>This is a Vulkan implementation detail, the program never touches it directly: the RHI's buffer table holds one per BufferHandle, and a few backend-internal staging/readback buffers use it directly.</p>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.Init.html">Init</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.Shutdown.html">Shutdown</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.SetData.html">SetData</a></td><td>Only valid on a host visible buffer, writes straight into the persistently mapped pointer.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.UploadViaStaging.html">UploadViaStaging</a></td><td>Only valid on a device local buffer created with VK_BUFFER_USAGE_TRANSFER_DST_BIT.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.GetHandle.html">GetHandle</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.GetSize.html">GetSize</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.GetUsage.html">GetUsage</a></td><td>The usage flags Init created it with (the RHI's staging-upload assert reads TRANSFER_DST from it).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.HasDeviceAddress.html">HasDeviceAddress</a></td><td>Whether the buffer is named by address (an acceleration structure build's input).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.GetAllocation.html">GetAllocation</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.GetMappedData.html">GetMappedData</a></td><td>The host-visible staging's persistently-mapped pointer (a readback's memcpy source).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.IsReadback.html">IsReadback</a></td><td>Made as a readback destination (Memory::HostRead).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.SetBindlessIndex.html">SetBindlessIndex</a></td><td>The buffer's slot in the bindless storage-buffer binding (1).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanBuffer.GetBindlessIndex.html">GetBindlessIndex</a></td><td></td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1635 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>
