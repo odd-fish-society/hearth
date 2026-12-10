@@ -4,6 +4,36 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.21.0
+
+Ray queries. A caller needs no change; a `Device` or `CommandList`
+implementation outside Hearth gets the new members' defaults (no ray
+queries). `BufferUsage` is 16 bits wide now: code that cast it to 8 bits
+must widen the cast.
+
+- `Device::SupportsRayQuery()` is true on a Vulkan device with
+  `VK_KHR_acceleration_structure`, `VK_KHR_ray_query` and buffer device
+  addresses (enabled where offered); shaders then trace rays with
+  `GL_EXT_ray_query` from any stage. WebGPU has none.
+- `CreateBottomLevel(geometries, name)` builds triangle geometries (a
+  vertex buffer whose vertices start with three floats, 32-bit indices, an
+  index range; opaque or alpha-testable) on the device's transient
+  commands, before any work submitted after the call; an open upload batch
+  takes the build too. `GetBottomLevelAddress` names it in an instance.
+- `CreateTopLevel(maxInstances, name)` makes a top level;
+  `CommandList::BuildTopLevel(topLevel, instances, offset, count)` rebuilds
+  it from `TopLevelInstance` records (Vulkan's 64-byte layout: the
+  transform's rows, the custom index and mask, the flags, the bottom
+  level's address) written by the host, a copy or a shader. The call
+  orders itself after those writes and the earlier rays, and before the
+  later ones.
+- `BufferUsage::AccelerationInput` marks a build's inputs;
+  `Device::GetBufferAddress` gives their address to a shader that reads them
+  (`GL_EXT_buffer_reference`), for an alpha test on the hit triangle.
+- `ResourceKind::AccelerationStructure` binds a top level: on Vulkan the
+  global set's binding 2, an array of 64 present only where ray queries
+  are. `DestroyAccelerationStructure` retires a structure like a buffer.
+
 ## 0.20.0
 
 High-dynamic-range presentation and per-channel alpha blending. A caller
