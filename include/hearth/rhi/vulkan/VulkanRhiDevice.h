@@ -85,6 +85,8 @@ namespace hearth::rhi {
 		void DispatchIndirect(BufferHandle arguments, uint64_t offset) override;
 		void CopyBufferToBuffer(BufferHandle src, BufferHandle dst,
 			uint64_t srcOffset, uint64_t dstOffset, uint64_t size) override;
+		/// Rebuilds a dynamic bottom level from this frame's geometry, with the build's barriers around it (CommandList::BuildBottomLevel).
+		bool BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span<const BottomLevelGeometry> geometries) override;
 		/// Rebuilds a top level from an instance buffer, with the build's barriers around it (CommandList::BuildTopLevel).
 		void BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count) override;
 		void CopyBufferToTexture(BufferHandle src, TextureHandle dst,
@@ -351,6 +353,8 @@ namespace hearth::rhi {
 		bool SupportsRayQuery() const override { return m_Vulkan.IsRayQuerySupported(); }
 		/// Builds a bottom level on the transient commands (Device::CreateBottomLevel).
 		AccelerationStructureHandle CreateBottomLevel(std::span<const BottomLevelGeometry> geometries, const char* debugName) override;
+		/// Makes a dynamic bottom level and its build scratch, built later on a command list (Device::CreateDynamicBottomLevel).
+		AccelerationStructureHandle CreateDynamicBottomLevel(std::span<const BottomLevelGeometry> geometries, const char* debugName) override;
 		/// Makes a top level and its build scratch, and writes its binding-2 descriptor (Device::CreateTopLevel).
 		AccelerationStructureHandle CreateTopLevel(uint32_t maxInstances, const char* debugName) override;
 		/// A bottom level's device address (Device::GetBottomLevelAddress).
@@ -382,10 +386,21 @@ namespace hearth::rhi {
 			uint64_t ScratchAddress = 0;
 			/// A top level's index in binding 2 (~0u: none).
 			uint32_t DescriptorIndex = ~0u;
+			/// A dynamic bottom level (rebuilt on a command list; its scratch is kept).
+			bool Dynamic = false;
+			/// A dynamic bottom level's triangles per geometry, the most a rebuild may have.
+			std::vector<uint32_t> PrimitiveCounts;
+			/// A dynamic bottom level's vertices per geometry, the most a rebuild may name.
+			std::vector<uint32_t> VertexCounts;
 		};
 		// A live or retiring acceleration structure, copied under the
 		// table's lock (record threads); false for an unknown handle.
 		bool ResolveAccelerationStructure(AccelerationStructureHandle handle, VulkanAccelerationStructure& out) const;
+		// The Vulkan geometries of triangle geometries (false: one is refused,
+		// logged with `name`).
+		bool MakeTriangleGeometries(std::span<const BottomLevelGeometry> geometries, const char* name,
+			std::vector<VkAccelerationStructureGeometryKHR>& vkGeometries, std::vector<VkAccelerationStructureBuildRangeInfoKHR>& ranges,
+			std::vector<uint32_t>& primitiveCounts) const;
 		// A buffer's device address (made with BufferUsage::AccelerationInput or
 		// for an acceleration structure; 0 for an unknown buffer).
 		uint64_t BufferDeviceAddress(BufferHandle handle) const;

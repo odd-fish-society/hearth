@@ -139,6 +139,19 @@ namespace hearth::rhi {
 
 		virtual void CopyBufferToBuffer(BufferHandle src, BufferHandle dst,
 			uint64_t srcOffset, uint64_t dstOffset, uint64_t size) = 0;
+		/// Rebuilds a dynamic bottom level (Device::CreateDynamicBottomLevel) from geometries of the same number and no more triangles or vertices each - this frame's vertices.
+		///
+		/// Outside BeginRendering. Ordered after every earlier shader, transfer
+		/// or host write (a skinning dispatch's) and every earlier use of the
+		/// structure; later builds and rays wait for it. False when refused
+		/// (logged): the structure keeps what it held, so a top level built
+		/// this frame must not name it (an instance's mask of 0 hides it).
+		virtual bool BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span<const BottomLevelGeometry> geometries)
+		{
+			(void)bottomLevel;
+			(void)geometries;
+			return false;
+		}
 		/// Rebuilds a top level from `count` TopLevelInstance records at `offset` in a buffer made with BufferUsage::AccelerationInput.
 		///
 		/// Outside BeginRendering. The call orders itself: the build waits for

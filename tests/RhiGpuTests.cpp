@@ -1004,7 +1004,7 @@ namespace hearth::rhi_gpu_tests {
 	}
 	// Ray queries: a bottom level of one triangle, two instances in a top
 	// level (one opaque, one alpha-tested), four rays from a compute shader.
-	TEST_CASE("rhi gpu: a ray query hits an opaque triangle, and an alpha-tested one only when it accepts the candidate")
+	TEST_CASE("rhi gpu: a ray query hits an opaque triangle, an alpha-tested one only when it accepts the candidate, and a rebuilt one where it moved")
 	{
 		Gpu gpu;
 		VulkanRhiDevice& device = gpu.Rhi;
@@ -1043,9 +1043,24 @@ namespace hearth::rhi_gpu_tests {
 		// An index offset off its alignment is refused.
 		geometry.IndexOffset = 2;
 		CHECK_FALSE(IsValid(device.CreateBottomLevel({ &geometry, 1 }, "refused")));
+		geometry.IndexOffset = 0;
+		geometry.Opaque = true;
+		// A dynamic one, sized by the triangle, built in the frame from a
+		// copy moved 5 along x.
+		const AccelerationStructureHandle dynamic = device.CreateDynamicBottomLevel({ &geometry, 1 }, "moving triangle");
+		REQUIRE(IsValid(dynamic));
+		float moved[9];
+		for (int i = 0; i < 9; i++)
+			moved[i] = vertices[i] + (i % 3 == 0 ? 5.0f : 0.0f);
+		geometryDesc.Usage = BufferUsage::Vertex | BufferUsage::AccelerationInput;
+		geometryDesc.Size = sizeof moved;
+		const BufferHandle movedBuffer = device.CreateBuffer(geometryDesc, "moved vertices");
+		device.SetBufferData(movedBuffer, moved, sizeof moved);
+		BottomLevelGeometry movedGeometry = geometry;
+		movedGeometry.Vertices = movedBuffer;
 
-		TopLevelInstance instances[2]{};
-		for (int i = 0; i < 2; i++)
+		TopLevelInstance instances[3]{};
+		for (int i = 0; i < 3; i++)
 		{
 			instances[i].Transform[0][0] = instances[i].Transform[1][1] = instances[i].Transform[2][2] = 1.0f;
 			instances[i].CustomIndexAndMask = (uint32_t)i | (0xFFu << 24);
@@ -1053,6 +1068,7 @@ namespace hearth::rhi_gpu_tests {
 		instances[0].BottomLevel = device.GetBottomLevelAddress(opaque);
 		instances[1].Transform[0][3] = 10.0f; // the masked one at x = 10
 		instances[1].BottomLevel = device.GetBottomLevelAddress(masked);
+		instances[2].BottomLevel = device.GetBottomLevelAddress(dynamic);
 		BufferDesc instanceDesc;
 		instanceDesc.HostVisible = true;
 		instanceDesc.Usage = BufferUsage::AccelerationInput;
@@ -1089,7 +1105,8 @@ namespace hearth::rhi_gpu_tests {
 		auto& trace = graph.AddPass("Build and trace");
 		trace.Write(result, BufferState::ComputeWrite);
 		trace.SetExecute([=](CommandList& list, const rg::PassResources&) {
-			list.BuildTopLevel(topLevel, instanceBuffer, 0, 2);
+			list.BuildBottomLevel(dynamic, { &movedGeometry, 1 });
+			list.BuildTopLevel(topLevel, instanceBuffer, 0, 3);
 			list.BindPipeline(pipeline);
 			const ResourceBinding bindings[] = { ResourceBinding::Of(topLevel), ResourceBinding::Of(out) };
 			list.SetResources(bindings);
@@ -1105,13 +1122,15 @@ namespace hearth::rhi_gpu_tests {
 		CHECK(hits[0] == 1u); // the opaque instance
 		CHECK(hits[1] == 0u); // the masked one, its candidate skipped
 		CHECK(hits[2] == 2u); // the masked one, its candidate accepted
-		CHECK(hits[3] == 0u); // between them
+		CHECK(hits[3] == 3u); // the rebuilt one, moved under it
 
 		device.DestroyPipeline(pipeline);
 		device.DestroyShader(shader);
 		device.DestroyAccelerationStructure(topLevel);
 		device.DestroyAccelerationStructure(opaque);
 		device.DestroyAccelerationStructure(masked);
+		device.DestroyAccelerationStructure(dynamic);
+		device.DestroyBuffer(movedBuffer);
 		device.DestroyBuffer(instanceBuffer);
 		device.DestroyBuffer(vertexBuffer);
 		device.DestroyBuffer(indexBuffer);

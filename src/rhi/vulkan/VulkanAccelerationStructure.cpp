@@ -77,16 +77,13 @@ namespace hearth::rhi {
 		return vkGetBufferDeviceAddress(m_Vulkan.GetDevice(), &addressInfo);
 	}
 
-	AccelerationStructureHandle VulkanRhiDevice::CreateBottomLevel(std::span<const BottomLevelGeometry> geometries, const char* debugName)
+	bool VulkanRhiDevice::MakeTriangleGeometries(std::span<const BottomLevelGeometry> geometries, const char* name,
+		std::vector<VkAccelerationStructureGeometryKHR>& vkGeometries, std::vector<VkAccelerationStructureBuildRangeInfoKHR>& ranges,
+		std::vector<uint32_t>& primitiveCounts) const
 	{
-		HEARTH_ZONE_FUNCTION();
-		if (!SupportsRayQuery() || geometries.empty())
-			return {};
-		const char* name = debugName ? debugName : "Bottom Level";
-
-		std::vector<VkAccelerationStructureGeometryKHR> vkGeometries;
-		std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
-		std::vector<uint32_t> primitiveCounts;
+		vkGeometries.clear();
+		ranges.clear();
+		primitiveCounts.clear();
 		vkGeometries.reserve(geometries.size());
 		for (const BottomLevelGeometry& geometry : geometries)
 		{
@@ -98,7 +95,7 @@ namespace hearth::rhi {
 				HEARTH_LOG_ERROR(::hearth::LogVulkan,
 					"'{}': a geometry is refused (its buffers need BufferUsage::AccelerationInput; at least one triangle of 32-bit indices, aligned; a stride of 12 bytes or more)",
 					name);
-				return {};
+				return false;
 			}
 			VkAccelerationStructureGeometryKHR vkGeometry{};
 			vkGeometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
@@ -118,6 +115,21 @@ namespace hearth::rhi {
 			ranges.push_back(range);
 			primitiveCounts.push_back(range.primitiveCount);
 		}
+		return true;
+	}
+
+	AccelerationStructureHandle VulkanRhiDevice::CreateBottomLevel(std::span<const BottomLevelGeometry> geometries, const char* debugName)
+	{
+		HEARTH_ZONE_FUNCTION();
+		if (!SupportsRayQuery() || geometries.empty())
+			return {};
+		const char* name = debugName ? debugName : "Bottom Level";
+
+		std::vector<VkAccelerationStructureGeometryKHR> vkGeometries;
+		std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+		std::vector<uint32_t> primitiveCounts;
+		if (!MakeTriangleGeometries(geometries, name, vkGeometries, ranges, primitiveCounts))
+			return {};
 
 		VkAccelerationStructureBuildGeometryInfoKHR build{};
 		build.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
@@ -173,6 +185,61 @@ namespace hearth::rhi {
 		if (!m_Vulkan.BatchRetireStaging(scratch, scratchAllocation))
 			vmaDestroyBuffer(m_Vulkan.GetAllocator(), scratch, scratchAllocation);
 
+		VkAccelerationStructureDeviceAddressInfoKHR addressInfo{};
+		addressInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
+		addressInfo.accelerationStructure = structure->Handle;
+		structure->Address = vkGetAccelerationStructureDeviceAddressKHR(m_Vulkan.GetDevice(), &addressInfo);
+
+		AccelerationStructureHandle handle = m_AccelerationStructures.Acquire();
+		m_AccelerationStructures.Publish(handle, std::move(structure));
+		return handle;
+	}
+
+	AccelerationStructureHandle VulkanRhiDevice::CreateDynamicBottomLevel(std::span<const BottomLevelGeometry> geometries, const char* debugName)
+	{
+		HEARTH_ZONE_FUNCTION();
+		if (!SupportsRayQuery() || geometries.empty())
+			return {};
+		const char* name = debugName ? debugName : "Dynamic Bottom Level";
+		std::vector<VkAccelerationStructureGeometryKHR> vkGeometries;
+		std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+		std::vector<uint32_t> primitiveCounts;
+		if (!MakeTriangleGeometries(geometries, name, vkGeometries, ranges, primitiveCounts))
+			return {};
+		VkAccelerationStructureBuildGeometryInfoKHR build{};
+		build.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+		build.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+		build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR; // rebuilt every time its geometry moves
+		build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+		build.geometryCount = (uint32_t)vkGeometries.size();
+		build.pGeometries = vkGeometries.data();
+		VkAccelerationStructureBuildSizesInfoKHR sizes{};
+		sizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+		vkGetAccelerationStructureBuildSizesKHR(m_Vulkan.GetDevice(), VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, primitiveCounts.data(), &sizes);
+
+		auto structure = std::make_unique<VulkanAccelerationStructure>();
+		structure->Dynamic = true;
+		structure->PrimitiveCounts = primitiveCounts;
+		for (const BottomLevelGeometry& geometry : geometries)
+			structure->VertexCounts.push_back(geometry.VertexCount);
+		uint64_t storageAddress = 0;
+		if (!CreateAccelerationBuffer(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, 256, structure->Buffer,
+				structure->Allocation, storageAddress, name))
+			return {};
+		if (!CreateAccelerationBuffer(sizes.buildScratchSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_Vulkan.GetAccelerationScratchAlignment(), structure->Scratch,
+				structure->ScratchAllocation, structure->ScratchAddress, "Dynamic Bottom Level Build Scratch"))
+		{
+			vmaDestroyBuffer(m_Vulkan.GetAllocator(), structure->Buffer, structure->Allocation);
+			return {};
+		}
+		VkAccelerationStructureCreateInfoKHR create{};
+		create.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+		create.buffer = structure->Buffer;
+		create.size = sizes.accelerationStructureSize;
+		create.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+		VulkanCheckResult(vkCreateAccelerationStructureKHR(m_Vulkan.GetDevice(), &create, nullptr, &structure->Handle), "vkCreateAccelerationStructureKHR",
+			__FILE__, __LINE__);
+		m_Vulkan.SetObjectName(VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, (uint64_t)structure->Handle, name);
 		VkAccelerationStructureDeviceAddressInfoKHR addressInfo{};
 		addressInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
 		addressInfo.accelerationStructure = structure->Handle;
@@ -306,6 +373,53 @@ namespace hearth::rhi {
 		entry.ScratchAllocation = structure->ScratchAllocation;
 		entry.AccelerationIndex = structure->DescriptorIndex;
 		QueueRetire(std::move(entry));
+	}
+
+	bool VulkanCommandList::BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span<const BottomLevelGeometry> geometries)
+	{
+		if (!m_Device->SupportsRayQuery())
+			return false;
+		VulkanRhiDevice::VulkanAccelerationStructure resolved;
+		const bool found = m_Device->ResolveAccelerationStructure(bottomLevel, resolved);
+		HEARTH_ASSERT(found && resolved.Dynamic, "BuildBottomLevel on something other than a live dynamic bottom level");
+		std::vector<VkAccelerationStructureGeometryKHR> vkGeometries;
+		std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+		std::vector<uint32_t> primitiveCounts;
+		if (!found || !resolved.Dynamic || !m_Device->MakeTriangleGeometries(geometries, "BuildBottomLevel", vkGeometries, ranges, primitiveCounts))
+			return false;
+		// The sizes were fixed at creation: the same geometries, no more
+		// triangles or vertices each.
+		bool fits = primitiveCounts.size() == resolved.PrimitiveCounts.size() && geometries.size() == resolved.VertexCounts.size();
+		for (size_t i = 0; fits && i < primitiveCounts.size(); ++i)
+			fits = primitiveCounts[i] <= resolved.PrimitiveCounts[i] && geometries[i].VertexCount <= resolved.VertexCounts[i];
+		HEARTH_ASSERT(fits, "BuildBottomLevel with more geometries, triangles or vertices than its creation");
+		if (!fits)
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "BuildBottomLevel: refused (more geometries, triangles or vertices than the bottom level was made for)");
+			return false;
+		}
+		VkAccelerationStructureBuildGeometryInfoKHR build{};
+		build.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+		build.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+		build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
+		build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+		build.dstAccelerationStructure = resolved.Handle;
+		build.geometryCount = (uint32_t)vkGeometries.size();
+		build.pGeometries = vkGeometries.data();
+		build.scratchData.deviceAddress = resolved.ScratchAddress;
+		const VkAccelerationStructureBuildRangeInfoKHR* rangePointer = ranges.data();
+		// The vertices' writes (a skinning dispatch, a copy) and every
+		// earlier use of the structure and its scratch before the build;
+		// the build before later builds (a top level) and rays.
+		MemoryBarrier(m_CommandBuffer, VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_HOST_BIT | kShaderStages | VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+			VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR
+				| VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+			VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+			VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT);
+		vkCmdBuildAccelerationStructuresKHR(m_CommandBuffer, 1, &build, &rangePointer);
+		MemoryBarrier(m_CommandBuffer, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+			VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | kShaderStages, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+		return true;
 	}
 
 	void VulkanCommandList::BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count)
