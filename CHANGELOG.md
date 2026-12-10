@@ -4,6 +4,31 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.20.0
+
+High-dynamic-range presentation and per-channel alpha blending. A caller
+needs no change; a `Presenter` or `Device` implementation outside Hearth
+gets the new members' defaults (standard dynamic range only).
+
+- `Presenter::RequestDisplayOutput(DisplayOutput)` asks for standard
+  dynamic range or extended linear sRGB (scRGB: half floats in linear
+  sRGB, 1.0 at 80 nits, above 1 brighter); `GetDisplayOutput` reports the
+  output the window has and `IsDisplayOutputPending` whether a request
+  waits. On Vulkan the swapchain takes R16G16B16A16_SFLOAT in
+  `VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT` where the surface offers it
+  (`VK_EXT_swapchain_colorspace` is enabled where the loader has it) and
+  stays standard otherwise - XWayland, for one, offers no HDR format.
+  `TargetFormat` follows the output. The change applies at the end of a
+  `Present`, after that frame's record (which it waits for), so a frame's
+  clients build and record against one format: a client that makes
+  pipelines per format makes them for the new one at the next frame.
+  WebGPU and offscreen presenters stay standard.
+- `PipelineStateDesc::AlphaBlendSrc` / `AlphaBlendDst` blend the alpha
+  channel by its own factors (One and Zero by default, as before): with
+  One / One an accumulation target sums its alpha like its colour.
+  `PreserveDestinationAlpha` still wins. Vulkan, WebGPU and the pipeline
+  cache key carry them.
+
 ## 0.19.0
 
 Texture region uploads. A caller needs no change; a `Device` implementation
