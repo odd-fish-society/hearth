@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UploadMipLevel - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="uploadmiplevel">UploadMipLevel</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3AVulkanImage2D.html">hearth::rhi::VulkanImage2D</a></p>
+<pre><code>void UploadMipLevel(uint32_t level, const std::vector&lt;uint8_t&gt;&amp; pixels)</code></pre>
+<p>Single-level in-place upload (the streaming follow-up batch).</p>
+<p>Whole-image SHADER_READ -&gt; TRANSFER_DST, one copy, whole image back - the whole-image layout tracker stays true at every frame boundary.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1572 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

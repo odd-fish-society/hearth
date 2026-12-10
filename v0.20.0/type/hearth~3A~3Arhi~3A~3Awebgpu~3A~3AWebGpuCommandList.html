@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::webgpu::WebGpuCommandList - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-webgpu-webgpucommandlist">hearth::rhi::webgpu::WebGpuCommandList</h1>
+<p><em>Type</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.kMaxPushConstantBytes.html">kMaxPushConstantBytes</a></td><td><code>uint32_t</code></td><td></td></tr>
+</table></div>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.WebGpuCommandList.html">WebGpuCommandList</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.Begin.html">Begin</a></td><td>Clears the stream (a list is re-recorded after each submit).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.End.html">End</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.BeginRendering.html">BeginRendering</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.EndRendering.html">EndRendering</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.SetViewport.html">SetViewport</a></td><td>A negative height is Vulkan's y-up viewport: WebGPU's clip space is already y-up, so it replays as the same rectangle with a positive height.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.SetScissor.html">SetScissor</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.Barrier.html">Barrier</a></td><td>WebGPU tracks every resource's usage itself: nothing to record.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.BindPipeline.html">BindPipeline</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.BindGlobalSet.html">BindGlobalSet</a></td><td>No bindless set on core WebGPU: logged once by the device, ignored.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.PushConstants.html">PushConstants</a></td><td>The block (at most kMaxPushConstantBytes) goes to the device's push-constant buffer at each draw or dispatch that follows a change, bound at group 1 with a dynamic offset.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.SetResources.html">SetResources</a></td><td>Group 0 for the draws or dispatches that follow, built (and cached) by the device when they replay; a binding that does not suit its slot skips them with an error.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.BindVertexBuffer.html">BindVertexBuffer</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.BindIndexBuffer.html">BindIndexBuffer</a></td><td>32-bit indices, as on Vulkan.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.Draw.html">Draw</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.DrawIndexed.html">DrawIndexed</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.Dispatch.html">Dispatch</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.DrawIndirect.html">DrawIndirect</a></td><td>Records an indirect draw, replayed into the render pass encoder; the arguments are checked at replay.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.DrawIndexedIndirect.html">DrawIndexedIndirect</a></td><td>Records an indexed indirect draw, replayed into the render pass encoder; the arguments are checked at replay.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.DispatchIndirect.html">DispatchIndirect</a></td><td>Records an indirect dispatch, replayed into a compute pass encoder; the arguments are checked at replay.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.CopyBufferToBuffer.html">CopyBufferToBuffer</a></td><td>WebGPU's copies need 4-byte sizes and offsets, and a texture copy's rows 256-byte aligned: a copy that is not is refused with an error when it replays.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.CopyBufferToTexture.html">CopyBufferToTexture</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.CopyTextureToBuffer.html">CopyTextureToBuffer</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.CopyTexture.html">CopyTexture</a></td><td>A depth copy of less than a whole subresource replays as a draw (WebGPU copies depth whole only).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.BeginLabel.html">BeginLabel</a></td><td>A label is a debug group on whatever is open where it begins (the encoder, or a pass, whose end closes it).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.EndLabel.html">EndLabel</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.WriteTimestamp.html">WriteTimestamp</a></td><td>Vulkan's raw query write has no WebGPU counterpart: logged once, ignored (timed labels are the timing).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.Commands.html">Commands</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.Bytes.html">Bytes</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.Resources.html">Resources</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.SetEntries.html">SetEntries</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuCommandList.WorkCount.html">WorkCount</a></td><td>Draws and dispatches in the stream: an upper bound on the push-constant snapshots its replay writes.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1572 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

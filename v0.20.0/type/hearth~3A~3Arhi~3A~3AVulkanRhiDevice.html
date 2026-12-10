@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::VulkanRhiDevice - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-vulkanrhidevice">hearth::rhi::VulkanRhiDevice</h1>
+<p><em>Type</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.kBindlessTextures.html">kBindlessTextures</a></td><td><code>uint32_t</code></td><td>---- The global bindless set + the retire queue --------------- One UPDATE_AFTER_BIND set PER FRAME SLOT (TotalFrameSlots identical copies - a slot's set is only touched when that slot's previous submission has retired, so rewrites are legal).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.kBindlessBuffers.html">kBindlessBuffers</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.kBindlessSamplers.html">kBindlessSamplers</a></td><td><code>uint32_t</code></td><td>The device's distinct samplers (the sampler cache).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.kBindingCombined.html">kBindingCombined</a></td><td><code>uint32_t</code></td><td>The set's bindings: the combined image + sampler array (each texture with its own sampler, and the pairs a resource table made for a texture bound with another sampler) and the storage buffers.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.kBindingBuffers.html">kBindingBuffers</a></td><td><code>uint32_t</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.kRetireResetDistance.html">kRetireResetDistance</a></td><td><code>uint64_t</code></td><td>A retire entry frees at the slot's Nth reset after it was queued (QueueRetire tags it count + this).</td></tr>
+</table></div>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.VulkanRhiDevice.html">VulkanRhiDevice</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.~7EVulkanRhiDevice.html">~VulkanRhiDevice</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.EnsureDevice.html">EnsureDevice</a></td><td>The device lifecycle: lazy on first window (the window is needed for GLFW's instance-extension query), destroyed by the program through ShutdownDevice.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.SetPipelineCacheFile.html">SetPipelineCacheFile</a></td><td>Where the driver pipeline cache persists (empty: it does not): read when the device is created (loaded) and when it shuts down (written; its directory is made).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.ShutdownDevice.html">ShutdownDevice</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetVulkan.html">GetVulkan</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetGlobalDescriptorSet.html">GetGlobalDescriptorSet</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetGlobalSetLayout.html">GetGlobalSetLayout</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.AllocateBindlessTextureIndex.html">AllocateBindlessTextureIndex</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.WriteTextureDescriptor.html">WriteTextureDescriptor</a></td><td>Writes the index's combined entry (binding 0) and its sampled image (binding 2); <code>sampler</code> (one of AcquireSampler's) becomes the index's default sampler, the one a resource binding without a sampler of its own uses.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.AcquireSampler.html">AcquireSampler</a></td><td>The device's samplers: one per distinct create info (pNext must be null), alive until the device shuts down, each with its slot in the sampler cache.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetSamplerIndex.html">GetSamplerIndex</a></td><td>A cached sampler's slot in the sampler cache.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.PackedTextureIndex.html">PackedTextureIndex</a></td><td>A texture's resource index (Resources.h): its entry in the combined array, or the pair's when <code>sampler</code> is another one (invalid: the texture's own sampler).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.ApplyDescriptorLog.html">ApplyDescriptorLog</a></td><td>Applies every logged write with Seq &gt; this slot's last applied seq to the slot's set in one vkUpdateDescriptorSets batch (idempotent; called from VulkanCommandList::BindGlobalSet).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.NoteSlotExpected.html">NoteSlotExpected</a></td><td>A window registers its slots' base when it allocates them (the GC floor's expected set); a closing window's slots deactivate so their stale seq can't pin the floor.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.DeactivateWindowSlots.html">DeactivateWindowSlots</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.QueueTextureForDestruction.html">QueueTextureForDestruction</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.NoteSlotReset.html">NoteSlotReset</a></td><td>The submit thread's record-start reset notification - the slot's command buffers (the last reference to the frame's resources) are freed here, so the retire entries tagged for this reset can free too.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.QueuePipelineForDestruction.html">QueuePipelineForDestruction</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.QueueShaderForDestruction.html">QueueShaderForDestruction</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.DrainRetireQueue.html">DrainRetireQueue</a></td><td>Frees every entry whose slot's record-start resets reached its tag (called once per frame by the program's window frame, after the enqueue, on the loop thread).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.DrainRetireQueueUnconditional.html">DrainRetireQueueUnconditional</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.IsBindlessIndexLive.html">IsBindlessIndexLive</a></td><td>Dev/test accessor: true while the index is handed out and not yet recycled by a drain (for the tests' assertions).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.IsBindlessIndexRecycled.html">IsBindlessIndexRecycled</a></td><td>Dev/test accessor: true once the index is back in the free list - i.e. the timeline passed AND every slot applied its tombstone (what a retire test asserts).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetRetireQueueSize.html">GetRetireQueueSize</a></td><td>Dev/test accessor: the retire queue's current depth (a test can assert that a buffer's destruction queues instead of destroying synchronously).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.IsBufferOwnerLive.html">IsBufferOwnerLive</a></td><td>Dev/test accessors (for checks of the Retiring slot state): owner-live = the owner-side lookup resolves (false from DestroyBuffer on - a second destroy is rejected); recycled = the table slot was released (generation bumped) and its index is back in the free list.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.IsBufferSlotRecycled.html">IsBufferSlotRecycled</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetPipelineCacheSize.html">GetPipelineCacheSize</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetShaderSpirV.html">GetShaderSpirV</a></td><td>The reload no-op guard compares the re-read SPIR-V against the shader's current module (nullptr when absent).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreateBuffer.html">CreateBuffer</a></td><td>---- Device ------------------------------------------------------- creates exactly desc.Usage (a device-local buffer adds TRANSFER_DST, its staging-upload target).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.DestroyBuffer.html">DestroyBuffer</a></td><td>Retires the buffer and its table slot together through the retire queue (loop thread, like every QueueRetire).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.SetBufferData.html">SetBufferData</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetBufferMappedData.html">GetBufferMappedData</a></td><td>A host-visible buffer's mapped data, for a readback (null otherwise).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetBindlessIndex.html">GetBindlessIndex</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.UploadBufferViaStaging.html">UploadBufferViaStaging</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreateTexture.html">CreateTexture</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreateTextureFromBakedMips.html">CreateTextureFromBakedMips</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreateTextureFromNativeImage.html">CreateTextureFromNativeImage</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.AdoptExternalImage.html">AdoptExternalImage</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.AdoptImageView.html">AdoptImageView</a></td><td>An image and a view of it that their owner keeps (a swapchain's depth), adopted with its size: a barrier target and an attachment.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.DestroyTexture.html">DestroyTexture</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.SetTextureData.html">SetTextureData</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.SetTextureSubresource.html">SetTextureSubresource</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.SetTextureRegion.html">SetTextureRegion</a></td><td>Writes a rectangle of one mip of one layer of a 2D texture (Device::SetTextureRegion), through a staging buffer.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreateTextureView.html">CreateTextureView</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.UpdateTextureBakedMips.html">UpdateTextureBakedMips</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.UploadTextureMip.html">UploadTextureMip</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.SetTextureSampler.html">SetTextureSampler</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.ResourceSetCapacity.html">ResourceSetCapacity</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.ResourceSetEntry.html">ResourceSetEntry</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetLimits.html">GetLimits</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.IsDeviceThread.html">IsDeviceThread</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetCompletedSubmitValue.html">GetCompletedSubmitValue</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.SupportsFormat.html">SupportsFormat</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreateSampler.html">CreateSampler</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.DestroySampler.html">DestroySampler</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreateShader.html">CreateShader</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.DestroyShader.html">DestroyShader</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.ReloadShader.html">ReloadShader</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreatePipeline.html">CreatePipeline</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreateComputePipeline.html">CreateComputePipeline</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.DestroyPipeline.html">DestroyPipeline</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.InvalidatePipelines.html">InvalidatePipelines</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreateCommandList.html">CreateCommandList</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.DestroyCommandList.html">DestroyCommandList</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetCommandList.html">GetCommandList</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetQueue.html">GetQueue</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.BeginUploadBatch.html">BeginUploadBatch</a></td><td>The upload batch delegates to the VulkanDevice (see its own comment - thread-local state, one submit without waitIdle).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.EndUploadBatch.html">EndUploadBatch</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.Submit.html">Submit</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.WaitIdle.html">WaitIdle</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.ReadTextureAsync.html">ReadTextureAsync</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.ReadBufferAsync.html">ReadBufferAsync</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.Poll.html">Poll</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.CreateSwapchain.html">CreateSwapchain</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.DestroySwapchain.html">DestroySwapchain</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.SetClearColour.html">SetClearColour</a></td><td>---- Internal accessors the CommandList uses to resolve handles ----</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetClearColour.html">GetClearColour</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetBufferHandle.html">GetBufferHandle</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetTextureImage.html">GetTextureImage</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.IsDepthTexture.html">IsDepthTexture</a></td><td>Whether the texture (or a view's) is a depth image; false for an adopted image, whose aspect only its states tell.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetTextureView.html">GetTextureView</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetSampler.html">GetSampler</a></td><td>A sampler's Vulkan object, to write into a descriptor with a view (WriteTextureDescriptor); null for an invalid handle.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetTextureSize.html">GetTextureSize</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetCopyTarget.html">GetCopyTarget</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetTextureViewRange.html">GetTextureViewRange</a></td><td>A view's subresource range (false for a texture that is not a view): what a barrier on the view's handle covers.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetPipelineHandle.html">GetPipelineHandle</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetPipelineLayout.html">GetPipelineLayout</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetPipelineBindPoint.html">GetPipelineBindPoint</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.GetPipeline.html">GetPipeline</a></td><td>The pipeline's resource layout (null for an invalid handle).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.ResolveResource.html">ResolveResource</a></td><td>One slot's uint for SetResources (Resources.h), or false with the reason in <code>error</code> when the binding does not suit the slot.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanRhiDevice.ResolveTexture.html">ResolveTexture</a></td><td></td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1572 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

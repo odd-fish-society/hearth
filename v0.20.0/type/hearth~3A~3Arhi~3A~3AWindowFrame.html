@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::WindowFrame - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-windowframe">hearth::rhi::WindowFrame</h1>
+<p><em>Type</em></p>
+<p>The publish descriptor.</p>
+<p>The program's renderers write each target's slot-free BUILD; at the frame boundary the window's presenter (loop thread, after the slot-free wait, before the record) hands this to each renderer's publish step, which moves the builds of the targets that window owns into the slot's frame state and takes the boundary snapshots. The publish is the only build-side code that sees a slot; the record reads its slot from its command list (CommandList::FrameSlot). The same descriptor, built by the window's record from the window's immutable identity, picks the framebuffer targets that window's framebuffer-target graph records</p>
+<ul>
+<li>plain values, no thread affinity.
+</li>
+</ul>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AWindowFrame.WindowIndex.html">WindowIndex</a></td><td><code>uint32_t</code></td><td>the window's identity on the device (its slot-table index)</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AWindowFrame.Slot.html">Slot</a></td><td><code>uint32_t</code></td><td>the full frame slot this frame records into</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AWindowFrame.SlotBase.html">SlotBase</a></td><td><code>uint32_t</code></td><td>the window's first slot (Slot - the frame-in-flight index)</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AWindowFrame.IsMain.html">IsMain</a></td><td><code>bool</code></td><td>Presenter::IsMainWindow</td></tr>
+</table></div>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AWindowFrame.Owns.html">Owns</a></td><td>The one ownership rule: the publish and the record both ask it, so a target is published and recorded by the same window.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1572 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>
