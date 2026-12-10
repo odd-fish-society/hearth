@@ -78,8 +78,9 @@ namespace hearth::rhi {
 		// the UI layer's SRC_ALPHA blending and showing the window's grey background
 		// through everything except the outline.
 		bool PreserveDestinationAlpha = false;
-		// The alpha channel's factors otherwise (PipelineStateDesc's).
+		/// The source alpha's blend factor when the destination alpha is not preserved (PipelineStateDesc::AlphaBlendSrc).
 		VkBlendFactor AlphaBlendSrc = VK_BLEND_FACTOR_ONE;
+		/// The destination alpha's blend factor when the destination alpha is not preserved (PipelineStateDesc::AlphaBlendDst).
 		VkBlendFactor AlphaBlendDst = VK_BLEND_FACTOR_ZERO;
 
 		// All default to off. DepthAttachmentFormat
