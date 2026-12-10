@@ -4,6 +4,16 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.22.1
+
+Fixes. A caller needs no change.
+
+- A Vulkan presenter's publish now waits for the GPU work of the slot's last
+  frame as well as its record. A client's `Publish` that wrote the slot's
+  host-visible buffers in place could overwrite data that frame's passes were
+  still reading while the GPU was the bottleneck, so the images changed with
+  the GPU's load. `FrameClient::Publish` may now write in place.
+
 ## 0.22.0
 
 Bottom levels rebuilt on a command list. A caller needs no change; a
