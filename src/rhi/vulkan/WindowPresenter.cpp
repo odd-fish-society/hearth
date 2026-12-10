@@ -231,10 +231,11 @@ namespace hearth::rhi {
 
 	void WindowPresenter::WaitForSlot()
 	{
-		// The slot-free condition: the next frame's update writes slot
-		// (m_CurrentFrame + 1) % FramesInFlight, whose previous reader was
-		// two frames back; its record must be done. BlockOnly: the record
-		// belongs to the loom workers, so the loop thread does not help.
+		// The slot-free condition, before the publish writes slot
+		// m_CurrentFrame: the previous frame's record is done (BlockOnly: it
+		// belongs to the loom workers, so the loop thread does not help).
+		// The submit thread takes frames in order, so the slot's last frame,
+		// two back, has been submitted by then.
 		FrameSubmission& previous = m_FrameSubmissions[(m_CurrentFrame + 1) % VulkanDevice::FramesInFlight];
 		if (previous.RecordDone != loom::kInvalidCounter)
 		{
@@ -242,6 +243,13 @@ namespace hearth::rhi {
 			loom::DestroyCounter(previous.RecordDone);
 			previous.RecordDone = loom::kInvalidCounter;
 		}
+		// ...and its GPU work is done too: a publish writes the slot's
+		// host-visible buffers in place, and that frame's passes may still be
+		// reading them while the GPU is the bottleneck (a later pass then
+		// reads the next frame's data - the images changed with the load).
+		const uint64_t slotValue = m_Offscreen ? m_FrameLastValues[m_CurrentFrame].load() : m_Swapchain.GetFrameSubmitValue(m_CurrentFrame);
+		if (slotValue != 0)
+			m_Device->WaitForTimelineValue(slotValue);
 	}
 
 	void WindowPresenter::Enqueue()

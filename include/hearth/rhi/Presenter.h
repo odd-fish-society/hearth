@@ -107,7 +107,8 @@ namespace hearth::rhi {
 		// The frame's size is final here; the slot's previous record may
 		// still be running.
 		virtual void Update(const FrameUpdate&) {}
-		// The slot's previous record is done: the frame's data goes into it.
+		// The slot's previous record and its GPU work are done: the frame's
+		// data goes into it (host-visible buffers may be written in place).
 		virtual void Publish(const WindowFrame&) {}
 
 		// Record thread: graphs of the client's own (offscreen targets).
