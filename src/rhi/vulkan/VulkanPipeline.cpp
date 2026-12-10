@@ -137,8 +137,8 @@ namespace hearth::rhi {
 			}
 			else
 			{
-				blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-				blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+				blendAttachment.srcAlphaBlendFactor = spec.AlphaBlendSrc;
+				blendAttachment.dstAlphaBlendFactor = spec.AlphaBlendDst;
 			}
 			blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
 		}

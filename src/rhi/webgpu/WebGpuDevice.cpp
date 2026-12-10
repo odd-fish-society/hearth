@@ -1772,7 +1772,7 @@ namespace hearth::rhi::webgpu {
 		blend.color = { WGPUBlendOperation_Add, ToWgpu(desc.ColorBlendSrc), ToWgpu(desc.ColorBlendDst) };
 		blend.alpha = desc.PreserveDestinationAlpha
 			? WGPUBlendComponent{ WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_One }
-			: WGPUBlendComponent{ WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_Zero };
+			: WGPUBlendComponent{ WGPUBlendOperation_Add, ToWgpu(desc.AlphaBlendSrc), ToWgpu(desc.AlphaBlendDst) };
 		WGPUColorTargetState targets[PipelineStateDesc::kMaxColorAttachments];
 		const uint32_t colourCount = std::min(desc.ColorAttachmentCount, PipelineStateDesc::kMaxColorAttachments);
 		for (uint32_t i = 0; i < colourCount; ++i)

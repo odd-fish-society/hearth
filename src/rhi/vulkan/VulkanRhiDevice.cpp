@@ -2947,6 +2947,8 @@ namespace hearth::rhi {
 		uint32_t blendSrc = (uint32_t)desc.ColorBlendSrc;
 		uint32_t blendDst = (uint32_t)desc.ColorBlendDst;
 		uint32_t preserveAlpha = desc.PreserveDestinationAlpha ? 1u : 0u;
+		uint32_t alphaSrc = (uint32_t)desc.AlphaBlendSrc;
+		uint32_t alphaDst = (uint32_t)desc.AlphaBlendDst;
 		uint32_t depthTest = desc.DepthTestEnable ? 1u : 0u;
 		uint32_t depthWrite = desc.DepthWriteEnable ? 1u : 0u;
 		uint32_t compareOp = (uint32_t)desc.DepthCompareOp;
@@ -2957,6 +2959,8 @@ namespace hearth::rhi {
 		feed(&blendSrc, sizeof(blendSrc));
 		feed(&blendDst, sizeof(blendDst));
 		feed(&preserveAlpha, sizeof(preserveAlpha));
+		feed(&alphaSrc, sizeof(alphaSrc));
+		feed(&alphaDst, sizeof(alphaDst));
 		feed(&depthTest, sizeof(depthTest));
 		feed(&depthWrite, sizeof(depthWrite));
 		feed(&compareOp, sizeof(compareOp));
@@ -3008,6 +3012,8 @@ namespace hearth::rhi {
 		spec.ColorBlendSrc = ToVkBlendFactor(desc.ColorBlendSrc);
 		spec.ColorBlendDst = ToVkBlendFactor(desc.ColorBlendDst);
 		spec.PreserveDestinationAlpha = desc.PreserveDestinationAlpha;
+		spec.AlphaBlendSrc = ToVkBlendFactor(desc.AlphaBlendSrc);
+		spec.AlphaBlendDst = ToVkBlendFactor(desc.AlphaBlendDst);
 		spec.DepthTestEnable = desc.DepthTestEnable;
 		spec.DepthWriteEnable = desc.DepthWriteEnable;
 		spec.DepthCompareOp = ToVkCompareOp(desc.DepthCompareOp);

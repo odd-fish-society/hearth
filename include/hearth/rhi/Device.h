@@ -163,6 +163,12 @@ namespace hearth::rhi {
 		BlendFactor ColorBlendSrc = BlendFactor::SrcAlpha;
 		BlendFactor ColorBlendDst = BlendFactor::OneMinusSrcAlpha;
 		bool     PreserveDestinationAlpha = false;
+		// The alpha channel's factors when EnableBlend is true and the
+		// destination alpha is not preserved. The default lets the source's
+		// alpha replace it; One/One sums it, for a target whose alpha holds
+		// an accumulated value like its colour.
+		BlendFactor AlphaBlendSrc = BlendFactor::One;
+		BlendFactor AlphaBlendDst = BlendFactor::Zero;
 		bool     DepthTestEnable = false;
 		bool     DepthWriteEnable = false;
 		CompareOp DepthCompareOp = CompareOp::Less;

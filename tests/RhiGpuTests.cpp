@@ -371,6 +371,116 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyTexture(colour);
 	}
 
+	TEST_CASE("rhi gpu: a pipeline's alpha factors blend the alpha apart from the colour: One/One sums it while the colour is replaced")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		constexpr uint32_t kSize = 4;
+		// R 0x40, G 0x20, B 0x10, A 0x30: drawn twice, the colour stays and
+		// the alpha doubles.
+		constexpr uint32_t kValue = 0x30102040u, kExpected = 0x60102040u;
+
+		TextureDesc colourDesc;
+		colourDesc.Width = kSize;
+		colourDesc.Height = kSize;
+		colourDesc.PixelFormat = Format::R8G8B8A8_UNORM;
+		colourDesc.Usage |= rhi::TextureUsage::ColorTarget;
+		const TextureHandle colour = device.CreateTexture(colourDesc, nullptr, 0, "alpha blend target");
+
+		struct Vertex
+		{
+			float Position[2];
+			uint32_t Value;
+		};
+		const Vertex vertices[6] = {
+			{ { -1.0f, -1.0f }, kValue }, { { 3.0f, -1.0f }, kValue }, { { -1.0f, 3.0f }, kValue },
+			{ { -1.0f, -1.0f }, kValue }, { { 3.0f, -1.0f }, kValue }, { { -1.0f, 3.0f }, kValue },
+		};
+		BufferDesc vertexDesc;
+		vertexDesc.Size = sizeof vertices;
+		vertexDesc.HostVisible = true;
+		vertexDesc.Usage = BufferUsage::Vertex;
+		const BufferHandle vertexBuffer = device.CreateBuffer(vertexDesc, "alpha blend vertices");
+		device.SetBufferData(vertexBuffer, vertices, sizeof vertices, 0);
+
+		const ShaderHandle vertex = device.CreateShader(std::span<const uint32_t>(kRhiSelftestUintVertSpirv), ShaderStage::Vertex, "rhi_selftest_uint.vert");
+		const ShaderHandle fragment = device.CreateShader(std::span<const uint32_t>(kRhiSelftestUintFragSpirv), ShaderStage::Fragment, "rhi_selftest_uint.frag");
+		PipelineStateDesc desc;
+		desc.VertexShader = vertex;
+		desc.FragmentShader = fragment;
+		desc.VertexStride = sizeof(Vertex);
+		const PipelineStateDesc::Attribute attributes[] = {
+			{ 0, Format::R32G32_SFLOAT, offsetof(Vertex, Position) },
+			{ 1, Format::R32_UINT, offsetof(Vertex, Value) },
+		};
+		desc.VertexAttributes = attributes;
+		desc.EnableBlend = true;
+		desc.ColorBlendSrc = BlendFactor::One;
+		desc.ColorBlendDst = BlendFactor::Zero;
+		desc.AlphaBlendSrc = BlendFactor::One;
+		desc.AlphaBlendDst = BlendFactor::One;
+		desc.ColorAttachmentFormats[0] = Format::R8G8B8A8_UNORM;
+		desc.ColorAttachmentCount = 1;
+		const PipelineHandle pipeline = device.CreatePipeline(desc, "alpha blend");
+		REQUIRE(IsValid(pipeline));
+
+		BufferDesc readbackDesc;
+		readbackDesc.Size = kSize * kSize * 4;
+		readbackDesc.HostVisible = true;
+		readbackDesc.Usage = BufferUsage::TransferDst;
+		const BufferHandle readback = device.CreateBuffer(readbackDesc, "alpha blend readback");
+		gpu.BeginFrame(1);
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGTexture colourTarget = graph.Import(colour, TextureState::Undefined);
+		const rg::RGBuffer readbackTarget = graph.ImportBuffer(readback, BufferState::Undefined);
+		auto& draw = graph.AddPass("Draw");
+		draw.Write(colourTarget, TextureState::RenderTarget);
+		draw.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			AttachmentDesc attachments;
+			attachments.Colors[0] = colour;
+			attachments.LoadColor = true;
+			list.BeginRendering({ &attachments, 1 });
+			list.SetViewport(0.0f, 0.0f, (float)kSize, (float)kSize, 0.0f, 1.0f);
+			list.SetScissor(0, 0, kSize, kSize);
+			list.BindPipeline(pipeline);
+			list.BindVertexBuffer(vertexBuffer, 0);
+			list.Draw(6, 1, 0, 0);
+			list.EndRendering();
+		});
+		auto& copy = graph.AddPass("Copy");
+		copy.Read(colourTarget, TextureState::TransferSrc);
+		copy.Write(readbackTarget, BufferState::TransferDst);
+		copy.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(colour, readback, kSize, kSize, 0); });
+		auto& host = graph.AddPass("Readback");
+		host.Write(readbackTarget, BufferState::HostRead);
+		graph.Compile();
+
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		const uint8_t* pixels = static_cast<const uint8_t*>(device.GetBufferMappedData(readback));
+		REQUIRE(pixels != nullptr);
+		uint32_t wrong = 0;
+		for (uint32_t i = 0; i < kSize * kSize; i++)
+		{
+			uint32_t texel;
+			std::memcpy(&texel, pixels + i * 4, sizeof texel);
+			if (texel != kExpected)
+				wrong++;
+		}
+		CAPTURE(pixels[0]);
+		CAPTURE(pixels[3]);
+		CHECK(wrong == 0u);
+
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(vertex);
+		device.DestroyShader(fragment);
+		device.DestroyBuffer(vertexBuffer);
+		device.DestroyBuffer(readback);
+		device.DestroyTexture(colour);
+	}
+
 	TEST_CASE("rhi gpu: a destroyed texture stays resolvable to records, and its bindless index live, until the retire queue frees it")
 	{
 		Gpu gpu;
