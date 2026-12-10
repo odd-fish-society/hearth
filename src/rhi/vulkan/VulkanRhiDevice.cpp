@@ -970,6 +970,22 @@ namespace hearth::rhi {
 			if (slot.Alive && slot.Object && !slot.Retiring)
 				QueueBufferForDestruction(slot.Object->GetHandle(), slot.Object->GetAllocation());
 		}
+		// Live acceleration structures retire like the buffers (their slots
+		// clear with the table).
+		for (uint32_t i = 0; i < (uint32_t)m_AccelerationStructures.Slots.size(); ++i)
+		{
+			const auto& slot = m_AccelerationStructures.Slots[i];
+			if (!slot.Alive || !slot.Object || slot.Retiring)
+				continue;
+			RetireEntry entry;
+			entry.Kind_ = RetireEntry::Kind::AccelerationStructure;
+			entry.AccelerationStructure = slot.Object->Handle;
+			entry.Buffer = slot.Object->Buffer;
+			entry.Allocation = slot.Object->Allocation;
+			entry.ScratchBuffer = slot.Object->Scratch;
+			entry.ScratchAllocation = slot.Object->ScratchAllocation;
+			QueueRetire(std::move(entry));
+		}
 		for (const auto& slot : m_Textures.Slots)
 		{
 			if (slot.Alive && slot.Object && slot.Object->IsWrapped() && slot.Object->Wrapped->GetView() != VK_NULL_HANDLE)
@@ -989,6 +1005,7 @@ namespace hearth::rhi {
 		m_Samplers.Clear();
 		m_Textures.Clear();
 		m_Buffers.Clear();
+		m_AccelerationStructures.Clear();
 		DrainRetireQueueUnconditional();
 		DestroyGlobalBindlessSet();
 		DestroyNullBuffer();
@@ -1038,18 +1055,21 @@ namespace hearth::rhi {
 		// at the null texture while the set may still be pending).
 		constexpr VkDescriptorBindingFlags kFlags =
 			VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
-		VkDescriptorBindingFlags flags[] = { kFlags, kFlags };
+		VkDescriptorBindingFlags flags[] = { kFlags, kFlags, kFlags };
+		// The top levels' binding exists only where ray queries do.
+		const uint32_t bindingCount = SupportsRayQuery() ? 3u : 2u;
 		VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{};
 		flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-		flagsInfo.bindingCount = 2;
+		flagsInfo.bindingCount = bindingCount;
 		flagsInfo.pBindingFlags = flags;
 
 		const struct { uint32_t Binding; VkDescriptorType Type; uint32_t Count; } kBindings[] = {
 			{ kBindingCombined, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kBindlessTextures },
 			{ kBindingBuffers, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBuffers },
+			{ kBindingAccelerationStructures, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kBindlessAccelerationStructures },
 		};
-		VkDescriptorSetLayoutBinding bindings[2] = {};
-		for (uint32_t i = 0; i < 2; ++i)
+		VkDescriptorSetLayoutBinding bindings[3] = {};
+		for (uint32_t i = 0; i < bindingCount; ++i)
 		{
 			bindings[i].binding = kBindings[i].Binding;
 			bindings[i].descriptorType = kBindings[i].Type;
@@ -1064,16 +1084,17 @@ namespace hearth::rhi {
 		// UPDATE_AFTER_BIND binding flags to be legal
 		// (VUID-VkDescriptorSetLayoutCreateInfo-flags-03000).
 		layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-		layoutInfo.bindingCount = 2;
+		layoutInfo.bindingCount = bindingCount;
 		layoutInfo.pBindings = bindings;
 
 		VulkanCheckResult(vkCreateDescriptorSetLayout(m_Vulkan.GetDevice(), &layoutInfo, nullptr, &m_GlobalSetLayout),
 			"vkCreateDescriptorSetLayout", __FILE__, __LINE__);
 		m_Vulkan.SetObjectName(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, (uint64_t)m_GlobalSetLayout, "Global Bindless Set Layout");
 
-		VkDescriptorPoolSize poolSizes[2] = {
+		VkDescriptorPoolSize poolSizes[3] = {
 			{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kBindlessTextures * VulkanDevice::TotalFrameSlots },
 			{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBuffers * VulkanDevice::TotalFrameSlots },
+			{ VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kBindlessAccelerationStructures * VulkanDevice::TotalFrameSlots },
 		};
 		VkDescriptorPoolCreateInfo poolInfo{};
 		poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1081,7 +1102,7 @@ namespace hearth::rhi {
 		// One set per frame slot (TotalFrameSlots identical sets; a
 		// slot's set is only written when that slot begins recording).
 		poolInfo.maxSets = VulkanDevice::TotalFrameSlots;
-		poolInfo.poolSizeCount = 2;
+		poolInfo.poolSizeCount = bindingCount;
 		poolInfo.pPoolSizes = poolSizes;
 
 		VulkanCheckResult(vkCreateDescriptorPool(m_Vulkan.GetDevice(), &poolInfo, nullptr, &m_GlobalSetPool),
@@ -1715,6 +1736,12 @@ namespace hearth::rhi {
 		}
 		if (entry.Kind_ == RetireEntry::Kind::Texture && IsValid(entry.TextureSlot))
 			m_RetiredTextureSlots.push_back(entry.TextureSlot);
+		if (entry.Kind_ == RetireEntry::Kind::AccelerationStructure && IsValid(entry.AccelerationSlot))
+		{
+			const bool released = m_AccelerationStructures.Release(entry.AccelerationSlot);
+			HEARTH_ASSERT(released, "retiring an invalid/stale acceleration structure slot");
+			(void)released;
+		}
 
 		FreeRetireEntryObjects(entry);
 	}
@@ -1762,6 +1789,18 @@ namespace hearth::rhi {
 		case RetireEntry::Kind::Shader:
 			if (entry.ShaderModule != VK_NULL_HANDLE)
 				vkDestroyShaderModule(m_Vulkan.GetDevice(), entry.ShaderModule, nullptr);
+			break;
+		case RetireEntry::Kind::AccelerationStructure:
+			if (entry.AccelerationStructure != VK_NULL_HANDLE)
+				vkDestroyAccelerationStructureKHR(m_Vulkan.GetDevice(), entry.AccelerationStructure, nullptr);
+			if (entry.Buffer != VK_NULL_HANDLE)
+				vmaDestroyBuffer(m_Vulkan.GetAllocator(), entry.Buffer, entry.Allocation);
+			if (entry.ScratchBuffer != VK_NULL_HANDLE)
+				vmaDestroyBuffer(m_Vulkan.GetAllocator(), entry.ScratchBuffer, entry.ScratchAllocation);
+			// Its binding-2 index: no pending work names it any more (the
+			// mutex is already held).
+			if (entry.AccelerationIndex != ~0u)
+				m_FreeAccelerationIndices.push_back(entry.AccelerationIndex);
 			break;
 		}
 		if (entry.HasBindlessIndex)
@@ -1912,6 +1951,10 @@ namespace hearth::rhi {
 			usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 		if (HasUsage(desc.Usage, BufferUsage::TransferSrc))
 			usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+		// A build's input is named by its address; without ray queries the
+		// usage is dropped (the buffer serves its other uses).
+		if (HasUsage(desc.Usage, BufferUsage::AccelerationInput) && SupportsRayQuery())
+			usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
 		// A device-local buffer is filled only through UploadBufferViaStaging
 		// (the static upload), so it is always a transfer destination.
 		if (HasUsage(desc.Usage, BufferUsage::TransferDst) || !desc.HostVisible)
@@ -2463,6 +2506,17 @@ namespace hearth::rhi {
 			// The entries' indices travel with the draw (ResourceSetEntry).
 			value = 0;
 			return true;
+		case ResourceKind::AccelerationStructure:
+		{
+			VulkanAccelerationStructure structure;
+			if (!ResolveAccelerationStructure(binding.AccelerationStructure, structure) || !structure.TopLevel || structure.DescriptorIndex == ~0u)
+			{
+				error = "no live top level";
+				return false;
+			}
+			value = structure.DescriptorIndex;
+			return true;
+		}
 		}
 		error = "an unknown slot kind";
 		return false;

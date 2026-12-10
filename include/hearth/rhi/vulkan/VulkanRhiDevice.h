@@ -85,6 +85,8 @@ namespace hearth::rhi {
 		void DispatchIndirect(BufferHandle arguments, uint64_t offset) override;
 		void CopyBufferToBuffer(BufferHandle src, BufferHandle dst,
 			uint64_t srcOffset, uint64_t dstOffset, uint64_t size) override;
+		/// Rebuilds a top level from an instance buffer, with the build's barriers around it (CommandList::BuildTopLevel).
+		void BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count) override;
 		void CopyBufferToTexture(BufferHandle src, TextureHandle dst,
 			uint32_t width, uint32_t height) override;
 		void CopyTextureToBuffer(TextureHandle src, BufferHandle dst,
@@ -204,6 +206,11 @@ namespace hearth::rhi {
 		// for a texture bound with another sampler) and the storage buffers.
 		static constexpr uint32_t kBindingCombined = 0;
 		static constexpr uint32_t kBindingBuffers = 1;
+		// The top levels ray queries trace (binding 2, present only where
+		// ray queries are supported): an index each, for its life.
+		static constexpr uint32_t kBindingAccelerationStructures = 2;
+		/// How many top levels can live at once (binding 2's size).
+		static constexpr uint32_t kBindlessAccelerationStructures = 64;
 
 		VkDescriptorSet GetGlobalDescriptorSet(uint32_t slot) const { return m_GlobalSets[slot]; }
 		VkDescriptorSetLayout GetGlobalSetLayout() const { return m_GlobalSetLayout; }
@@ -339,6 +346,49 @@ namespace hearth::rhi {
 		bool IsDeviceThread() const override { return m_Vulkan.IsGameThread(); }
 		uint64_t GetCompletedSubmitValue() override { return m_Vulkan.GetCompletedTimelineValue(); }
 		bool SupportsFormat(Format format, TextureUsage usage) const override;
+
+		/// Whether the device enabled ray queries (Device::SupportsRayQuery).
+		bool SupportsRayQuery() const override { return m_Vulkan.IsRayQuerySupported(); }
+		/// Builds a bottom level on the transient commands (Device::CreateBottomLevel).
+		AccelerationStructureHandle CreateBottomLevel(std::span<const BottomLevelGeometry> geometries, const char* debugName) override;
+		/// Makes a top level and its build scratch, and writes its binding-2 descriptor (Device::CreateTopLevel).
+		AccelerationStructureHandle CreateTopLevel(uint32_t maxInstances, const char* debugName) override;
+		/// A bottom level's device address (Device::GetBottomLevelAddress).
+		uint64_t GetBottomLevelAddress(AccelerationStructureHandle bottomLevel) override;
+		/// A buffer's device address (Device::GetBufferAddress).
+		uint64_t GetBufferAddress(BufferHandle buffer) override { return BufferDeviceAddress(buffer); }
+		/// Retires a structure through the retire queue (Device::DestroyAccelerationStructure).
+		void DestroyAccelerationStructure(AccelerationStructureHandle handle) override;
+		// An acceleration structure (a bottom or a top level) and its storage.
+		struct VulkanAccelerationStructure
+		{
+			/// The Vulkan structure.
+			VkAccelerationStructureKHR Handle = VK_NULL_HANDLE;
+			/// The buffer it lives in.
+			VkBuffer Buffer = VK_NULL_HANDLE;
+			/// The buffer's memory.
+			VmaAllocation Allocation = VK_NULL_HANDLE;
+			/// The structure's device address (what an instance names a bottom level by).
+			uint64_t Address = 0;
+			/// Whether it is a top level.
+			bool TopLevel = false;
+			/// A top level's instance capacity.
+			uint32_t MaxInstances = 0;
+			/// A top level's build scratch, kept for every rebuild.
+			VkBuffer Scratch = VK_NULL_HANDLE;
+			/// The scratch's memory.
+			VmaAllocation ScratchAllocation = VK_NULL_HANDLE;
+			/// The scratch's device address.
+			uint64_t ScratchAddress = 0;
+			/// A top level's index in binding 2 (~0u: none).
+			uint32_t DescriptorIndex = ~0u;
+		};
+		// A live or retiring acceleration structure, copied under the
+		// table's lock (record threads); false for an unknown handle.
+		bool ResolveAccelerationStructure(AccelerationStructureHandle handle, VulkanAccelerationStructure& out) const;
+		// A buffer's device address (made with BufferUsage::AccelerationInput or
+		// for an acceleration structure; 0 for an unknown buffer).
+		uint64_t BufferDeviceAddress(BufferHandle handle) const;
 
 		SamplerHandle CreateSampler(const SamplerDesc& desc, const char* debugName) override;
 		void DestroySampler(SamplerHandle handle) override;
@@ -476,7 +526,7 @@ namespace hearth::rhi {
 
 		struct RetireEntry
 		{
-			enum class Kind : uint8_t { Texture, Buffer, Pipeline, Shader };
+			enum class Kind : uint8_t { Texture, Buffer, Pipeline, Shader, AccelerationStructure };
 
 			Kind        Kind_ = Kind::Texture;
 			// The frame-boundary tags - one per window live at the retire:
@@ -509,6 +559,14 @@ namespace hearth::rhi {
 			// reusable only once the reset tag passed AND every
 			// slot's set has applied this seq.
 			uint64_t    TombstoneSeq = 0;
+			// AccelerationStructure: the structure, its table slot, a top
+			// level's scratch (Buffer/Allocation above hold its storage) and
+			// its binding-2 index (~0u: none).
+			VkAccelerationStructureKHR AccelerationStructure = VK_NULL_HANDLE;
+			AccelerationStructureHandle AccelerationSlot;
+			VkBuffer    ScratchBuffer = VK_NULL_HANDLE;
+			VmaAllocation ScratchAllocation = VK_NULL_HANDLE;
+			uint32_t    AccelerationIndex = ~0u;
 		};
 		void QueueRetire(RetireEntry&& entry);
 		bool IsRetireEntryDue(const RetireEntry& entry) const;
@@ -662,6 +720,14 @@ namespace hearth::rhi {
 		Table<SamplerHandle, VulkanSampler> m_Samplers;
 		Table<ShaderHandle, VulkanShaderModule> m_Shaders;
 		Table<PipelineHandle, VulkanPipeline> m_Pipelines;
+		Table<AccelerationStructureHandle, VulkanAccelerationStructure> m_AccelerationStructures;
+		// Binding 2's free indices (an index returns when its structure's
+		// retire frees, so no pending work names it) and the next unused one.
+		std::vector<uint32_t> m_FreeAccelerationIndices;
+		uint32_t m_NextAccelerationIndex = 0;
+		// A buffer for an acceleration structure's storage or a build's
+		// scratch (device local, named by address).
+		bool CreateAccelerationBuffer(uint64_t size, VkBufferUsageFlags usage, uint64_t alignment, VkBuffer& buffer, VmaAllocation& allocation, uint64_t& address, const char* debugName);
 
 		// The pipeline cache - keyed by (state hash, vertex shader handle,
 		// fragment shader handle); a hit returns the cached pipeline

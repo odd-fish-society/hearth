@@ -78,6 +78,8 @@ namespace hearth::rhi {
 		// Capacity filterable textures and their samplers, indexed in the
 		// shader (Device::ResourceSetCapacity, Device::ResourceSetEntry).
 		TextureSet,
+		/// A top level traced by ray queries (where Device::SupportsRayQuery).
+		AccelerationStructure,
 	};
 
 	struct ResourceSlot
@@ -107,6 +109,8 @@ namespace hearth::rhi {
 		TextureHandle Texture;
 		SamplerHandle Sampler;
 		BufferHandle Buffer;
+		/// The top level an AccelerationStructure slot binds.
+		AccelerationStructureHandle AccelerationStructure;
 		std::span<const TextureHandle> Set;
 		std::span<const SamplerHandle> SetSamplers;
 
@@ -121,6 +125,12 @@ namespace hearth::rhi {
 		{
 			ResourceBinding binding;
 			binding.Buffer = buffer;
+			return binding;
+		}
+		static ResourceBinding Of(AccelerationStructureHandle topLevel)
+		{
+			ResourceBinding binding;
+			binding.AccelerationStructure = topLevel;
 			return binding;
 		}
 		static ResourceBinding OfSet(std::span<const TextureHandle> textures, std::span<const SamplerHandle> samplers = {})

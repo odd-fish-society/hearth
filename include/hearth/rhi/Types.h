@@ -50,6 +50,12 @@ namespace hearth::rhi {
 	struct CommandListHandle  : Handle { bool operator==(const CommandListHandle& other) const { return SameAs(other); } };
 	struct SwapchainHandle    : Handle { bool operator==(const SwapchainHandle& other) const { return SameAs(other); } };
 	struct QueueHandle        : Handle { bool operator==(const QueueHandle& other) const { return SameAs(other); } };
+	/// A bottom level (a mesh's triangles) or a top level (instances of bottom levels) that shaders trace rays against.
+	struct AccelerationStructureHandle : Handle
+	{
+		/// Whether two handles name the same structure (same slot, same generation).
+		bool operator==(const AccelerationStructureHandle& other) const { return SameAs(other); }
+	};
 
 	inline bool IsValid(const Handle& handle) { return handle.Index != ~0u; }
 

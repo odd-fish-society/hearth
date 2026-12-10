@@ -17,6 +17,7 @@
 #include "shaders/rhi_selftest_fullscreen.vert.h"
 #include "shaders/rhi_selftest_resources.comp.h"
 #include "shaders/rhi_selftest_resources.frag.h"
+#include "shaders/rhi_selftest_rayquery.comp.h"
 #include "shaders/rhi_selftest_uint.frag.h"
 #include "shaders/rhi_selftest_uint.vert.h"
 #include "shaders/rhi_selftest_volume.comp.h"
@@ -1001,6 +1002,122 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyBuffer(in);
 		device.DestroyBuffer(out);
 	}
+	// Ray queries: a bottom level of one triangle, two instances in a top
+	// level (one opaque, one alpha-tested), four rays from a compute shader.
+	TEST_CASE("rhi gpu: a ray query hits an opaque triangle, and an alpha-tested one only when it accepts the candidate")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		if (!device.SupportsRayQuery())
+		{
+			MESSAGE("the device has no ray queries: nothing to test");
+			return;
+		}
+
+		// One triangle in z = 0 covering x, y in [-1, 1].
+		const float vertices[] = { -1.0f, -1.0f, 0.0f, 3.0f, -1.0f, 0.0f, -1.0f, 3.0f, 0.0f };
+		const uint32_t indices[] = { 0, 1, 2 };
+		BufferDesc geometryDesc;
+		geometryDesc.HostVisible = true;
+		geometryDesc.Usage = BufferUsage::Vertex | BufferUsage::AccelerationInput;
+		geometryDesc.Size = sizeof vertices;
+		const BufferHandle vertexBuffer = device.CreateBuffer(geometryDesc, "triangle vertices");
+		geometryDesc.Usage = BufferUsage::Index | BufferUsage::AccelerationInput;
+		geometryDesc.Size = sizeof indices;
+		const BufferHandle indexBuffer = device.CreateBuffer(geometryDesc, "triangle indices");
+		device.SetBufferData(vertexBuffer, vertices, sizeof vertices);
+		device.SetBufferData(indexBuffer, indices, sizeof indices);
+
+		BottomLevelGeometry geometry;
+		geometry.Vertices = vertexBuffer;
+		geometry.VertexStride = 3 * sizeof(float);
+		geometry.VertexCount = 3;
+		geometry.Indices = indexBuffer;
+		geometry.IndexCount = 3;
+		const AccelerationStructureHandle opaque = device.CreateBottomLevel({ &geometry, 1 }, "opaque triangle");
+		geometry.Opaque = false;
+		const AccelerationStructureHandle masked = device.CreateBottomLevel({ &geometry, 1 }, "masked triangle");
+		REQUIRE(IsValid(opaque));
+		REQUIRE(IsValid(masked));
+		CHECK(device.GetBottomLevelAddress(opaque) != 0);
+		// An index offset off its alignment is refused.
+		geometry.IndexOffset = 2;
+		CHECK_FALSE(IsValid(device.CreateBottomLevel({ &geometry, 1 }, "refused")));
+
+		TopLevelInstance instances[2]{};
+		for (int i = 0; i < 2; i++)
+		{
+			instances[i].Transform[0][0] = instances[i].Transform[1][1] = instances[i].Transform[2][2] = 1.0f;
+			instances[i].CustomIndexAndMask = (uint32_t)i | (0xFFu << 24);
+		}
+		instances[0].BottomLevel = device.GetBottomLevelAddress(opaque);
+		instances[1].Transform[0][3] = 10.0f; // the masked one at x = 10
+		instances[1].BottomLevel = device.GetBottomLevelAddress(masked);
+		BufferDesc instanceDesc;
+		instanceDesc.HostVisible = true;
+		instanceDesc.Usage = BufferUsage::AccelerationInput;
+		instanceDesc.Size = sizeof instances;
+		const BufferHandle instanceBuffer = device.CreateBuffer(instanceDesc, "instances");
+		device.SetBufferData(instanceBuffer, instances, sizeof instances);
+		const AccelerationStructureHandle topLevel = device.CreateTopLevel(4, "scene");
+		REQUIRE(IsValid(topLevel));
+
+		const ShaderHandle shader = device.CreateShader(std::span<const uint32_t>(kRhiSelftestRayQueryCompSpirv), ShaderStage::Compute, "rhi_selftest_rayquery.comp");
+		const ResourceSlot slots[] = {
+			{ .Kind = ResourceKind::AccelerationStructure, .Name = "topLevel" },
+			{ .Kind = ResourceKind::BufferRW, .Name = "out" },
+		};
+		ComputePipelineDesc desc;
+		desc.ComputeShader = shader;
+		desc.PushConstantSize = 2 * sizeof(uint32_t);
+		desc.Resources = { slots, 0 };
+		const PipelineHandle pipeline = device.CreateComputePipeline(desc, "trace");
+
+		BufferDesc outDesc;
+		outDesc.Size = 4 * sizeof(uint32_t);
+		outDesc.HostVisible = true;
+		outDesc.Usage = BufferUsage::Storage;
+		const BufferHandle out = device.CreateBuffer(outDesc, "hits");
+		const uint32_t sentinel[4] = { 99, 99, 99, 99 };
+		device.SetBufferData(out, sentinel, sizeof sentinel);
+		gpu.BeginFrame(1);
+		gpu.BeginFrame(2);
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGBuffer result = graph.ImportBuffer(out, BufferState::Undefined);
+		auto& trace = graph.AddPass("Build and trace");
+		trace.Write(result, BufferState::ComputeWrite);
+		trace.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			list.BuildTopLevel(topLevel, instanceBuffer, 0, 2);
+			list.BindPipeline(pipeline);
+			const ResourceBinding bindings[] = { ResourceBinding::Of(topLevel), ResourceBinding::Of(out) };
+			list.SetResources(bindings);
+			list.Dispatch(1, 1, 1);
+		});
+		auto& readback = graph.AddPass("Readback");
+		readback.Write(result, BufferState::HostRead);
+		graph.Compile();
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+
+		const uint32_t* hits = static_cast<const uint32_t*>(device.GetBufferMappedData(out));
+		REQUIRE(hits != nullptr);
+		CHECK(hits[0] == 1u); // the opaque instance
+		CHECK(hits[1] == 0u); // the masked one, its candidate skipped
+		CHECK(hits[2] == 2u); // the masked one, its candidate accepted
+		CHECK(hits[3] == 0u); // between them
+
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(shader);
+		device.DestroyAccelerationStructure(topLevel);
+		device.DestroyAccelerationStructure(opaque);
+		device.DestroyAccelerationStructure(masked);
+		device.DestroyBuffer(instanceBuffer);
+		device.DestroyBuffer(vertexBuffer);
+		device.DestroyBuffer(indexBuffer);
+		device.DestroyBuffer(out);
+	}
+
 	// A readback, delivered at the Poll after the GPU is done (never inside
 	// the call).
 	static std::vector<uint8_t> ReadBack(VulkanRhiDevice& device, TextureHandle texture, TextureState state, uint32_t& width, uint32_t& height)

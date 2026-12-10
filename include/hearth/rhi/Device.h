@@ -25,7 +25,7 @@ namespace hearth::rhi {
 	// A buffer's explicit usage - CreateBuffer creates exactly the flags it is
 	// given (no fixed superset). A device-local buffer implies TransferDst:
 	// UploadBufferViaStaging is the only way to fill it.
-	enum class BufferUsage : uint8_t
+	enum class BufferUsage : uint16_t
 	{
 		None        = 0,
 		Vertex      = 1 << 0,
@@ -41,9 +41,57 @@ namespace hearth::rhi {
 		// The arguments of an indirect draw or dispatch (usually Storage too,
 		// so a compute pass writes them).
 		Indirect    = 1 << 6,
+		/// Read by an acceleration structure's build: a bottom level's vertices and indices, or a top level's instances (where Device::SupportsRayQuery).
+		AccelerationInput = 1 << 7,
 	};
-	constexpr BufferUsage operator|(BufferUsage a, BufferUsage b) { return (BufferUsage)((uint8_t)a | (uint8_t)b); }
-	constexpr bool HasUsage(BufferUsage set, BufferUsage flag) { return ((uint8_t)set & (uint8_t)flag) != 0; }
+
+	/// One triangle geometry of a bottom level: each vertex starts with its position (three floats), the indices are 32-bit.
+	struct BottomLevelGeometry
+	{
+		/// The vertex buffer (made with BufferUsage::AccelerationInput).
+		BufferHandle Vertices;
+		/// The first vertex's byte offset in it.
+		uint64_t VertexOffset = 0;
+		/// The bytes from one vertex to the next (12 or more; the position comes first).
+		uint32_t VertexStride = 0;
+		/// How many vertices the indices may name.
+		uint32_t VertexCount = 0;
+		/// The 32-bit index buffer (made with BufferUsage::AccelerationInput).
+		BufferHandle Indices;
+		/// The first index's byte offset in it (a multiple of 4).
+		uint64_t IndexOffset = 0;
+		/// How many indices: three per triangle.
+		uint32_t IndexCount = 0;
+		/// False: a ray query sees its triangles as candidates, which the shader accepts or skips (an alpha test); true: every hit is final.
+		bool Opaque = true;
+	};
+
+	/// One instance of a top level, 64 bytes, laid out as Vulkan's VkAccelerationStructureInstanceKHR: the instance-to-world transform's three rows, then the shader's 24-bit custom index under an 8-bit visibility mask, then 24 unused bits under the flags, then the bottom level's address (Device::GetBottomLevelAddress).
+	struct TopLevelInstance
+	{
+		/// The instance-to-world transform, row by row (the rotation and scale, then the translation in the last column).
+		float Transform[3][4];
+		/// The shader's custom index (24 bits) under the visibility mask (8 bits): index | (mask << 24).
+		uint32_t CustomIndexAndMask = 0;
+		/// The flags (TopLevelInstanceFlag) in the top 8 bits: flags << 24.
+		uint32_t OffsetAndFlags = 0;
+		/// The bottom level's address (Device::GetBottomLevelAddress).
+		uint64_t BottomLevel = 0;
+	};
+	static_assert(sizeof(TopLevelInstance) == 64);
+
+	/// A top-level instance's flags (shifted into TopLevelInstance::OffsetAndFlags' top byte).
+	enum TopLevelInstanceFlag : uint32_t
+	{
+		/// Both faces of every triangle can be hit (no culling by winding).
+		InstanceCullDisable = 0x1,
+		/// Every geometry of the instance is opaque, whatever its own flag.
+		InstanceForceOpaque = 0x4,
+		/// Every geometry of the instance is a candidate, whatever its own flag.
+		InstanceForceNoOpaque = 0x8,
+	};
+	constexpr BufferUsage operator|(BufferUsage a, BufferUsage b) { return (BufferUsage)((uint16_t)a | (uint16_t)b); }
+	constexpr bool HasUsage(BufferUsage set, BufferUsage flag) { return ((uint16_t)set & (uint16_t)flag) != 0; }
 
 	struct BufferDesc
 	{
@@ -421,6 +469,37 @@ namespace hearth::rhi {
 
 		virtual SwapchainHandle CreateSwapchain(void* window) = 0;
 		virtual void DestroySwapchain(SwapchainHandle handle) = 0;
+
+		/// Whether shaders can trace rays (ray queries against acceleration structures). False on WebGPU, and on a Vulkan device without the acceleration-structure and ray-query extensions; the calls below then make nothing.
+		virtual bool SupportsRayQuery() const { return false; }
+		/// Builds a bottom level from triangle geometries, before any work submitted after the call (on the device's transient commands: loop thread). Its buffers may be destroyed afterwards. Invalid where ray queries are unsupported or the geometry is refused (logged).
+		virtual AccelerationStructureHandle CreateBottomLevel(std::span<const BottomLevelGeometry> geometries, const char* debugName)
+		{
+			(void)geometries;
+			(void)debugName;
+			return {};
+		}
+		/// A top level for up to `maxInstances` instances, empty until CommandList::BuildTopLevel builds it. Loop thread.
+		virtual AccelerationStructureHandle CreateTopLevel(uint32_t maxInstances, const char* debugName)
+		{
+			(void)maxInstances;
+			(void)debugName;
+			return {};
+		}
+		/// The address a TopLevelInstance names a bottom level by (0 for an invalid one).
+		virtual uint64_t GetBottomLevelAddress(AccelerationStructureHandle bottomLevel)
+		{
+			(void)bottomLevel;
+			return 0;
+		}
+		/// A buffer's device address, for a shader that reads it by address (GL_EXT_buffer_reference): one made with BufferUsage::AccelerationInput where ray queries are supported; 0 otherwise.
+		virtual uint64_t GetBufferAddress(BufferHandle buffer)
+		{
+			(void)buffer;
+			return 0;
+		}
+		/// Destroys an acceleration structure once the work that may read it has finished (the retire queue). Loop thread.
+		virtual void DestroyAccelerationStructure(AccelerationStructureHandle handle) { (void)handle; }
 	};
 
 } // namespace hearth::rhi

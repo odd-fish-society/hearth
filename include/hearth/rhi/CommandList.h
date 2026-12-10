@@ -139,6 +139,21 @@ namespace hearth::rhi {
 
 		virtual void CopyBufferToBuffer(BufferHandle src, BufferHandle dst,
 			uint64_t srcOffset, uint64_t dstOffset, uint64_t size) = 0;
+		/// Rebuilds a top level from `count` TopLevelInstance records at `offset` in a buffer made with BufferUsage::AccelerationInput.
+		///
+		/// Outside BeginRendering. The call orders itself: the build waits for
+		/// every earlier shader or transfer write (the instances) and every
+		/// earlier read of the top level, and every later shader read waits
+		/// for the build. `count` above the top level's maxInstances is
+		/// clamped (logged). Nothing is recorded where ray queries are
+		/// unsupported.
+		virtual void BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count)
+		{
+			(void)topLevel;
+			(void)instances;
+			(void)offset;
+			(void)count;
+		}
 		// Copies tight rows from the buffer's start into level 0 of the
 		// texture's first layer, a width x height rectangle at its corner
 		// (WebGPU takes only rows of a multiple of 256 bytes). A 3D texture

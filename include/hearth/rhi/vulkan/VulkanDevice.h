@@ -31,6 +31,10 @@ namespace hearth::rhi {
 	public:
 		/// Whether the instance enabled VK_EXT_swapchain_colorspace (the surface formats beyond standard dynamic range).
 		bool IsSwapchainColourSpaceEnabled() const { return m_SwapchainColourSpaceEnabled; }
+		/// Whether the device enabled ray queries (VK_KHR_acceleration_structure, VK_KHR_ray_query and buffer device addresses).
+		bool IsRayQuerySupported() const { return m_RayQuerySupported; }
+		/// The alignment of an acceleration structure build's scratch address.
+		uint64_t GetAccelerationScratchAlignment() const { return m_AccelerationScratchAlignment; }
 		// How many frames worth of command pools/buffers are kept alive at once,
 		// so recording frame N+1 never has to wait on frame N's GPU work to
 		// actually finish first. Two is a plain double buffer; going higher
@@ -374,6 +378,8 @@ namespace hearth::rhi {
 		static constexpr uint32_t kCalibrationInterval = 64;
 		const char* m_CalibrationExtension = nullptr; // enabled at device creation
 		bool m_SwapchainColourSpaceEnabled = false; // VK_EXT_swapchain_colorspace, when the instance offers it
+		bool m_RayQuerySupported = false;           // decided at device creation
+		uint64_t m_AccelerationScratchAlignment = 256;
 		VkTimeDomainKHR m_HostTimeDomain = VK_TIME_DOMAIN_DEVICE_KHR;
 		PFN_vkGetCalibratedTimestampsKHR m_GetCalibratedTimestamps = nullptr;
 		bool m_GpuClockValid = false;

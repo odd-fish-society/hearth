@@ -43,6 +43,8 @@ namespace hearth::rhi {
 		// The usage flags Init created it with (the RHI's staging-upload
 		// assert reads TRANSFER_DST from it).
 		VkBufferUsageFlags GetUsage() const { return m_Usage; }
+		// Whether the buffer is named by address (an acceleration structure build's input).
+		bool HasDeviceAddress() const { return (m_Usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0; }
 		VmaAllocation GetAllocation() const { return m_Allocation; }
 		// The host-visible staging's persistently-mapped pointer (a
 		// readback's memcpy source).

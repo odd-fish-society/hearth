@@ -1456,6 +1456,7 @@ namespace hearth::rhi::webgpu {
 			case ResourceKind::Buffer: return "Buffer";
 			case ResourceKind::BufferRW: return "BufferRW";
 			case ResourceKind::TextureSet: return "TextureSet";
+			case ResourceKind::AccelerationStructure: return "AccelerationStructure";
 			}
 			return "?";
 		}
@@ -1686,6 +1687,13 @@ namespace hearth::rhi::webgpu {
 			if (slot.Kind == ResourceKind::TextureSet && slot.Capacity == 0)
 			{
 				HEARTH_LOG_ERROR(LogWebGpu, "pipeline '{}' refused: set slot '{}' has no capacity", debugName ? debugName : "", layout.Names.back());
+				return false;
+			}
+			// WebGPU traces no rays.
+			if (slot.Kind == ResourceKind::AccelerationStructure)
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "pipeline '{}' refused: slot '{}' is an acceleration structure (WebGPU has no ray queries)", debugName ? debugName : "",
+					layout.Names.back());
 				return false;
 			}
 		}

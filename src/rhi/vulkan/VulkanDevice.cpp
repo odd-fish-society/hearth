@@ -627,9 +627,60 @@ namespace hearth::rhi {
 		// Cube arrays (one binding for many probes) likewise.
 		m_ImageCubeArraySupported = supportedFeatures.imageCubeArray == VK_TRUE;
 
+		// Ray queries (acceleration structures traced from any shader stage),
+		// where the device has the three extensions and their features:
+		// buffer device addresses for the builds' inputs, update-after-bind
+		// for the global set's acceleration-structure array.
+		VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationFeatures{};
+		accelerationFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+		VkPhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures{};
+		rayQueryFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+		{
+			uint32_t count = 0;
+			vkEnumerateDeviceExtensionProperties(m_PhysicalDevice, nullptr, &count, nullptr);
+			std::vector<VkExtensionProperties> available(count);
+			vkEnumerateDeviceExtensionProperties(m_PhysicalDevice, nullptr, &count, available.data());
+			const auto has = [&](const char* name) {
+				return std::any_of(available.begin(), available.end(), [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
+			};
+			if (has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && has(VK_KHR_RAY_QUERY_EXTENSION_NAME) && has(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME))
+			{
+				VkPhysicalDeviceVulkan12Features supported12{};
+				supported12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+				rayQueryFeatures.pNext = &supported12;
+				accelerationFeatures.pNext = &rayQueryFeatures;
+				VkPhysicalDeviceFeatures2 query{};
+				query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+				query.pNext = &accelerationFeatures;
+				vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &query);
+				m_RayQuerySupported = accelerationFeatures.accelerationStructure && accelerationFeatures.descriptorBindingAccelerationStructureUpdateAfterBind
+					&& rayQueryFeatures.rayQuery && supported12.bufferDeviceAddress;
+				VkPhysicalDeviceAccelerationStructurePropertiesKHR accelerationProperties{};
+				accelerationProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+				VkPhysicalDeviceProperties2 properties{};
+				properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+				properties.pNext = &accelerationProperties;
+				vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &properties);
+				m_AccelerationScratchAlignment = std::max<uint64_t>(accelerationProperties.minAccelerationStructureScratchOffsetAlignment, 1);
+			}
+			accelerationFeatures = {};
+			accelerationFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+			rayQueryFeatures = {};
+			rayQueryFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+		}
+		if (m_RayQuerySupported)
+		{
+			vulkan12Features.bufferDeviceAddress = VK_TRUE;
+			accelerationFeatures.accelerationStructure = VK_TRUE;
+			accelerationFeatures.descriptorBindingAccelerationStructureUpdateAfterBind = VK_TRUE;
+			rayQueryFeatures.rayQuery = VK_TRUE;
+			accelerationFeatures.pNext = &rayQueryFeatures;
+			rayQueryFeatures.pNext = &vulkan12Features;
+		}
+
 		VkPhysicalDeviceFeatures2 features2{};
 		features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-		features2.pNext = &vulkan12Features;
+		features2.pNext = m_RayQuerySupported ? (void*)&accelerationFeatures : (void*)&vulkan12Features;
 		features2.features.samplerAnisotropy = m_SamplerAnisotropySupported ? VK_TRUE : VK_FALSE;
 		features2.features.fillModeNonSolid = m_FillModeNonSolidSupported ? VK_TRUE : VK_FALSE;
 		features2.features.imageCubeArray = m_ImageCubeArraySupported ? VK_TRUE : VK_FALSE;
@@ -641,6 +692,13 @@ namespace hearth::rhi {
 			deviceExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
 		if (m_CalibrationExtension != nullptr)
 			deviceExtensions.push_back(m_CalibrationExtension);
+		if (m_RayQuerySupported)
+		{
+			deviceExtensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+			deviceExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+			deviceExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+			HEARTH_LOG_INFO(::hearth::LogVulkan, "Ray queries: supported (acceleration structures enabled)");
+		}
 		VkDeviceCreateInfo createInfo{};
 		createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 		createInfo.pNext = &features2;
@@ -668,6 +726,9 @@ namespace hearth::rhi {
 		allocatorCreateInfo.device = m_Device;
 		allocatorCreateInfo.instance = m_Instance;
 		allocatorCreateInfo.pVulkanFunctions = &vulkanFunctions;
+		// The acceleration structures' buffers are named by address.
+		if (m_RayQuerySupported)
+			allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
 
 		VK_CHECK(vmaCreateAllocator(&allocatorCreateInfo, &m_Allocator));
 	}
