@@ -4,6 +4,25 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## 0.23.0
+
+Refits. A caller needs no change; a `CommandList` implementation outside
+Hearth that overrides `BuildBottomLevel` or `BuildTopLevel` takes the new
+parameter.
+
+- `CommandList::BuildBottomLevel` and `BuildTopLevel` take an
+  `AccelerationBuild` (`Rebuild`, the default, or `Refit`). A refit keeps the
+  last build's tree and moves its boxes to this build's positions - a skinned
+  mesh's new vertices, a top level's moved instances - much cheaper than a
+  rebuild; the tree keeps the shape it was built for, so rebuild now and
+  then. A refit needs the same triangles and flags, or the same instances
+  with none turned on or off; a structure falls back to a rebuild when its
+  last build had other counts or it was never built. Whether a build refits
+  is decided when it is recorded, so record a structure's builds in the
+  order the GPU runs them.
+- Dynamic bottom levels and top levels are made updatable
+  (`ALLOW_UPDATE`), with a scratch large enough for either build.
+
 ## 0.22.1
 
 Fixes. A caller needs no change.
