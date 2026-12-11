@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::webgpu::WebGpuDevice - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-webgpu-webgpudevice">hearth::rhi::webgpu::WebGpuDevice</h1>
+<p><em>Type</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.~7EWebGpuDevice.html">~WebGpuDevice</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateBuffer.html">CreateBuffer</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.DestroyBuffer.html">DestroyBuffer</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.SetBufferData.html">SetBufferData</a></td><td>Through the queue (wgpuQueueWriteBuffer): the bytes reach the buffer before any work submitted after the call.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.UploadBufferViaStaging.html">UploadBufferViaStaging</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetBindlessIndex.html">GetBindlessIndex</a></td><td>Buffers have no bindless slot on WebGPU (~0u): SetResources binds them.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateTexture.html">CreateTexture</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateTextureFromBakedMips.html">CreateTextureFromBakedMips</a></td><td>A streamed prefix's finer levels start as the finest resident one repeated texel by texel (the Vulkan device filters it up), until UploadTextureMip replaces them.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateTextureFromNativeImage.html">CreateTextureFromNativeImage</a></td><td><code>nativeImage</code> is a WGPUTexture the caller owns.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.AdoptExternalImage.html">AdoptExternalImage</a></td><td><code>nativeImage</code> is a WGPUTexture the caller owns; the handle has a view of it (a render target), nothing more.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.DestroyTexture.html">DestroyTexture</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.SetTextureData.html">SetTextureData</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.SetTextureSubresource.html">SetTextureSubresource</a></td><td>Through the queue (wgpuQueueWriteTexture), like SetTextureData.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.SetTextureRegion.html">SetTextureRegion</a></td><td>Writes a rectangle of one mip of one layer of a 2D texture (Device::SetTextureRegion), through the queue.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateTextureView.html">CreateTextureView</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.UpdateTextureBakedMips.html">UpdateTextureBakedMips</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.UploadTextureMip.html">UploadTextureMip</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.SetTextureSampler.html">SetTextureSampler</a></td><td>The state is Vulkan's (a descriptor's layout); WebGPU tracks none.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.ResourceSetCapacity.html">ResourceSetCapacity</a></td><td>A TextureSet slot binds its Capacity entries; an entry's index is its position.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.ResourceSetEntry.html">ResourceSetEntry</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetLimits.html">GetLimits</a></td><td>The adapter's limits, which the device asked for at creation.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.SupportsFormat.html">SupportsFormat</a></td><td>Core WebGPU's format table, R16G16_UNORM with texture-formats-tier1.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.SetGpuTimingSink.html">SetGpuTimingSink</a></td><td>Where timed labels report (the program's; null: nothing is timed).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.HasTextureFormatsTier1.html">HasTextureFormatsTier1</a></td><td>The optional features the device asked for and got.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.HasTimestampQuery.html">HasTimestampQuery</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateSampler.html">CreateSampler</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.DestroySampler.html">DestroySampler</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateShader.html">CreateShader</a></td><td>Refused (an invalid handle, logged): WebGPU takes WGSL only.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateShaderFromDesc.html">CreateShaderFromDesc</a></td><td>Requires desc.Wgsl.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.DestroyShader.html">DestroyShader</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.ReloadShader.html">ReloadShader</a></td><td>Takes the WGSL (a reload without it is refused).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.InvalidatePipelines.html">InvalidatePipelines</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreatePipeline.html">CreatePipeline</a></td><td>Triangle lists, no culling, counter-clockwise front faces (as on Vulkan); group 0 is the resource layout (see above; an empty set without one) and group 1 the push constants when PushConstantSize &gt; 0.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateComputePipeline.html">CreateComputePipeline</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.DestroyPipeline.html">DestroyPipeline</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateCommandList.html">CreateCommandList</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateFrameCommandList.html">CreateFrameCommandList</a></td><td>A list that records for a frame slot (CommandList::FrameSlot): the presenter's per-pass lists.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.DestroyCommandList.html">DestroyCommandList</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetCommandList.html">GetCommandList</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetQueue.html">GetQueue</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.BeginUploadBatch.html">BeginUploadBatch</a></td><td>Queue writes are already ordered before later submits: no batch to gather.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.EndUploadBatch.html">EndUploadBatch</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.Submit.html">Submit</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.WaitIdle.html">WaitIdle</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CreateSwapchain.html">CreateSwapchain</a></td><td>Refused (logged): a canvas presents through WebGpuPresenter (or CanvasSurface).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.DestroySwapchain.html">DestroySwapchain</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.LastSubmittedValue.html">LastSubmittedValue</a></td><td>The last value a Submit signalled, and the last the queue reported done (any thread).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CompletedValue.html">CompletedValue</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.IsDeviceThread.html">IsDeviceThread</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetCompletedSubmitValue.html">GetCompletedSubmitValue</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetBufferMappedData.html">GetBufferMappedData</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetInstance.html">GetInstance</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetAdapter.html">GetAdapter</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.AdapterDescription.html">AdapterDescription</a></td><td>The adapter as the browser describes it (&quot;nvidia ampere (a discrete GPU)&quot;; empty when the browser gave no information).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetDevice.html">GetDevice</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetWgpuQueue.html">GetWgpuQueue</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetCanvasSurface.html">GetCanvasSurface</a></td><td>The surface on the canvas RequestDevice named (null without one).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CanvasSelector.html">CanvasSelector</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.Limits.html">Limits</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.CachedResourceGroups.html">CachedResourceGroups</a></td><td>The group-0 bind groups cached (one per distinct set bound).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetTexture.html">GetTexture</a></td><td>The texture's WebGPU objects, for code that works with them directly (null for an invalid handle).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.GetTextureView.html">GetTextureView</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.ReadTextureAsync.html">ReadTextureAsync</a></td><td>Runs <code>done</code> on the device's thread once the browser has the bytes, after this call has returned to it.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.ReadBufferAsync.html">ReadBufferAsync</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.Poll.html">Poll</a></td><td>Delivers the reads refused at their call (the browser delivers the rest itself).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3Awebgpu~3A~3AWebGpuDevice.RetargetAdoptedTexture.html">RetargetAdoptedTexture</a></td><td>Points an adopted handle (AdoptExternalImage) at another texture, keeping the handle: how a presenter hands out the canvas's texture of the frame under one handle.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::BottomLevelGeometry - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-bottomlevelgeometry">hearth::rhi::BottomLevelGeometry</h1>
+<p><em>Type</em></p>
+<p>One triangle geometry of a bottom level: each vertex starts with its position (three floats), the indices are 32-bit.</p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3ABottomLevelGeometry.Vertices.html">Vertices</a></td><td><code>BufferHandle</code></td><td>The vertex buffer (made with BufferUsage::AccelerationInput).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3ABottomLevelGeometry.VertexOffset.html">VertexOffset</a></td><td><code>uint64_t</code></td><td>The first vertex's byte offset in it.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3ABottomLevelGeometry.VertexStride.html">VertexStride</a></td><td><code>uint32_t</code></td><td>The bytes from one vertex to the next (12 or more; the position comes first).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3ABottomLevelGeometry.VertexCount.html">VertexCount</a></td><td><code>uint32_t</code></td><td>How many vertices the indices may name.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3ABottomLevelGeometry.Indices.html">Indices</a></td><td><code>BufferHandle</code></td><td>The 32-bit index buffer (made with BufferUsage::AccelerationInput).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3ABottomLevelGeometry.IndexOffset.html">IndexOffset</a></td><td><code>uint64_t</code></td><td>The first index's byte offset in it (a multiple of 4).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3ABottomLevelGeometry.IndexCount.html">IndexCount</a></td><td><code>uint32_t</code></td><td>How many indices: three per triangle.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3ABottomLevelGeometry.Opaque.html">Opaque</a></td><td><code>bool</code></td><td>False: a ray query sees its triangles as candidates, which the shader accepts or skips (an alpha test); true: every hit is final.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::VulkanShaderModule - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-vulkanshadermodule">hearth::rhi::VulkanShaderModule</h1>
+<p><em>Type</em></p>
+<p>Thin wrapper over a single VkShaderModule.</p>
+<p>Takes already compiled SPIR-V, doesn't know or care how it got compiled, that's VulkanShaderCompiler's job (glslang based). Deliberately decoupled from the compiler so this class, and everything built on top of it (VulkanPipeline), stays independent of how the SPIR-V was produced.</p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanShaderModule.Identity.html">Identity</a></td><td><code>rhi::ShaderIdentity</code></td><td>The source identity (source id + variant key) for InvalidatePipelines; HasIdentity false for unidentified shaders.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanShaderModule.HasIdentity.html">HasIdentity</a></td><td><code>bool</code></td><td></td></tr>
+</table></div>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanShaderModule.Init.html">Init</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanShaderModule.Shutdown.html">Shutdown</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanShaderModule.GetHandle.html">GetHandle</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanShaderModule.GetStage.html">GetStage</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanShaderModule.GetSpirV.html">GetSpirV</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanShaderModule.GetName.html">GetName</a></td><td>The source name it was created with (its debug name: the shader's file name, &quot;post.frag&quot;) - what a live reload matches on.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3AVulkanShaderModule.SwapContents.html">SwapContents</a></td><td>The in-place reload swaps the module and its SPIR-V with <code>other</code> (a module built from the new code), so every handle to this one stays valid; <code>other</code> is left holding the old module for the retire queue.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

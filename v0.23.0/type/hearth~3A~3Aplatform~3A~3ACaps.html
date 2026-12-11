@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::platform::Caps - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-platform-caps">hearth::platform::Caps</h1>
+<p><em>Type</em></p>
+<p>What the window system lets a program do.</p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Aplatform~3A~3ACaps.CanCreateOSWindows.html">CanCreateOSWindows</a></td><td><code>bool</code></td><td></td></tr>
+<tr><td><a href="../member/hearth~3A~3Aplatform~3A~3ACaps.CanTrackGlobalCursor.html">CanTrackGlobalCursor</a></td><td><code>bool</code></td><td>Window positions and out-of-window cursor motion during a drag (X11, Win32; not Wayland).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Aplatform~3A~3ACaps.CanPlaceWindows.html">CanPlaceWindows</a></td><td><code>bool</code></td><td>Placing a window (X11, Win32; not Wayland, where the compositor places windows).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Aplatform~3A~3ACaps.CanMinimize.html">CanMinimize</a></td><td><code>bool</code></td><td>Minimizing a window (X11, Win32; Wayland has no request for it).</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

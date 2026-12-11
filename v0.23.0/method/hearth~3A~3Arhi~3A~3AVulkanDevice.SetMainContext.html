@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SetMainContext - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="setmaincontext">SetMainContext</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3AVulkanDevice.html">hearth::rhi::VulkanDevice</a></p>
+<pre><code>void SetMainContext(VulkanWindowContext* context)</code></pre>
+<p>The main window's context, owned here, beside the window-slot table.</p>
+<p>Set exactly once, by the Init of the context whose IsMainWindow is true (the flag, whatever window slot it holds; a secondary window never sets it); cleared by that context's destructor. The clear is deliberately LATER than ReleaseWindowSlot's table entry: the main context's own teardown joins its submit thread, whose last record still reads the main context. Written on the loop thread between frames; read on the loop thread and inside record jobs.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

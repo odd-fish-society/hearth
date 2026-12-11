@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::VulkanRhiDevice::VulkanAccelerationStructure - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-vulkanrhidevice-vulkanaccelerationstructure">hearth::rhi::VulkanRhiDevice::VulkanAccelerationStructure</h1>
+<p><em>Type</em></p>
+<p>An acceleration structure (a bottom or a top level) and its storage.</p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.Handle.html">Handle</a></td><td><code>VkAccelerationStructureKHR</code></td><td>The Vulkan structure.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.Buffer.html">Buffer</a></td><td><code>VkBuffer</code></td><td>The buffer it lives in.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.Allocation.html">Allocation</a></td><td><code>VmaAllocation</code></td><td>The buffer's memory.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.Address.html">Address</a></td><td><code>uint64_t</code></td><td>The structure's device address (what an instance names a bottom level by).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.TopLevel.html">TopLevel</a></td><td><code>bool</code></td><td>Whether it is a top level.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.MaxInstances.html">MaxInstances</a></td><td><code>uint32_t</code></td><td>A top level's instance capacity.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.Scratch.html">Scratch</a></td><td><code>VkBuffer</code></td><td>A top level's build scratch, kept for every rebuild.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.ScratchAllocation.html">ScratchAllocation</a></td><td><code>VmaAllocation</code></td><td>The scratch's memory.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.ScratchAddress.html">ScratchAddress</a></td><td><code>uint64_t</code></td><td>The scratch's device address.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.DescriptorIndex.html">DescriptorIndex</a></td><td><code>uint32_t</code></td><td>A top level's index in binding 2 (~0u: none).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.Dynamic.html">Dynamic</a></td><td><code>bool</code></td><td>A dynamic bottom level (rebuilt on a command list; its scratch is kept).</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.PrimitiveCounts.html">PrimitiveCounts</a></td><td><code>std::vector&lt;uint32_t&gt;</code></td><td>A dynamic bottom level's triangles per geometry, the most a rebuild may have.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.VertexCounts.html">VertexCounts</a></td><td><code>std::vector&lt;uint32_t&gt;</code></td><td>A dynamic bottom level's vertices per geometry, the most a rebuild may name.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AVulkanRhiDevice~3A~3AVulkanAccelerationStructure.BuiltShape.html">BuiltShape</a></td><td><code>std::vector&lt;uint32_t&gt;</code></td><td>What the last command-list build had (a bottom level: each geometry's triangles, vertices and opacity; a top level: its instance count): a refit needs the same.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

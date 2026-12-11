@@ -32,7 +32,7 @@
 <p>Call once per application frame, right after that frame-in-flight slot's timeline wait (VulkanSwapchain::AcquireNextImage) and before any new recording for it begins.</p>
 <p>Reads back GPU timestamps from the <em>previous</em> time this slot was used (guaranteed complete by that wait) into GpuFrameDebugInfo, then clears this slot's bookkeeping ready for new Begin/EndDebugLabel calls this frame. isMainWindow gates the GpuFrameDebugInfo sink (the one the program's frame debugger reads) - secondary windows still get their own per-slot bookkeeping, they just don't publish into it.</p>
 </article>
-    <footer class="foot">Hearth documentation · 1635 entries</footer>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

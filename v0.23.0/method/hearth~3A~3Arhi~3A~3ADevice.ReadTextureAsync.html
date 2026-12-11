@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReadTextureAsync - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="readtextureasync">ReadTextureAsync</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3ADevice.html">hearth::rhi::Device</a></p>
+<pre><code>void ReadTextureAsync(TextureHandle texture, TextureState current, TextureReadCallback done)</code></pre>
+<p>Reads level 0 of a texture's first layer back - or, for a 2D view, the view's level of its layer (one face of a cube, one layer of an array) - after the work submitted so far, and calls <code>done</code> with it later (never inside the call): on Vulkan at the Poll after the GPU has finished the copy, on WebGPU once the browser has the bytes.</p>
+<p>A view of a cube or an array, and a 3D texture, are refused (ok = false). <code>current</code> is the state the texture is in, and stays in (Vulkan's copy needs the layout; WebGPU ignores it). Loop thread only.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

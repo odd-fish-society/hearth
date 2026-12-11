@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::TextureState - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-texturestate">hearth::rhi::TextureState</h1>
+<p><em>Enumeration</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="values">Values</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Value</th><th>Description</th></tr>
+<tr><td>Undefined</td><td></td><td></td></tr>
+<tr><td>RenderTarget</td><td></td><td></td></tr>
+<tr><td>DepthWrite</td><td></td><td></td></tr>
+<tr><td>DepthRead</td><td></td><td></td></tr>
+<tr><td>ShaderRead</td><td></td><td></td></tr>
+<tr><td>DepthShaderRead</td><td></td><td>A depth image sampled through the bindless set (SHADER_READ_ONLY_OPTIMAL, the descriptor's layout) but barrier-derived with the DEPTH aspect - distinct from ShaderRead so the barrier code knows it is a depth image.</td></tr>
+<tr><td>TransferSrc</td><td></td><td></td></tr>
+<tr><td>TransferDst</td><td></td><td></td></tr>
+<tr><td>Present</td><td></td><td></td></tr>
+<tr><td>SwapchainAcquired</td><td></td><td>A swapchain image just acquired - its contents are undefined, and its first barrier must chain with the acquire semaphore's wait stage, so the source scope is that stage (the colour-attachment output), not TOP_OF_PIPE.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

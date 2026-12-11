@@ -32,7 +32,7 @@
 <p>The main window's context, owned here, beside the window-slot table.</p>
 <p>Set exactly once, by the Init of the context whose IsMainWindow is true (the flag, whatever window slot it holds; a secondary window never sets it); cleared by that context's destructor. The clear is deliberately LATER than ReleaseWindowSlot's table entry: the main context's own teardown joins its submit thread, whose last record still reads the main context. Written on the loop thread between frames; read on the loop thread and inside record jobs.</p>
 </article>
-    <footer class="foot">Hearth documentation · 1635 entries</footer>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

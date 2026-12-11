@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::AccelerationBuild - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-accelerationbuild">hearth::rhi::AccelerationBuild</h1>
+<p><em>Enumeration</em></p>
+<p>How a command list builds a structure it can rebuild (a dynamic bottom level, a top level).</p>
+<p>A refit keeps the last build's tree and moves its boxes to this build's positions: much cheaper than a rebuild, but the tree was shaped for the positions it was built from, so rays slow as the geometry moves away from them - rebuild now and then. A refit needs the same inputs but for their positions: the same triangles (indices) and flags, or the same instances, none turned on or off (an instance with no bottom level stays without one). The structure falls back to a rebuild when its last command-list build had other counts, or it was never built.</p>
+<h2 id="values">Values</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Value</th><th>Description</th></tr>
+<tr><td>Rebuild</td><td></td><td>A fresh tree from the inputs.</td></tr>
+<tr><td>Refit</td><td></td><td>The last build's tree, its boxes moved to the inputs.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

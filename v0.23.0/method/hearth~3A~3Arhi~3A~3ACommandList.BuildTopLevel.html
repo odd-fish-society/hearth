@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BuildTopLevel - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="buildtoplevel">BuildTopLevel</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3ACommandList.html">hearth::rhi::CommandList</a></p>
+<pre><code>void BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count, AccelerationBuild how = AccelerationBuild::Rebuild)</code></pre>
+<p>Rebuilds or refits a top level from <code>count</code> TopLevelInstance records at <code>offset</code> in a buffer made with BufferUsage::AccelerationInput.</p>
+<p><code>how</code>: AccelerationBuild (a refit falls back to a rebuild when <code>count</code> differs from the last build's; the order rule is BuildBottomLevel's). Outside BeginRendering. The call orders itself: the build waits for every earlier shader or transfer write (the instances) and every earlier read of the top level, and every later shader read waits for the build. <code>count</code> above the top level's maxInstances is clamped (logged). Nothing is recorded where ray queries are unsupported.</p>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RecordPass - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="recordpass">RecordPass</h1>
+<p><em>Method</em> of <a href="../type/hearth~3A~3Arg~3A~3ARenderGraph.html">hearth::rg::RenderGraph</a></p>
+<pre><code>void RecordPass(uint32_t orderIndex, Device&amp; device, CommandList&amp; commandList)</code></pre>
+<p>The per-pass record surface - the host fans RecordPass out to workers and submits the lists in the compiled order.</p>
+<p>Each pass re-issues its compiled barriers (the schedule derived at Compile)</p>
+<ul>
+<li>its ExecuteFn into the given command list. RecordPass itself is single-threaded per call; the concurrency contract is on the host (and on the transient pool, which the prepare stage pre-creates - see RecordPass's comment). The pass's frame slot is <code>commandList.FrameSlot()</code> - the record context travels with the list the ExecuteFn receives (no ambient state), so a nested job on the same worker (Loom's help-while-waiting) or a child job the ExecuteFn fans out to reads the slot it was handed.
+</li>
+</ul>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

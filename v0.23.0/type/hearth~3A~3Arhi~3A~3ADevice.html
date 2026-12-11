@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::Device - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-device">hearth::rhi::Device</h1>
+<p><em>Type</em></p>
+<p><em>No description yet.</em></p>
+<h2 id="functions">Functions</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Description</th></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.~7EDevice.html">~Device</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateBuffer.html">CreateBuffer</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.DestroyBuffer.html">DestroyBuffer</a></td><td>The handle is dead to its owner at once, but record-side resolution continues until the retire frees it (in-flight draws carry handles, not Refs) - a backend must not release the slot immediately.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.SetBufferData.html">SetBufferData</a></td><td>Writes a HostVisible buffer's bytes, from any thread: they reach every piece of work submitted after the call (Vulkan writes the mapped memory at once; WebGPU writes through the device thread's queue, so a write from another thread waits there for the next submit, in call order).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.GetBufferMappedData.html">GetBufferMappedData</a></td><td>A HostVisible buffer's bytes where the device keeps them mapped (Vulkan); null on WebGPU, whose buffers are written through the queue, and for any other buffer.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.UploadBufferViaStaging.html">UploadBufferViaStaging</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.GetBindlessIndex.html">GetBindlessIndex</a></td><td>A storage buffer's slot in the bindless storage array (binding 1), given at CreateBuffer to every buffer made with BufferUsage::Storage and retired with it (~0u for any other).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateTexture.html">CreateTexture</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateTextureFromBakedMips.html">CreateTextureFromBakedMips</a></td><td>The baked-mip path: every level already carries final pixels (the cooker baked them); one buffer-&gt;image copy per level, no blits.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateTextureFromNativeImage.html">CreateTextureFromNativeImage</a></td><td>Wraps an image the CALLER owns (a framebuffer's colour attachment) as a samplable texture - the RHI owns only the view + bindless slot; DestroyTexture releases just those.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.AdoptExternalImage.html">AdoptExternalImage</a></td><td>Adopts an externally-owned image as a barrier target only (no view, no bindless slot - the swapchain images).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.DestroyTexture.html">DestroyTexture</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.SetTextureData.html">SetTextureData</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.SetTextureSubresource.html">SetTextureSubresource</a></td><td>One mip of one layer of a texture made with CreateTexture (a cube's face, a level of a mip chain): its texels in tight rows of the texture's format (TexelBytes).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.SetTextureRegion.html">SetTextureRegion</a></td><td>A rectangle of one mip of one layer of a 2D texture made with CreateTexture: <code>width</code> x <code>height</code> texels from (x, y), in tight rows of the texture's format (TexelBytes); the rest of the level keeps its texels.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateTextureView.html">CreateTextureView</a></td><td>A view of part of a texture (TextureViewDesc), a texture handle of its own: an attachment, a sampled range, a bindless entry (on Vulkan).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.UpdateTextureBakedMips.html">UpdateTextureBakedMips</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.UploadTextureMip.html">UploadTextureMip</a></td><td>One level of a baked texture's mip chain, in place (a streamed level arriving): <code>pixels</code> is the level's RGBA8 texels.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.SetTextureSampler.html">SetTextureSampler</a></td><td>The sampler a texture's (or a view's) own descriptor carries - the one a resource binding without a sampler uses, and on Vulkan the combined bindless entry shaders index - and the state draws sample it in: ShaderRead for a colour texture; DepthShaderRead, or DepthRead for a depth texture that is also bound for depth testing (a shadow atlas at rest).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.ResourceSetCapacity.html">ResourceSetCapacity</a></td><td>How many entries a TextureSet slot may bind at once: Vulkan's bindless table, or on WebGPU the slot's Capacity.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.ResourceSetEntry.html">ResourceSetEntry</a></td><td>What a shader receives for the set entry at <code>position</code> holding <code>texture</code> and <code>sampler</code> (invalid: the texture's own): on Vulkan the packed global index (Resources.h), on WebGPU the position.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.GetLimits.html">GetLimits</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.IsDeviceThread.html">IsDeviceThread</a></td><td>The thread the device belongs to (the program's loop thread): resources are made and destroyed there.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.SupportsFormat.html">SupportsFormat</a></td><td>Whether a texture of <code>format</code> can be made for every use in <code>usage</code> (WebGPU's R16G16_UNORM needs the adapter's texture-formats-tier1, which the device asks for when offered).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateSampler.html">CreateSampler</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.DestroySampler.html">DestroySampler</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateShader.html">CreateShader</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateShaderFromDesc.html">CreateShaderFromDesc</a></td><td>The same from a ShaderDesc: the form a program that also builds for WebGPU uses.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.DestroyShader.html">DestroyShader</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.ReloadShader.html">ReloadShader</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.InvalidatePipelines.html">InvalidatePipelines</a></td><td>Destroys + evicts every cached pipeline that references a shader from <code>source</code> (shader hot reload calls this before the new shader handles exist).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreatePipeline.html">CreatePipeline</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateComputePipeline.html">CreateComputePipeline</a></td><td>The same pipeline table, cache, invalidation and in-place shader reload as CreatePipeline; DestroyPipeline releases it.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.DestroyPipeline.html">DestroyPipeline</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateCommandList.html">CreateCommandList</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.DestroyCommandList.html">DestroyCommandList</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.GetCommandList.html">GetCommandList</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.GetQueue.html">GetQueue</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.BeginUploadBatch.html">BeginUploadBatch</a></td><td>The upload batch.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.EndUploadBatch.html">EndUploadBatch</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.Submit.html">Submit</a></td><td>Submits on the graphics queue's timeline: every wait and signal names that one semaphore, so several entries collapse to the largest value.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.WaitIdle.html">WaitIdle</a></td><td>public use is dev-only; the device idles internally on shutdown</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.GetCompletedSubmitValue.html">GetCompletedSubmitValue</a></td><td>The largest submit value (Submit's, a presenter's GetFrameSubmitValueForSlot) whose work the GPU has finished.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.ReadTextureAsync.html">ReadTextureAsync</a></td><td>Reads level 0 of a texture's first layer back - or, for a 2D view, the view's level of its layer (one face of a cube, one layer of an array) - after the work submitted so far, and calls <code>done</code> with it later (never inside the call): on Vulkan at the Poll after the GPU has finished the copy, on WebGPU once the browser has the bytes.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.ReadBufferAsync.html">ReadBufferAsync</a></td><td>The same for <code>size</code> bytes of a buffer (made with BufferUsage::TransferSrc) from <code>offset</code>.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.Poll.html">Poll</a></td><td>Delivers the readbacks the GPU has finished.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateSwapchain.html">CreateSwapchain</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.DestroySwapchain.html">DestroySwapchain</a></td><td></td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.SupportsRayQuery.html">SupportsRayQuery</a></td><td>Whether shaders can trace rays (ray queries against acceleration structures).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateBottomLevel.html">CreateBottomLevel</a></td><td>Builds a bottom level from triangle geometries, before any work submitted after the call (on the device's transient commands: loop thread).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateDynamicBottomLevel.html">CreateDynamicBottomLevel</a></td><td>A bottom level for geometry that moves (a skinned mesh's vertices): sized for <code>geometries</code>' counts and built by CommandList::BuildBottomLevel, which must run before any top level names it in a frame.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.CreateTopLevel.html">CreateTopLevel</a></td><td>A top level for up to <code>maxInstances</code> instances, empty until CommandList::BuildTopLevel builds it.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.GetBottomLevelAddress.html">GetBottomLevelAddress</a></td><td>The address a TopLevelInstance names a bottom level by (0 for an invalid one).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.GetBufferAddress.html">GetBufferAddress</a></td><td>A buffer's device address, for a shader that reads it by address (GL_EXT_buffer_reference): one made with BufferUsage::AccelerationInput where ray queries are supported; 0 otherwise.</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arhi~3A~3ADevice.DestroyAccelerationStructure.html">DestroyAccelerationStructure</a></td><td>Destroys an acceleration structure once the work that may read it has finished (the retire queue).</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

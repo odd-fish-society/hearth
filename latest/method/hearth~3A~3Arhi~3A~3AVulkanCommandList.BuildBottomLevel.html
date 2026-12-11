@@ -28,10 +28,10 @@
 <article>
 <h1 id="buildbottomlevel">BuildBottomLevel</h1>
 <p><em>Method</em> of <a href="../type/hearth~3A~3Arhi~3A~3AVulkanCommandList.html">hearth::rhi::VulkanCommandList</a></p>
-<pre><code>bool BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span&lt;const BottomLevelGeometry&gt; geometries)</code></pre>
-<p>Rebuilds a dynamic bottom level from this frame's geometry, with the build's barriers around it (CommandList::BuildBottomLevel).</p>
+<pre><code>bool BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span&lt;const BottomLevelGeometry&gt; geometries, AccelerationBuild how = AccelerationBuild::Rebuild)</code></pre>
+<p>Rebuilds or refits a dynamic bottom level from this frame's geometry, with the build's barriers around it (CommandList::BuildBottomLevel).</p>
 </article>
-    <footer class="foot">Hearth documentation · 1635 entries</footer>
+    <footer class="foot">Hearth documentation · 1640 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>
