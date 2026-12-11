@@ -139,33 +139,44 @@ namespace hearth::rhi {
 
 		virtual void CopyBufferToBuffer(BufferHandle src, BufferHandle dst,
 			uint64_t srcOffset, uint64_t dstOffset, uint64_t size) = 0;
-		/// Rebuilds a dynamic bottom level (Device::CreateDynamicBottomLevel) from geometries of the same number and no more triangles or vertices each - this frame's vertices.
+		/// Rebuilds or refits a dynamic bottom level (Device::CreateDynamicBottomLevel) from geometries of the same number and no more triangles or vertices each - this frame's vertices.
 		///
+		/// `how`: AccelerationBuild (a refit falls back to a rebuild when the
+		/// counts differ from the last build's). Whether a build refits is
+		/// decided when it is recorded, from the last recorded build: record a
+		/// structure's builds in the order the GPU runs them (one owner's
+		/// command lists, frame after frame), and submit what you record.
 		/// Outside BeginRendering. Ordered after every earlier shader, transfer
 		/// or host write (a skinning dispatch's) and every earlier use of the
 		/// structure; later builds and rays wait for it. False when refused
 		/// (logged): the structure keeps what it held, so a top level built
 		/// this frame must not name it (an instance's mask of 0 hides it).
-		virtual bool BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span<const BottomLevelGeometry> geometries)
+		virtual bool BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span<const BottomLevelGeometry> geometries,
+			AccelerationBuild how = AccelerationBuild::Rebuild)
 		{
 			(void)bottomLevel;
 			(void)geometries;
+			(void)how;
 			return false;
 		}
-		/// Rebuilds a top level from `count` TopLevelInstance records at `offset` in a buffer made with BufferUsage::AccelerationInput.
+		/// Rebuilds or refits a top level from `count` TopLevelInstance records at `offset` in a buffer made with BufferUsage::AccelerationInput.
 		///
-		/// Outside BeginRendering. The call orders itself: the build waits for
+		/// `how`: AccelerationBuild (a refit falls back to a rebuild when
+		/// `count` differs from the last build's; the order rule is
+		/// BuildBottomLevel's). Outside BeginRendering. The call orders itself: the build waits for
 		/// every earlier shader or transfer write (the instances) and every
 		/// earlier read of the top level, and every later shader read waits
 		/// for the build. `count` above the top level's maxInstances is
 		/// clamped (logged). Nothing is recorded where ray queries are
 		/// unsupported.
-		virtual void BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count)
+		virtual void BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count,
+			AccelerationBuild how = AccelerationBuild::Rebuild)
 		{
 			(void)topLevel;
 			(void)instances;
 			(void)offset;
 			(void)count;
+			(void)how;
 		}
 		// Copies tight rows from the buffer's start into level 0 of the
 		// texture's first layer, a width x height rectangle at its corner

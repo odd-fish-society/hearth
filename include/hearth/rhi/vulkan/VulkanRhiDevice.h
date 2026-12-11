@@ -85,10 +85,12 @@ namespace hearth::rhi {
 		void DispatchIndirect(BufferHandle arguments, uint64_t offset) override;
 		void CopyBufferToBuffer(BufferHandle src, BufferHandle dst,
 			uint64_t srcOffset, uint64_t dstOffset, uint64_t size) override;
-		/// Rebuilds a dynamic bottom level from this frame's geometry, with the build's barriers around it (CommandList::BuildBottomLevel).
-		bool BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span<const BottomLevelGeometry> geometries) override;
-		/// Rebuilds a top level from an instance buffer, with the build's barriers around it (CommandList::BuildTopLevel).
-		void BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count) override;
+		/// Rebuilds or refits a dynamic bottom level from this frame's geometry, with the build's barriers around it (CommandList::BuildBottomLevel).
+		bool BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span<const BottomLevelGeometry> geometries,
+			AccelerationBuild how = AccelerationBuild::Rebuild) override;
+		/// Rebuilds or refits a top level from an instance buffer, with the build's barriers around it (CommandList::BuildTopLevel).
+		void BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count,
+			AccelerationBuild how = AccelerationBuild::Rebuild) override;
 		void CopyBufferToTexture(BufferHandle src, TextureHandle dst,
 			uint32_t width, uint32_t height) override;
 		void CopyTextureToBuffer(TextureHandle src, BufferHandle dst,
@@ -392,7 +394,13 @@ namespace hearth::rhi {
 			std::vector<uint32_t> PrimitiveCounts;
 			/// A dynamic bottom level's vertices per geometry, the most a rebuild may name.
 			std::vector<uint32_t> VertexCounts;
+			/// What the last command-list build had (a bottom level: each geometry's triangles, vertices and opacity; a top level: its instance count): a refit needs the same. Empty until the first.
+			std::vector<uint32_t> BuiltShape;
 		};
+		// Notes a command-list build of `handle` with `shape` (under the
+		// table's lock: record threads) and returns whether it refits: asked
+		// to, and the last build had the same shape.
+		bool NoteAccelerationBuild(AccelerationStructureHandle handle, std::span<const uint32_t> shape, AccelerationBuild how);
 		// A live or retiring acceleration structure, copied under the
 		// table's lock (record threads); false for an unknown handle.
 		bool ResolveAccelerationStructure(AccelerationStructureHandle handle, VulkanAccelerationStructure& out) const;

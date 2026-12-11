@@ -120,6 +120,24 @@ namespace hearth::rhi {
 		bool Opaque = true;
 	};
 
+	/// How a command list builds a structure it can rebuild (a dynamic bottom level, a top level).
+	///
+	/// A refit keeps the last build's tree and moves its boxes to this
+	/// build's positions: much cheaper than a rebuild, but the tree was shaped
+	/// for the positions it was built from, so rays slow as the geometry moves
+	/// away from them - rebuild now and then. A refit needs the same inputs
+	/// but for their positions: the same triangles (indices) and flags, or the
+	/// same instances, none turned on or off (an instance with no bottom level
+	/// stays without one). The structure falls back to a rebuild when its last
+	/// command-list build had other counts, or it was never built.
+	enum class AccelerationBuild : uint8_t
+	{
+		/// A fresh tree from the inputs.
+		Rebuild,
+		/// The last build's tree, its boxes moved to the inputs.
+		Refit,
+	};
+
 	/// One instance of a top level, 64 bytes, laid out as Vulkan's VkAccelerationStructureInstanceKHR: the instance-to-world transform's three rows, then the shader's 24-bit custom index under an 8-bit visibility mask, then 24 unused bits under the flags, then the bottom level's address (Device::GetBottomLevelAddress).
 	struct TopLevelInstance
 	{

@@ -12,6 +12,8 @@
 // level holds instances of bottom levels and is rebuilt on a command list
 // (each frame, typically) from an instance buffer the program writes. Ray
 // queries trace top levels, which the global set's binding 2 names by index.
+// What a command list builds (a dynamic bottom level, a top level) is made
+// updatable, so a build may refit the last one instead.
 
 namespace hearth::rhi {
 
@@ -38,7 +40,25 @@ namespace hearth::rhi {
 			vkCmdPipelineBarrier2(commandBuffer, &dependency);
 		}
 
+		// A command list's builds: quick to build (they run every frame), and
+		// updatable (a refit). Every build of a structure, and its creation's
+		// size query, takes the same flags.
+		constexpr VkBuildAccelerationStructureFlagsKHR kCommandListBuildFlags =
+			VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+
 	} // namespace
+
+	bool VulkanRhiDevice::NoteAccelerationBuild(AccelerationStructureHandle handle, std::span<const uint32_t> shape, AccelerationBuild how)
+	{
+		std::unique_lock lock(m_AccelerationStructures.Mutex);
+		VulkanAccelerationStructure* structure = m_AccelerationStructures.GetResolvableNoLock(handle);
+		if (!structure)
+			return false;
+		const bool refit = how == AccelerationBuild::Refit && !structure->BuiltShape.empty()
+			&& std::equal(shape.begin(), shape.end(), structure->BuiltShape.begin(), structure->BuiltShape.end());
+		structure->BuiltShape.assign(shape.begin(), shape.end());
+		return refit;
+	}
 
 	bool VulkanRhiDevice::CreateAccelerationBuffer(uint64_t size, VkBufferUsageFlags usage, uint64_t alignment, VkBuffer& buffer, VmaAllocation& allocation,
 		uint64_t& address, const char* debugName)
@@ -209,7 +229,7 @@ namespace hearth::rhi {
 		VkAccelerationStructureBuildGeometryInfoKHR build{};
 		build.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
 		build.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-		build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR; // rebuilt every time its geometry moves
+		build.flags = kCommandListBuildFlags;
 		build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
 		build.geometryCount = (uint32_t)vkGeometries.size();
 		build.pGeometries = vkGeometries.data();
@@ -226,8 +246,9 @@ namespace hearth::rhi {
 		if (!CreateAccelerationBuffer(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, 256, structure->Buffer,
 				structure->Allocation, storageAddress, name))
 			return {};
-		if (!CreateAccelerationBuffer(sizes.buildScratchSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_Vulkan.GetAccelerationScratchAlignment(), structure->Scratch,
-				structure->ScratchAllocation, structure->ScratchAddress, "Dynamic Bottom Level Build Scratch"))
+		if (!CreateAccelerationBuffer(std::max(sizes.buildScratchSize, sizes.updateScratchSize), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+				m_Vulkan.GetAccelerationScratchAlignment(), structure->Scratch, structure->ScratchAllocation, structure->ScratchAddress,
+				"Dynamic Bottom Level Build Scratch"))
 		{
 			vmaDestroyBuffer(m_Vulkan.GetAllocator(), structure->Buffer, structure->Allocation);
 			return {};
@@ -264,7 +285,7 @@ namespace hearth::rhi {
 		VkAccelerationStructureBuildGeometryInfoKHR build{};
 		build.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
 		build.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-		build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR; // rebuilt every frame
+		build.flags = kCommandListBuildFlags;
 		build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
 		build.geometryCount = 1;
 		build.pGeometries = &geometry;
@@ -279,8 +300,8 @@ namespace hearth::rhi {
 		if (!CreateAccelerationBuffer(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, 256, structure->Buffer,
 				structure->Allocation, storageAddress, name))
 			return {};
-		if (!CreateAccelerationBuffer(sizes.buildScratchSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, m_Vulkan.GetAccelerationScratchAlignment(), structure->Scratch,
-				structure->ScratchAllocation, structure->ScratchAddress, "Top Level Build Scratch"))
+		if (!CreateAccelerationBuffer(std::max(sizes.buildScratchSize, sizes.updateScratchSize), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+				m_Vulkan.GetAccelerationScratchAlignment(), structure->Scratch, structure->ScratchAllocation, structure->ScratchAddress, "Top Level Build Scratch"))
 		{
 			vmaDestroyBuffer(m_Vulkan.GetAllocator(), structure->Buffer, structure->Allocation);
 			return {};
@@ -375,7 +396,7 @@ namespace hearth::rhi {
 		QueueRetire(std::move(entry));
 	}
 
-	bool VulkanCommandList::BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span<const BottomLevelGeometry> geometries)
+	bool VulkanCommandList::BuildBottomLevel(AccelerationStructureHandle bottomLevel, std::span<const BottomLevelGeometry> geometries, AccelerationBuild how)
 	{
 		if (!m_Device->SupportsRayQuery())
 			return false;
@@ -398,11 +419,22 @@ namespace hearth::rhi {
 			HEARTH_LOG_ERROR(::hearth::LogVulkan, "BuildBottomLevel: refused (more geometries, triangles or vertices than the bottom level was made for)");
 			return false;
 		}
+		// (A refit's triangles, vertices and flags are the last build's.)
+		std::vector<uint32_t> shape;
+		shape.reserve(geometries.size() * 3);
+		for (size_t i = 0; i < geometries.size(); ++i)
+		{
+			shape.push_back(primitiveCounts[i]);
+			shape.push_back(geometries[i].VertexCount);
+			shape.push_back(geometries[i].Opaque ? 1u : 0u);
+		}
+		const bool refit = m_Device->NoteAccelerationBuild(bottomLevel, shape, how);
 		VkAccelerationStructureBuildGeometryInfoKHR build{};
 		build.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
 		build.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-		build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
-		build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+		build.flags = kCommandListBuildFlags;
+		build.mode = refit ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+		build.srcAccelerationStructure = refit ? resolved.Handle : VK_NULL_HANDLE;
 		build.dstAccelerationStructure = resolved.Handle;
 		build.geometryCount = (uint32_t)vkGeometries.size();
 		build.pGeometries = vkGeometries.data();
@@ -422,7 +454,7 @@ namespace hearth::rhi {
 		return true;
 	}
 
-	void VulkanCommandList::BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count)
+	void VulkanCommandList::BuildTopLevel(AccelerationStructureHandle topLevel, BufferHandle instances, uint64_t offset, uint32_t count, AccelerationBuild how)
 	{
 		if (!m_Device->SupportsRayQuery())
 			return;
@@ -449,11 +481,14 @@ namespace hearth::rhi {
 		geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
 		geometry.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
 		geometry.geometry.instances.data.deviceAddress = instanceAddress + offset;
+		const uint32_t shape[] = { count };
+		const bool refit = m_Device->NoteAccelerationBuild(topLevel, shape, how);
 		VkAccelerationStructureBuildGeometryInfoKHR build{};
 		build.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
 		build.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-		build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
-		build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+		build.flags = kCommandListBuildFlags;
+		build.mode = refit ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+		build.srcAccelerationStructure = refit ? structure->Handle : VK_NULL_HANDLE;
 		build.dstAccelerationStructure = structure->Handle;
 		build.geometryCount = 1;
 		build.pGeometries = &geometry;

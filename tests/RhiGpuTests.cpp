@@ -1137,6 +1137,139 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyBuffer(out);
 	}
 
+	// Refits: a dynamic bottom level and a top level refit to moved
+	// positions trace where they moved to, and a refit asked for with another
+	// instance count rebuilds.
+	TEST_CASE("rhi gpu: a refit follows moved vertices and instances, and another count rebuilds")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		if (!device.SupportsRayQuery())
+		{
+			MESSAGE("the device has no ray queries: nothing to test");
+			return;
+		}
+
+		const float vertices[] = { -1.0f, -1.0f, 0.0f, 3.0f, -1.0f, 0.0f, -1.0f, 3.0f, 0.0f };
+		const uint32_t indices[] = { 0, 1, 2 };
+		BufferDesc geometryDesc;
+		geometryDesc.HostVisible = true;
+		geometryDesc.Usage = BufferUsage::Vertex | BufferUsage::AccelerationInput;
+		geometryDesc.Size = sizeof vertices;
+		const BufferHandle staticVertices = device.CreateBuffer(geometryDesc, "static vertices");
+		const BufferHandle movingVertices = device.CreateBuffer(geometryDesc, "moving vertices");
+		geometryDesc.Usage = BufferUsage::Index | BufferUsage::AccelerationInput;
+		geometryDesc.Size = sizeof indices;
+		const BufferHandle indexBuffer = device.CreateBuffer(geometryDesc, "indices");
+		device.SetBufferData(staticVertices, vertices, sizeof vertices);
+		device.SetBufferData(indexBuffer, indices, sizeof indices);
+		const auto moveTo = [&](float x) {
+			float moved[9];
+			for (int i = 0; i < 9; i++)
+				moved[i] = vertices[i] + (i % 3 == 0 ? x : 0.0f);
+			device.SetBufferData(movingVertices, moved, sizeof moved);
+		};
+
+		BottomLevelGeometry geometry;
+		geometry.Vertices = staticVertices;
+		geometry.VertexStride = 3 * sizeof(float);
+		geometry.VertexCount = 3;
+		geometry.Indices = indexBuffer;
+		geometry.IndexCount = 3;
+		const AccelerationStructureHandle still = device.CreateBottomLevel({ &geometry, 1 }, "still triangle");
+		geometry.Vertices = movingVertices;
+		const AccelerationStructureHandle dynamic = device.CreateDynamicBottomLevel({ &geometry, 1 }, "refit triangle");
+		REQUIRE(IsValid(still));
+		REQUIRE(IsValid(dynamic));
+
+		TopLevelInstance instances[2]{};
+		for (int i = 0; i < 2; i++)
+		{
+			instances[i].Transform[0][0] = instances[i].Transform[1][1] = instances[i].Transform[2][2] = 1.0f;
+			instances[i].CustomIndexAndMask = (uint32_t)i | (0xFFu << 24);
+		}
+		instances[0].BottomLevel = device.GetBottomLevelAddress(still);
+		instances[1].BottomLevel = device.GetBottomLevelAddress(dynamic);
+		BufferDesc instanceDesc;
+		instanceDesc.HostVisible = true;
+		instanceDesc.Usage = BufferUsage::AccelerationInput;
+		instanceDesc.Size = sizeof instances;
+		const BufferHandle instanceBuffer = device.CreateBuffer(instanceDesc, "instances");
+		const AccelerationStructureHandle topLevel = device.CreateTopLevel(2, "refit scene");
+		REQUIRE(IsValid(topLevel));
+
+		const ShaderHandle shader = device.CreateShader(std::span<const uint32_t>(kRhiSelftestRayQueryCompSpirv), ShaderStage::Compute, "rhi_selftest_rayquery.comp");
+		const ResourceSlot slots[] = {
+			{ .Kind = ResourceKind::AccelerationStructure, .Name = "topLevel" },
+			{ .Kind = ResourceKind::BufferRW, .Name = "out" },
+		};
+		ComputePipelineDesc desc;
+		desc.ComputeShader = shader;
+		desc.PushConstantSize = 2 * sizeof(uint32_t);
+		desc.Resources = { slots, 0 };
+		const PipelineHandle pipeline = device.CreateComputePipeline(desc, "trace");
+		BufferDesc outDesc;
+		outDesc.Size = 4 * sizeof(uint32_t);
+		outDesc.HostVisible = true;
+		outDesc.Usage = BufferUsage::Storage;
+		const BufferHandle out = device.CreateBuffer(outDesc, "hits");
+		gpu.BeginFrame(1);
+		gpu.BeginFrame(2);
+
+		// One frame: the builds, then the four rays up z at x = 0, 10, 10, 5
+		// (the shader's; nothing here is alpha-tested); returns what each hit
+		// (the instance + 1, 0: nothing).
+		uint32_t frame = 3;
+		const auto trace = [&](AccelerationBuild how, uint32_t count) {
+			const uint32_t sentinel[4] = { 99, 99, 99, 99 };
+			device.SetBufferData(out, sentinel, sizeof sentinel);
+			device.SetBufferData(instanceBuffer, instances, sizeof instances);
+			gpu.BeginFrame(frame++);
+			rg::TransientTexturePool pool;
+			rg::RenderGraph graph(pool);
+			const rg::RGBuffer result = graph.ImportBuffer(out, BufferState::Undefined);
+			auto& pass = graph.AddPass("Build and trace");
+			pass.Write(result, BufferState::ComputeWrite);
+			pass.SetExecute([=](CommandList& list, const rg::PassResources&) {
+				BottomLevelGeometry moving = geometry;
+				list.BuildBottomLevel(dynamic, { &moving, 1 }, how);
+				list.BuildTopLevel(topLevel, instanceBuffer, 0, count, how);
+				list.BindPipeline(pipeline);
+				const ResourceBinding bindings[] = { ResourceBinding::Of(topLevel), ResourceBinding::Of(out) };
+				list.SetResources(bindings);
+				list.Dispatch(1, 1, 1);
+			});
+			auto& readback = graph.AddPass("Readback");
+			readback.Write(result, BufferState::HostRead);
+			graph.Compile();
+			gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+			const uint32_t* hits = static_cast<const uint32_t*>(device.GetBufferMappedData(out));
+			return std::vector<uint32_t>(hits, hits + 4);
+		};
+		// Built: the still triangle under x = 0, the moving one under x = 10.
+		moveTo(10.0f);
+		CHECK(trace(AccelerationBuild::Refit, 2) == std::vector<uint32_t>{ 1u, 2u, 2u, 0u });
+		// Refit: the moving triangle to x = 5, the still one's instance to x = 10.
+		moveTo(5.0f);
+		instances[0].Transform[0][3] = 10.0f;
+		CHECK(trace(AccelerationBuild::Refit, 2) == std::vector<uint32_t>{ 0u, 1u, 1u, 2u });
+		// Another count: rebuilt (the moving one's instance dropped).
+		CHECK(trace(AccelerationBuild::Refit, 1) == std::vector<uint32_t>{ 0u, 1u, 1u, 0u });
+		// And refit again at that count.
+		instances[0].Transform[0][3] = 5.0f;
+		CHECK(trace(AccelerationBuild::Refit, 1) == std::vector<uint32_t>{ 0u, 0u, 0u, 1u });
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(shader);
+		device.DestroyAccelerationStructure(topLevel);
+		device.DestroyAccelerationStructure(still);
+		device.DestroyAccelerationStructure(dynamic);
+		device.DestroyBuffer(instanceBuffer);
+		device.DestroyBuffer(staticVertices);
+		device.DestroyBuffer(movingVertices);
+		device.DestroyBuffer(indexBuffer);
+		device.DestroyBuffer(out);
+	}
+
 	// A readback, delivered at the Poll after the GPU is done (never inside
 	// the call).
 	static std::vector<uint8_t> ReadBack(VulkanRhiDevice& device, TextureHandle texture, TextureState state, uint32_t& width, uint32_t& height)
