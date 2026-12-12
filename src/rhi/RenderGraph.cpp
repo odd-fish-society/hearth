@@ -457,6 +457,22 @@ namespace hearth::rg {
 		m_FinalAccelerationStates = accelerationState;
 	}
 
+	// (Out of line: inlined into a caller's loop, GCC's flow analysis took the
+	// kinds' unused fields for uninitialised reads.)
+	const char* RenderGraph::CompiledBarrier::FromName() const
+	{
+		if (IsAcceleration)
+			return AccelerationStateName(AccelerationFrom);
+		return IsBuffer ? BufferStateName(BufferFrom) : TextureStateName(From);
+	}
+
+	const char* RenderGraph::CompiledBarrier::ToName() const
+	{
+		if (IsAcceleration)
+			return AccelerationStateName(AccelerationTo);
+		return IsBuffer ? BufferStateName(BufferTo) : TextureStateName(To);
+	}
+
 	AccelerationState RenderGraph::GetFinalState(RGAccelerationStructure structure) const
 	{
 		HEARTH_ASSERT(structure.Valid(), "querying an invalid virtual acceleration structure");

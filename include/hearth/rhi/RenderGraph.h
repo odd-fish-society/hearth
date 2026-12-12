@@ -274,14 +274,10 @@ namespace hearth::rg {
 			/// The access the acceleration structure enters.
 			AccelerationState AccelerationTo = AccelerationState::Undefined;
 
-			const char* FromName() const
-			{
-				return IsAcceleration ? AccelerationStateName(AccelerationFrom) : IsBuffer ? BufferStateName(BufferFrom) : TextureStateName(From);
-			}
-			const char* ToName() const
-			{
-				return IsAcceleration ? AccelerationStateName(AccelerationTo) : IsBuffer ? BufferStateName(BufferTo) : TextureStateName(To);
-			}
+			/// The state the barrier leaves, by name (its kind's).
+			const char* FromName() const;
+			/// The state the barrier enters, by name (its kind's).
+			const char* ToName() const;
 		};
 		const std::vector<CompiledPass>& GetCompiledPasses() const { return m_CompiledPasses; }
 		const std::vector<CompiledBarrier>& GetCompiledBarriers() const { return m_CompiledBarriers; }
