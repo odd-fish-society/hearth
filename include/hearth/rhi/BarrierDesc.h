@@ -42,12 +42,29 @@ namespace hearth::rhi {
 		uint64_t     Size   = ~0ull; // WHOLE_SIZE
 	};
 
+	/// An acceleration structure moving from one access to another (a build
+	/// before the ray queries that read it). A backend without ray tracing
+	/// ignores it.
+	struct AccelerationBarrier
+	{
+		/// The structure moving between accesses.
+		AccelerationStructureHandle Structure;
+		/// The access the structure leaves.
+		AccelerationState From = AccelerationState::Undefined;
+		/// The access the structure enters.
+		AccelerationState To = AccelerationState::Undefined;
+	};
+
 	struct BarrierDesc
 	{
 		TextureBarrier* Textures = nullptr;
 		uint32_t        TextureCount = 0;
 		BufferBarrier*  Buffers = nullptr;
 		uint32_t        BufferCount = 0;
+		/// The acceleration structures' barriers (a backend without ray tracing ignores them).
+		AccelerationBarrier* Accelerations = nullptr;
+		/// How many acceleration-structure barriers `Accelerations` holds.
+		uint32_t        AccelerationCount = 0;
 	};
 
 	struct TimelineWait

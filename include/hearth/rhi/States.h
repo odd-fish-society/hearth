@@ -55,6 +55,27 @@ namespace hearth::rhi {
 		HostRead,
 	};
 
+	/// How a pass uses an acceleration structure: its build or refit writes
+	/// it, or ray queries read it in any shader stage.
+	enum class AccelerationState : uint8_t
+	{
+		Undefined,
+		Build,
+		RayQueryRead,
+	};
+
+	/// An acceleration-structure state's name, for the frame debugger and logs.
+	inline const char* AccelerationStateName(AccelerationState state)
+	{
+		switch (state)
+		{
+		case AccelerationState::Undefined:    return "Undefined";
+		case AccelerationState::Build:        return "Build";
+		case AccelerationState::RayQueryRead: return "RayQueryRead";
+		}
+		return "Unknown";
+	}
+
 	inline const char* BufferStateName(BufferState state)
 	{
 		switch (state)

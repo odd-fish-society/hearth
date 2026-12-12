@@ -205,6 +205,31 @@ namespace hearth::rhi {
 		}
 
 
+		// An acceleration structure's accesses: its build (which also reads
+		// the structure it refits) and the ray queries of every stage that
+		// may trace.
+		VkPipelineStageFlags2 ToVkStageMask(AccelerationState state)
+		{
+			switch (state)
+			{
+			case AccelerationState::Undefined:    return VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+			case AccelerationState::Build:        return VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+			case AccelerationState::RayQueryRead: return VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+			}
+			return VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+		}
+
+		VkAccessFlags2 ToVkAccessMask(AccelerationState state)
+		{
+			switch (state)
+			{
+			case AccelerationState::Undefined:    return VK_ACCESS_2_NONE;
+			case AccelerationState::Build:        return VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+			case AccelerationState::RayQueryRead: return VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+			}
+			return VK_ACCESS_2_NONE;
+		}
+
 		PipelineCacheIdentity QueryPipelineCacheIdentity(VkPhysicalDevice physicalDevice)
 		{
 			VkPhysicalDeviceProperties props{};
@@ -363,11 +388,14 @@ namespace hearth::rhi {
 	void VulkanCommandList::Barrier(std::span<const BarrierDesc> barriers)
 	{
 		// Synchronization2 only - every barrier becomes a
-		// VkImageMemoryBarrier2/VkBufferMemoryBarrier2 inside one
+		// VkImageMemoryBarrier2/VkBufferMemoryBarrier2/VkMemoryBarrier2 inside one
 		// VkDependencyInfo. State-to-(stage, access, layout) lives solely
 		// in the anonymous-namespace tables above.
 		std::vector<VkImageMemoryBarrier2> imageBarriers;
 		std::vector<VkBufferMemoryBarrier2> bufferBarriers;
+		// (An acceleration structure's access is a memory dependency: its
+		// storage is no image, and its buffer is the device's own.)
+		std::vector<VkMemoryBarrier2> memoryBarriers;
 
 		for (const BarrierDesc& barrier : barriers)
 		{
@@ -421,9 +449,20 @@ namespace hearth::rhi {
 				b.size = t.Size;
 				bufferBarriers.push_back(b);
 			}
+			for (uint32_t i = 0; i < barrier.AccelerationCount; i++)
+			{
+				const AccelerationBarrier& t = barrier.Accelerations[i];
+				VkMemoryBarrier2 b{};
+				b.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+				b.srcStageMask = ToVkStageMask(t.From);
+				b.srcAccessMask = ToVkAccessMask(t.From);
+				b.dstStageMask = ToVkStageMask(t.To);
+				b.dstAccessMask = ToVkAccessMask(t.To);
+				memoryBarriers.push_back(b);
+			}
 		}
 
-		if (!imageBarriers.empty() || !bufferBarriers.empty())
+		if (!imageBarriers.empty() || !bufferBarriers.empty() || !memoryBarriers.empty())
 		{
 			VkDependencyInfo dependency{};
 			dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
@@ -431,6 +470,8 @@ namespace hearth::rhi {
 			dependency.pImageMemoryBarriers = imageBarriers.data();
 			dependency.bufferMemoryBarrierCount = (uint32_t)bufferBarriers.size();
 			dependency.pBufferMemoryBarriers = bufferBarriers.data();
+			dependency.memoryBarrierCount = (uint32_t)memoryBarriers.size();
+			dependency.pMemoryBarriers = memoryBarriers.data();
 			vkCmdPipelineBarrier2(m_CommandBuffer, &dependency);
 		}
 	}

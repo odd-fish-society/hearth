@@ -94,6 +94,15 @@ namespace hearth::rg {
 		return { (uint32_t)m_Buffers.size() - 1 };
 	}
 
+	RGAccelerationStructure RenderGraph::ImportAccelerationStructure(AccelerationStructureHandle handle, AccelerationState currentState)
+	{
+		VirtualAcceleration structure;
+		structure.Handle = handle;
+		structure.State = currentState;
+		m_Accelerations.push_back(structure);
+		return { (uint32_t)m_Accelerations.size() - 1 };
+	}
+
 	RenderGraph::PassBuilder::PassBuilder(RenderGraph& graph, uint32_t passIndex)
 		: m_Graph(&graph), m_PassIndex(passIndex)
 	{
@@ -143,6 +152,30 @@ namespace hearth::rg {
 		access.Write = true;
 		m_Graph->m_Passes[m_PassIndex].Accesses.push_back(access);
 		return buffer;
+	}
+
+	RGAccelerationStructure RenderGraph::PassBuilder::Read(RGAccelerationStructure structure, AccelerationState state)
+	{
+		HEARTH_ASSERT(structure.Valid(), "reading an invalid virtual acceleration structure");
+		AccessRecord access;
+		access.IsAcceleration = true;
+		access.Index = structure.Index;
+		access.AccState = state;
+		access.Write = false;
+		m_Graph->m_Passes[m_PassIndex].Accesses.push_back(access);
+		return structure;
+	}
+
+	RGAccelerationStructure RenderGraph::PassBuilder::Write(RGAccelerationStructure structure, AccelerationState state)
+	{
+		HEARTH_ASSERT(structure.Valid(), "writing an invalid virtual acceleration structure");
+		AccessRecord access;
+		access.IsAcceleration = true;
+		access.Index = structure.Index;
+		access.AccState = state;
+		access.Write = true;
+		m_Graph->m_Passes[m_PassIndex].Accesses.push_back(access);
+		return structure;
 	}
 
 	void RenderGraph::PassBuilder::SetExecute(std::function<void(CommandList&, const PassResources&)> fn)
@@ -324,12 +357,37 @@ namespace hearth::rg {
 		std::vector<bool> bufferTouched(m_Buffers.size(), false);
 		for (uint32_t i = 0; i < m_Buffers.size(); i++)
 			bufferState[i] = m_Buffers[i].State;
+		std::vector<AccelerationState> accelerationState(m_Accelerations.size());
+		std::vector<bool> accelerationTouched(m_Accelerations.size(), false);
+		for (uint32_t i = 0; i < m_Accelerations.size(); i++)
+			accelerationState[i] = m_Accelerations[i].State;
 
 		for (uint32_t orderIndex = 0; orderIndex < m_Order.size(); orderIndex++)
 		{
 			Pass& pass = m_Passes[m_Order[orderIndex]];
 			for (const AccessRecord& access : pass.Accesses)
 			{
+				if (access.IsAcceleration)
+				{
+					// The buffer rule, for an acceleration structure (a
+					// refit after a build this frame is a write after a
+					// write).
+					const AccelerationState before = accelerationState[access.Index];
+					if (before != access.AccState || (access.Write && accelerationTouched[access.Index]))
+					{
+						CompiledBarrier barrier;
+						barrier.PassName = pass.Name;
+						barrier.OrderIndex = orderIndex;
+						barrier.IsAcceleration = true;
+						barrier.AccelerationIndex = access.Index;
+						barrier.AccelerationFrom = before;
+						barrier.AccelerationTo = access.AccState;
+						m_CompiledBarriers.push_back(barrier);
+					}
+					accelerationState[access.Index] = access.AccState;
+					accelerationTouched[access.Index] = true;
+					continue;
+				}
 				if (access.IsBuffer)
 				{
 					// The texture rule below, for a buffer: a state change, or
@@ -396,6 +454,15 @@ namespace hearth::rg {
 		// Keep the final per-resource states for the frame-end carry.
 		m_FinalStates = state;
 		m_FinalBufferStates = bufferState;
+		m_FinalAccelerationStates = accelerationState;
+	}
+
+	AccelerationState RenderGraph::GetFinalState(RGAccelerationStructure structure) const
+	{
+		HEARTH_ASSERT(structure.Valid(), "querying an invalid virtual acceleration structure");
+		if (structure.Index < m_FinalAccelerationStates.size())
+			return m_FinalAccelerationStates[structure.Index];
+		return m_Accelerations[structure.Index].State;
 	}
 
 	BufferState RenderGraph::GetFinalState(RGBuffer buffer) const
@@ -443,6 +510,13 @@ namespace hearth::rg {
 		for (const AccessRecord& access : pass.Accesses)
 		{
 			// One entry per distinct resource.
+			if (access.IsAcceleration)
+			{
+				const RGAccelerationStructure virtualStructure{ access.Index };
+				if (!IsValid(resources.GetAccelerationStructure(virtualStructure)))
+					resources.Accelerations.push_back({ virtualStructure, m_Accelerations[access.Index].Handle });
+				continue;
+			}
 			if (access.IsBuffer)
 			{
 				const RGBuffer virtualBuffer{ access.Index };
@@ -495,12 +569,23 @@ namespace hearth::rg {
 		std::vector<BarrierDesc> barriers;
 		std::vector<TextureBarrier> textureBarriers;
 		std::vector<BufferBarrier> bufferBarriers;
+		std::vector<AccelerationBarrier> accelerationBarriers;
 		barriers.reserve(barrierEnd - barrierBegin);
 		textureBarriers.reserve(barrierEnd - barrierBegin);
 		bufferBarriers.reserve(barrierEnd - barrierBegin);
+		accelerationBarriers.reserve(barrierEnd - barrierBegin);
 		for (uint32_t i = barrierBegin; i < barrierEnd; i++)
 		{
 			const CompiledBarrier& compiled = m_CompiledBarriers[i];
+			if (compiled.IsAcceleration)
+			{
+				accelerationBarriers.push_back({ m_Accelerations[compiled.AccelerationIndex].Handle, compiled.AccelerationFrom, compiled.AccelerationTo });
+				BarrierDesc barrierDesc;
+				barrierDesc.Accelerations = &accelerationBarriers.back();
+				barrierDesc.AccelerationCount = 1;
+				barriers.push_back(barrierDesc);
+				continue;
+			}
 			if (compiled.IsBuffer)
 			{
 				bufferBarriers.push_back({});

@@ -481,7 +481,6 @@ method:hearth::rg::RenderGraph.~RenderGraph
 method:hearth::rg::RenderGraph::CompiledBarrier.FromName
 method:hearth::rg::RenderGraph::CompiledBarrier.ToName
 method:hearth::rg::RenderGraph::PassBuilder.SetExecute
-method:hearth::rg::RenderGraph::PassBuilder.Write
 method:hearth::rg::TransientTexturePool.GetLastState
 method:hearth::rg::TransientTexturePool.MakeKey
 method:hearth::rg::TransientTexturePool.SetLastState

@@ -4,6 +4,22 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## Unreleased
+
+Acceleration structures in the render graph. A caller needs no change; a
+`CommandList` implementation outside Hearth sees the new
+`BarrierDesc::Accelerations` (and may ignore them without ray tracing).
+
+- `rg::RenderGraph::ImportAccelerationStructure` and `PassBuilder::Read` /
+  `Write` overloads take an acceleration structure in an
+  `rhi::AccelerationState` (`Build`, `RayQueryRead`): a build is ordered
+  before the ray queries that read it and the dependency between them is
+  derived (a memory barrier on Vulkan, nothing on WebGPU), and a pass
+  resolves the structure through `PassResources::GetAccelerationStructure`.
+  The builds keep their own barriers.
+- `BarrierDesc` carries `AccelerationBarrier`s; the frame debugger names
+  their states.
+
 ## 0.23.0
 
 Refits. A caller needs no change; a `CommandList` implementation outside

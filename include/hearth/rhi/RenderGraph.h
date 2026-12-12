@@ -1,8 +1,8 @@
 #pragma once
 
 // The RenderGraph core. Backend-neutral and headless-safe: passes declare
-// reads/writes of virtual resources (textures and buffers) with their access
-// state; a pass's ExecuteFn records whatever it needs (a draw inside its own
+// reads/writes of virtual resources (textures, buffers and acceleration
+// structures) with their access state; a pass's ExecuteFn records whatever it needs (a draw inside its own
 // BeginRendering, a compute dispatch, a copy). Compile
 // produces a topological order, culls passes whose outputs are never
 // consumed, derives the minimal barrier set between consecutive users, and
@@ -44,6 +44,18 @@ namespace hearth::rg {
 		bool operator==(const RGBuffer& other) const { return Index == other.Index; }
 	};
 
+	/// An imported acceleration structure (a scene's top level its build
+	/// writes and its ray queries read): ordered and fenced like a buffer.
+	struct RGAccelerationStructure
+	{
+		/// Its place among the graph's imported acceleration structures (~0u: none).
+		uint32_t Index = ~0u;
+		/// Whether this names a resource of the graph.
+		bool Valid() const { return Index != ~0u; }
+		/// Whether two name the same imported structure.
+		bool operator==(const RGAccelerationStructure& other) const { return Index == other.Index; }
+	};
+
 	// The concrete resources one pass reads/writes, resolved at Execute.
 	struct PassResources
 	{
@@ -70,6 +82,28 @@ namespace hearth::rg {
 			TextureHandle Handle;
 		};
 		std::vector<TextureRef> Textures;
+
+		/// An acceleration structure the pass declared, with the structure behind it.
+		struct AccelerationRef
+		{
+			/// The graph's name for it.
+			RGAccelerationStructure Virtual;
+			/// The structure itself.
+			AccelerationStructureHandle Handle;
+		};
+		/// The acceleration structures the pass declared.
+		std::vector<AccelerationRef> Accelerations;
+
+		/// The acceleration structure behind a virtual one this pass declared.
+		AccelerationStructureHandle GetAccelerationStructure(RGAccelerationStructure virtualStructure) const
+		{
+			for (const AccelerationRef& ref : Accelerations)
+			{
+				if (ref.Virtual == virtualStructure)
+					return ref.Handle;
+			}
+			return {};
+		}
 
 		// No frame slot here - the slot is the command list's
 		// (CommandList::FrameSlot, the slot of the pool the host allocated
@@ -141,6 +175,12 @@ namespace hearth::rg {
 		// texture (a write to it keeps its pass live).
 		RGBuffer ImportBuffer(BufferHandle handle, BufferState currentState);
 
+		/// An external acceleration structure, tracked from `currentState`
+		/// like an imported buffer: its build writes it (keeping the build's
+		/// pass live) and the ray queries that read it are ordered after it,
+		/// with the dependency between them derived.
+		RGAccelerationStructure ImportAccelerationStructure(AccelerationStructureHandle handle, AccelerationState currentState);
+
 		class PassBuilder
 		{
 		public:
@@ -151,6 +191,10 @@ namespace hearth::rg {
 			RGTexture Write(RGTexture texture, TextureState state);
 			RGBuffer Read(RGBuffer buffer, BufferState state);
 			RGBuffer Write(RGBuffer buffer, BufferState state);
+			/// Declares a read of the structure in `state` (RayQueryRead: traced against).
+			RGAccelerationStructure Read(RGAccelerationStructure structure, AccelerationState state);
+			/// Declares a write of the structure in `state` (Build: built or refit).
+			RGAccelerationStructure Write(RGAccelerationStructure structure, AccelerationState state);
 			void SetExecute(std::function<void(CommandList&, const PassResources&)> fn);
 
 		private:
@@ -211,17 +255,33 @@ namespace hearth::rg {
 			// target, so the name is not unique; RecordPass keys on this).
 			uint32_t OrderIndex = 0;
 			// A texture barrier (TextureIndex, From, To) or, with IsBuffer, a
-			// buffer one (BufferIndex, BufferFrom, BufferTo).
+			// buffer one (BufferIndex, BufferFrom, BufferTo), or with
+			// IsAcceleration an acceleration structure's (AccelerationIndex,
+			// AccelerationFrom, AccelerationTo).
 			bool IsBuffer = false;
+			/// An acceleration structure's barrier (AccelerationIndex, AccelerationFrom, AccelerationTo).
+			bool IsAcceleration = false;
 			uint32_t TextureIndex = 0;
 			TextureState From = TextureState::Undefined;
 			TextureState To = TextureState::Undefined;
 			uint32_t BufferIndex = 0;
 			BufferState BufferFrom = BufferState::Undefined;
 			BufferState BufferTo = BufferState::Undefined;
+			/// The acceleration structure's place among the graph's imports.
+			uint32_t AccelerationIndex = 0;
+			/// The access the acceleration structure leaves.
+			AccelerationState AccelerationFrom = AccelerationState::Undefined;
+			/// The access the acceleration structure enters.
+			AccelerationState AccelerationTo = AccelerationState::Undefined;
 
-			const char* FromName() const { return IsBuffer ? BufferStateName(BufferFrom) : TextureStateName(From); }
-			const char* ToName() const { return IsBuffer ? BufferStateName(BufferTo) : TextureStateName(To); }
+			const char* FromName() const
+			{
+				return IsAcceleration ? AccelerationStateName(AccelerationFrom) : IsBuffer ? BufferStateName(BufferFrom) : TextureStateName(From);
+			}
+			const char* ToName() const
+			{
+				return IsAcceleration ? AccelerationStateName(AccelerationTo) : IsBuffer ? BufferStateName(BufferTo) : TextureStateName(To);
+			}
 		};
 		const std::vector<CompiledPass>& GetCompiledPasses() const { return m_CompiledPasses; }
 		const std::vector<CompiledBarrier>& GetCompiledBarriers() const { return m_CompiledBarriers; }
@@ -239,20 +299,28 @@ namespace hearth::rg {
 		// seed correctly.
 		TextureState GetFinalState(RGTexture texture) const;
 		BufferState GetFinalState(RGBuffer buffer) const;
+		/// The state the structure is in after its last ordered access.
+		AccelerationState GetFinalState(RGAccelerationStructure structure) const;
 
 	private:
-		// One access to a texture or (IsBuffer) a buffer - index into
-		// m_Textures or m_Buffers. Culling, ordering and the barrier walk
-		// treat both kinds alike.
+		// One access to a texture, (IsBuffer) a buffer or (IsAcceleration)
+		// an acceleration structure - index into m_Textures, m_Buffers or
+		// m_Accelerations. Culling, ordering and the barrier walk treat the
+		// kinds alike.
 		struct AccessRecord
 		{
 			bool IsBuffer = false;
+			bool IsAcceleration = false;
 			uint32_t Index = ~0u;
 			TextureState State = TextureState::Undefined;
 			BufferState BufState = BufferState::Undefined;
+			AccelerationState AccState = AccelerationState::Undefined;
 			bool Write = false;
 
-			bool SameResource(const AccessRecord& other) const { return IsBuffer == other.IsBuffer && Index == other.Index; }
+			bool SameResource(const AccessRecord& other) const
+			{
+				return IsBuffer == other.IsBuffer && IsAcceleration == other.IsAcceleration && Index == other.Index;
+			}
 		};
 
 		struct VirtualBuffer
@@ -261,7 +329,13 @@ namespace hearth::rg {
 			BufferState State = BufferState::Undefined;
 		};
 
-		bool IsImported(const AccessRecord& access) const { return access.IsBuffer || m_Textures[access.Index].Imported; }
+		struct VirtualAcceleration
+		{
+			AccelerationStructureHandle Handle;
+			AccelerationState State = AccelerationState::Undefined;
+		};
+
+		bool IsImported(const AccessRecord& access) const { return access.IsBuffer || access.IsAcceleration || m_Textures[access.Index].Imported; }
 
 		struct Pass
 		{
@@ -286,6 +360,7 @@ namespace hearth::rg {
 		std::vector<Pass> m_Passes;
 		std::vector<VirtualTexture> m_Textures;
 		std::vector<VirtualBuffer> m_Buffers;
+		std::vector<VirtualAcceleration> m_Accelerations;
 		std::vector<std::unique_ptr<PassBuilder>> m_Builders;
 		std::vector<uint32_t> m_Order;
 		std::vector<CompiledPass> m_CompiledPasses;
@@ -297,6 +372,7 @@ namespace hearth::rg {
 		std::vector<uint32_t> m_PassBarrierBegin;
 		std::vector<TextureState> m_FinalStates;
 		std::vector<BufferState> m_FinalBufferStates;
+		std::vector<AccelerationState> m_FinalAccelerationStates;
 	};
 
 } // namespace hearth::rg

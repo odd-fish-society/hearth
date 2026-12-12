@@ -107,6 +107,7 @@ namespace hearth::rg_tests {
 
 		std::vector<std::pair<rhi::TextureState, rhi::TextureState>> Barriers;
 		std::vector<std::pair<rhi::BufferState, rhi::BufferState>> BufferBarriers;
+		std::vector<std::pair<rhi::AccelerationState, rhi::AccelerationState>> AccelerationBarriers;
 		uint32_t Dispatches = 0;
 
 		void Begin() override {}
@@ -124,6 +125,8 @@ namespace hearth::rg_tests {
 					Barriers.push_back({ barrier.Textures[i].From, barrier.Textures[i].To });
 				for (uint32_t i = 0; i < barrier.BufferCount; i++)
 					BufferBarriers.push_back({ barrier.Buffers[i].From, barrier.Buffers[i].To });
+				for (uint32_t i = 0; i < barrier.AccelerationCount; i++)
+					AccelerationBarriers.push_back({ barrier.Accelerations[i].From, barrier.Accelerations[i].To });
 			}
 		}
 
@@ -909,6 +912,100 @@ namespace hearth::rg_tests {
 		REQUIRE(graph.GetCompiledPassCount() == 2);
 		CHECK(NameAt(graph, 0) == "Fill");
 		CHECK(NameAt(graph, 1) == "Present");
+	}
+
+	TEST_CASE("rendergraph: an acceleration structure's build is ordered before its ray queries, the dependency derived")
+	{
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		rg::RGTexture target = graph.Import(ImportHandle(1), rhi::TextureState::Undefined);
+		rhi::AccelerationStructureHandle topLevel;
+		topLevel.Index = 5;
+		// (Last frame's ray queries left it read.)
+		rg::RGAccelerationStructure scene = graph.ImportAccelerationStructure(topLevel, rhi::AccelerationState::RayQueryRead);
+
+		auto& build = graph.AddPass("Build");
+		build.Write(scene, rhi::AccelerationState::Build);
+		build.SetExecute([](rhi::CommandList&, const rg::PassResources&) {});
+		for (const char* name : { "Shadows", "Reflections" })
+		{
+			auto& trace = graph.AddPass(name);
+			trace.Read(scene, rhi::AccelerationState::RayQueryRead);
+			trace.Write(target, rhi::TextureState::RenderTarget);
+			trace.SetExecute([](rhi::CommandList&, const rg::PassResources&) {});
+		}
+		// (A reader that writes nothing exported is culled.)
+		graph.AddPass("Probe").Read(scene, rhi::AccelerationState::RayQueryRead);
+
+		graph.Compile();
+		REQUIRE(graph.GetCompiledPassCount() == 3);
+		CHECK(NameAt(graph, 0) == "Build");
+		CHECK(graph.DependsOn(1, 0));
+		CHECK(graph.DependsOn(2, 0));
+		// Last frame's reads -> the build, then the build -> the first ray
+		// queries; the second tracer reads in the state the first left.
+		std::vector<std::pair<std::string, std::string>> accelerations;
+		for (const auto& barrier : graph.GetCompiledBarriers())
+			if (barrier.IsAcceleration)
+				accelerations.push_back({ barrier.FromName(), barrier.ToName() });
+		REQUIRE(accelerations.size() == 2);
+		CHECK(accelerations[0] == std::make_pair(std::string("RayQueryRead"), std::string("Build")));
+		CHECK(accelerations[1] == std::make_pair(std::string("Build"), std::string("RayQueryRead")));
+		CHECK(graph.GetFinalState(scene) == rhi::AccelerationState::RayQueryRead);
+	}
+
+	TEST_CASE("rendergraph: a pass resolves the acceleration structure it declared")
+	{
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		rg::RGTexture target = graph.Import(ImportHandle(1), rhi::TextureState::Undefined);
+		rhi::AccelerationStructureHandle topLevel;
+		topLevel.Index = 9;
+		rg::RGAccelerationStructure scene = graph.ImportAccelerationStructure(topLevel, rhi::AccelerationState::Undefined);
+		auto& build = graph.AddPass("Build");
+		build.Write(scene, rhi::AccelerationState::Build);
+		build.SetExecute([](rhi::CommandList&, const rg::PassResources&) {});
+		auto& trace = graph.AddPass("Trace");
+		trace.Read(scene, rhi::AccelerationState::RayQueryRead);
+		trace.Write(target, rhi::TextureState::RenderTarget);
+		rhi::AccelerationStructureHandle resolved{};
+		trace.SetExecute([&](rhi::CommandList&, const rg::PassResources& resources) { resolved = resources.GetAccelerationStructure(scene); });
+		graph.Compile();
+		MockDevice device;
+		MockCommandList commandList;
+		graph.Execute(device, commandList);
+		CHECK(resolved == topLevel);
+		REQUIRE(commandList.AccelerationBarriers.size() == 2);
+		CHECK(commandList.AccelerationBarriers[0] == std::make_pair(rhi::AccelerationState::Undefined, rhi::AccelerationState::Build));
+		CHECK(commandList.AccelerationBarriers[1] == std::make_pair(rhi::AccelerationState::Build, rhi::AccelerationState::RayQueryRead));
+	}
+
+	TEST_CASE("rendergraph: an acceleration structure's build stays live with no reader, and two builds in a frame are fenced")
+	{
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		rhi::AccelerationStructureHandle bottomLevel;
+		bottomLevel.Index = 3;
+		rg::RGAccelerationStructure structure = graph.ImportAccelerationStructure(bottomLevel, rhi::AccelerationState::Undefined);
+		// (A build keeps an imported structure for later frames: it is kept
+		// though nothing reads it this frame, as a write to an imported
+		// buffer is.)
+		auto& build = graph.AddPass("Build");
+		build.Write(structure, rhi::AccelerationState::Build);
+		build.SetExecute([](rhi::CommandList&, const rg::PassResources&) {});
+		auto& refit = graph.AddPass("Refit");
+		refit.Write(structure, rhi::AccelerationState::Build);
+		refit.SetExecute([](rhi::CommandList&, const rg::PassResources&) {});
+
+		graph.Compile();
+		REQUIRE(graph.GetCompiledPassCount() == 2);
+		CHECK(graph.DependsOn(1, 0));
+		uint32_t fenced = 0;
+		for (const auto& barrier : graph.GetCompiledBarriers())
+			if (barrier.IsAcceleration && barrier.OrderIndex == 1 && barrier.AccelerationFrom == rhi::AccelerationState::Build
+				&& barrier.AccelerationTo == rhi::AccelerationState::Build)
+				fenced++;
+		CHECK(fenced == 1);
 	}
 
 } // namespace hearth::rg_tests
