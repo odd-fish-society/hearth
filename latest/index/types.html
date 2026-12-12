@@ -56,8 +56,10 @@
 <tr><td><a href="../type/hearth~3A~3Aplatform~3A~3AWindow.html">hearth::platform::Window</a></td><td></td></tr>
 <tr><td><a href="../type/hearth~3A~3Aplatform~3A~3AWindowDesc.html">hearth::platform::WindowDesc</a></td><td></td></tr>
 <tr><td><a href="../type/hearth~3A~3Arg~3A~3APassResources.html">hearth::rg::PassResources</a></td><td>The concrete resources one pass reads/writes, resolved at Execute.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3APassResources~3A~3AAccelerationRef.html">hearth::rg::PassResources::AccelerationRef</a></td><td>An acceleration structure the pass declared, with the structure behind it.</td></tr>
 <tr><td><a href="../type/hearth~3A~3Arg~3A~3APassResources~3A~3ABufferRef.html">hearth::rg::PassResources::BufferRef</a></td><td></td></tr>
 <tr><td><a href="../type/hearth~3A~3Arg~3A~3APassResources~3A~3ATextureRef.html">hearth::rg::PassResources::TextureRef</a></td><td></td></tr>
+<tr><td><a href="../type/hearth~3A~3Arg~3A~3ARGAccelerationStructure.html">hearth::rg::RGAccelerationStructure</a></td><td>An imported acceleration structure (a scene's top level its build writes and its ray queries read): ordered and fenced like a buffer.</td></tr>
 <tr><td><a href="../type/hearth~3A~3Arg~3A~3ARGBuffer.html">hearth::rg::RGBuffer</a></td><td>An imported buffer (a compute pass's output, a vertex stream a draw reads).</td></tr>
 <tr><td><a href="../type/hearth~3A~3Arg~3A~3ARGTexture.html">hearth::rg::RGTexture</a></td><td></td></tr>
 <tr><td><a href="../type/hearth~3A~3Arg~3A~3ARenderGraph.html">hearth::rg::RenderGraph</a></td><td></td></tr>
@@ -65,6 +67,7 @@
 <tr><td><a href="../type/hearth~3A~3Arg~3A~3ARenderGraph~3A~3ACompiledPass.html">hearth::rg::RenderGraph::CompiledPass</a></td><td>The compiled plan (the tests and GpuFrameDebugInfo read these).</td></tr>
 <tr><td><a href="../type/hearth~3A~3Arg~3A~3ARenderGraph~3A~3APassBuilder.html">hearth::rg::RenderGraph::PassBuilder</a></td><td></td></tr>
 <tr><td><a href="../type/hearth~3A~3Arg~3A~3ATransientTexturePool.html">hearth::rg::TransientTexturePool</a></td><td>Owns the physical transient textures across frames.</td></tr>
+<tr><td><a href="../type/hearth~3A~3Arhi~3A~3AAccelerationBarrier.html">hearth::rhi::AccelerationBarrier</a></td><td>An acceleration structure moving from one access to another (a build before the ray queries that read it).</td></tr>
 <tr><td><a href="../type/hearth~3A~3Arhi~3A~3AAccelerationStructureHandle.html">hearth::rhi::AccelerationStructureHandle</a></td><td>A bottom level (a mesh's triangles) or a top level (instances of bottom levels) that shaders trace rays against.</td></tr>
 <tr><td><a href="../type/hearth~3A~3Arhi~3A~3AAttachmentDesc.html">hearth::rhi::AttachmentDesc</a></td><td>One dynamic-rendering attachment set (the backend uses dynamic rendering, so there are no render-pass objects).</td></tr>
 <tr><td><a href="../type/hearth~3A~3Arhi~3A~3ABarrierDesc.html">hearth::rhi::BarrierDesc</a></td><td></td></tr>
@@ -164,6 +167,7 @@
 <tr><td><a href="../enum/hearth~3A~3Aplatform~3A~3ACursorShape.html">hearth::platform::CursorShape</a></td><td></td></tr>
 <tr><td><a href="../enum/hearth~3A~3Aplatform~3A~3AEventType.html">hearth::platform::EventType</a></td><td></td></tr>
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AAccelerationBuild.html">hearth::rhi::AccelerationBuild</a></td><td>How a command list builds a structure it can rebuild (a dynamic bottom level, a top level).</td></tr>
+<tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AAccelerationState.html">hearth::rhi::AccelerationState</a></td><td>How a pass uses an acceleration structure: its build or refit writes it, or ray queries read it in any shader stage.</td></tr>
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ABlendFactor.html">hearth::rhi::BlendFactor</a></td><td>The colour-blend factors a pipeline can declare (added for the PBR lighting passes' additive SceneColor accumulation; extended on demand).</td></tr>
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ABufferState.html">hearth::rhi::BufferState</a></td><td></td></tr>
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3ABufferUsage.html">hearth::rhi::BufferUsage</a></td><td>A buffer's explicit usage - CreateBuffer creates exactly the flags it is given (no fixed superset).</td></tr>
@@ -184,7 +188,7 @@
 <tr><td><a href="../enum/hearth~3A~3Arhi~3A~3AVulkanSwapchain~3A~3AAcquireResult.html">hearth::rhi::VulkanSwapchain::AcquireResult</a></td><td>Waits on the frame slot's previous submit value, then acquires the next swapchain image.</td></tr>
 </table></div>
 </article>
-    <footer class="foot">Hearth documentation · 1640 entries</footer>
+    <footer class="foot">Hearth documentation · 1665 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

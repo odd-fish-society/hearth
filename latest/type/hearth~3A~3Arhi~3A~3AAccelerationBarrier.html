@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hearth::rhi::AccelerationBarrier - Hearth</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../index.html">Hearth docs</a>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <ol id="results" hidden></ol>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" aria-label="Contents">
+    <h2>Guide</h2>
+    <a href="../manual/overview.html">Overview</a>
+    <h2>Reference</h2>
+    <a href="../index/types.html">Types</a>
+    <a href="../index/functions.html">Functions</a>
+    <a href="../index/modules.html">Modules</a>
+
+  </nav>
+  <main class="page">
+<article>
+<h1 id="hearth-rhi-accelerationbarrier">hearth::rhi::AccelerationBarrier</h1>
+<p><em>Type</em></p>
+<p>An acceleration structure moving from one access to another (a build before the ray queries that read it).</p>
+<p>A backend without ray tracing ignores it.</p>
+<h2 id="members">Members</h2>
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Type</th><th>Description</th></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAccelerationBarrier.Structure.html">Structure</a></td><td><code>AccelerationStructureHandle</code></td><td>The structure moving between accesses.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAccelerationBarrier.From.html">From</a></td><td><code>AccelerationState</code></td><td>The access the structure leaves.</td></tr>
+<tr><td><a href="../member/hearth~3A~3Arhi~3A~3AAccelerationBarrier.To.html">To</a></td><td><code>AccelerationState</code></td><td>The access the structure enters.</td></tr>
+</table></div>
+</article>
+    <footer class="foot">Hearth documentation · 1665 entries</footer>
+  </main>
+</div>
+<script>window.DOC_ROOT = "../";</script>
+<script src="../search.js"></script>
+</body>
+</html>

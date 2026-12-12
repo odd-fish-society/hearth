@@ -29,11 +29,12 @@
 <h1 id="read">Read</h1>
 <p><em>Method</em> of <a href="../type/hearth~3A~3Arg~3A~3ARenderGraph~3A~3APassBuilder.html">hearth::rg::RenderGraph::PassBuilder</a></p>
 <pre><code>RGTexture Read(RGTexture texture, TextureState state)
-RGBuffer Read(RGBuffer buffer, BufferState state)</code></pre>
+RGBuffer Read(RGBuffer buffer, BufferState state)
+RGAccelerationStructure Read(RGAccelerationStructure structure, AccelerationState state)</code></pre>
 <p>Declares the state the texture is in FOR this access (a read leaves it there; a write ends with it there).</p>
 <p>The graph derives from -&gt; to barriers against the previous user's state.</p>
 </article>
-    <footer class="foot">Hearth documentation · 1640 entries</footer>
+    <footer class="foot">Hearth documentation · 1665 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>

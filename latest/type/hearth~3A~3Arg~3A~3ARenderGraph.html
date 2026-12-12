@@ -37,6 +37,7 @@
 <tr><td><a href="../method/hearth~3A~3Arg~3A~3ARenderGraph.Import.html">Import</a></td><td>External resources (the swapchain image, framebuffer targets, the program's own textures): the graph tracks their state from <code>currentState</code> and derives barriers against it.</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arg~3A~3ARenderGraph.CreateTexture.html">CreateTexture</a></td><td>A transient resource, pooled across frames by its virtual index.</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arg~3A~3ARenderGraph.ImportBuffer.html">ImportBuffer</a></td><td>An external buffer, tracked from <code>currentState</code> like an imported texture (a write to it keeps its pass live).</td></tr>
+<tr><td><a href="../method/hearth~3A~3Arg~3A~3ARenderGraph.ImportAccelerationStructure.html">ImportAccelerationStructure</a></td><td>An external acceleration structure, tracked from <code>currentState</code> like an imported buffer: its build writes it (keeping the build's pass live) and the ray queries that read it are ordered after it, with the dependency between them derived.</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arg~3A~3ARenderGraph.AddPass.html">AddPass</a></td><td></td></tr>
 <tr><td><a href="../method/hearth~3A~3Arg~3A~3ARenderGraph.Compile.html">Compile</a></td><td>Orders the live passes, culls dead ones, and derives the barriers.</td></tr>
 <tr><td><a href="../method/hearth~3A~3Arg~3A~3ARenderGraph.PreCreateTransients.html">PreCreateTransients</a></td><td>The prepare stage creates every transient texture up front (single-threaded, on the record host) so RecordPass is a pure read and can fan out to workers.</td></tr>
@@ -51,7 +52,7 @@
 <tr><td><a href="../method/hearth~3A~3Arg~3A~3ARenderGraph.GetFinalState.html">GetFinalState</a></td><td>The state each texture is in after the last ordered access (its initial state if never accessed) - the frame-end carry writes these back to the external trackers so the next frame's Imports seed correctly.</td></tr>
 </table></div>
 </article>
-    <footer class="foot">Hearth documentation · 1640 entries</footer>
+    <footer class="foot">Hearth documentation · 1665 entries</footer>
   </main>
 </div>
 <script>window.DOC_ROOT = "../";</script>
