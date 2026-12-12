@@ -26,6 +26,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace hearth::rhi_gpu_tests {
@@ -41,12 +43,16 @@ namespace hearth::rhi_gpu_tests {
 		uint32_t GetCurrentFrameSlot() const override { return Slot; }
 	};
 
-	// An offscreen device with one window slot, torn down in order.
+	// An offscreen device with one window slot, torn down in order. Given a
+	// sink, the validation layer's messages are buffered there (the sink
+	// outlives the device).
 	class Gpu
 	{
 	public:
-		Gpu()
+		explicit Gpu(GpuFrameDebugSink* sink = nullptr)
 		{
+			if (sink)
+				Rhi.GetVulkan()->SetGpuFrameDebugSink(sink);
 			Rhi.SetPipelineCacheFile("");
 			Rhi.EnsureDevice(nullptr);
 			VulkanDevice& vulkan = *Rhi.GetVulkan();
@@ -1266,6 +1272,149 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyBuffer(instanceBuffer);
 		device.DestroyBuffer(staticVertices);
 		device.DestroyBuffer(movingVertices);
+		device.DestroyBuffer(indexBuffer);
+		device.DestroyBuffer(out);
+	}
+
+	// The validation layer's errors a sink buffered.
+	static std::vector<std::string> ValidationErrors(const GpuFrameDebugSink& sink)
+	{
+		std::vector<std::string> errors;
+		for (const std::string& message : sink.Snapshot().ValidationMessages)
+			if (message.rfind("[ERROR]", 0) == 0)
+				errors.push_back(message);
+		return errors;
+	}
+
+	// The graph's acceleration-structure barrier on a real device: a top
+	// level built in one pass and traced in the next through the graph's
+	// declared states, with the barrier between them derived (not the
+	// build's own), and the validation layer reporting nothing - the
+	// states' stage and access masks are legal together.
+	TEST_CASE("rhi gpu: a top level built in one pass and traced in the next through the graph's barrier, clean under validation")
+	{
+		GpuFrameDebugSink sink;
+		Gpu gpu(&sink);
+		VulkanRhiDevice& device = gpu.Rhi;
+		if (!device.SupportsRayQuery())
+		{
+			MESSAGE("the device has no ray queries: nothing to test");
+			return;
+		}
+		if (!device.GetVulkan()->IsValidationEnabled())
+			MESSAGE("no validation layer: the trace is checked, the masks are not");
+
+		const float vertices[] = { -1.0f, -1.0f, 0.0f, 3.0f, -1.0f, 0.0f, -1.0f, 3.0f, 0.0f };
+		const uint32_t indices[] = { 0, 1, 2 };
+		BufferDesc geometryDesc;
+		geometryDesc.HostVisible = true;
+		geometryDesc.Usage = BufferUsage::Vertex | BufferUsage::AccelerationInput;
+		geometryDesc.Size = sizeof vertices;
+		const BufferHandle vertexBuffer = device.CreateBuffer(geometryDesc, "vertices");
+		geometryDesc.Usage = BufferUsage::Index | BufferUsage::AccelerationInput;
+		geometryDesc.Size = sizeof indices;
+		const BufferHandle indexBuffer = device.CreateBuffer(geometryDesc, "indices");
+		device.SetBufferData(vertexBuffer, vertices, sizeof vertices);
+		device.SetBufferData(indexBuffer, indices, sizeof indices);
+		BottomLevelGeometry geometry;
+		geometry.Vertices = vertexBuffer;
+		geometry.VertexStride = 3 * sizeof(float);
+		geometry.VertexCount = 3;
+		geometry.Indices = indexBuffer;
+		geometry.IndexCount = 3;
+		const AccelerationStructureHandle triangle = device.CreateBottomLevel({ &geometry, 1 }, "triangle");
+		const AccelerationStructureHandle topLevel = device.CreateTopLevel(1, "graph scene");
+		REQUIRE(IsValid(triangle));
+		REQUIRE(IsValid(topLevel));
+
+		TopLevelInstance instance{};
+		instance.Transform[0][0] = instance.Transform[1][1] = instance.Transform[2][2] = 1.0f;
+		instance.CustomIndexAndMask = 0u | (0xFFu << 24);
+		instance.BottomLevel = device.GetBottomLevelAddress(triangle);
+		BufferDesc instanceDesc;
+		instanceDesc.HostVisible = true;
+		instanceDesc.Usage = BufferUsage::AccelerationInput;
+		instanceDesc.Size = sizeof instance;
+		const BufferHandle instanceBuffer = device.CreateBuffer(instanceDesc, "instance");
+
+		const ShaderHandle shader = device.CreateShader(std::span<const uint32_t>(kRhiSelftestRayQueryCompSpirv), ShaderStage::Compute, "rhi_selftest_rayquery.comp");
+		const ResourceSlot slots[] = {
+			{ .Kind = ResourceKind::AccelerationStructure, .Name = "topLevel" },
+			{ .Kind = ResourceKind::BufferRW, .Name = "out" },
+		};
+		ComputePipelineDesc desc;
+		desc.ComputeShader = shader;
+		desc.PushConstantSize = 2 * sizeof(uint32_t);
+		desc.Resources = { slots, 0 };
+		const PipelineHandle pipeline = device.CreateComputePipeline(desc, "trace");
+		BufferDesc outDesc;
+		outDesc.Size = 4 * sizeof(uint32_t);
+		outDesc.HostVisible = true;
+		outDesc.Usage = BufferUsage::Storage;
+		const BufferHandle out = device.CreateBuffer(outDesc, "hits");
+		gpu.BeginFrame(1);
+		gpu.BeginFrame(2);
+
+		// Two frames: the first finds the structure never built (imported
+		// Undefined), the second as the first frame left it (carried in
+		// RayQueryRead, rebuilt in place) - the engine's shape.
+		AccelerationState carried = AccelerationState::Undefined;
+		for (uint32_t frame = 3; frame < 5; frame++)
+		{
+			INFO("frame " << frame);
+			const uint32_t sentinel[4] = { 99, 99, 99, 99 };
+			device.SetBufferData(out, sentinel, sizeof sentinel);
+			device.SetBufferData(instanceBuffer, &instance, sizeof instance);
+			gpu.BeginFrame(frame);
+			rg::TransientTexturePool pool;
+			rg::RenderGraph graph(pool);
+			const rg::RGAccelerationStructure scene = graph.ImportAccelerationStructure(topLevel, carried);
+			const rg::RGBuffer result = graph.ImportBuffer(out, BufferState::Undefined);
+			auto& build = graph.AddPass("Build");
+			build.Write(scene, AccelerationState::Build);
+			build.SetExecute([=](CommandList& list, const rg::PassResources& resources) {
+				list.BuildTopLevel(resources.GetAccelerationStructure(scene), instanceBuffer, 0, 1);
+			});
+			auto& trace = graph.AddPass("Trace");
+			trace.Read(scene, AccelerationState::RayQueryRead);
+			trace.Write(result, BufferState::ComputeWrite);
+			trace.SetExecute([=](CommandList& list, const rg::PassResources& resources) {
+				list.BindPipeline(pipeline);
+				const ResourceBinding bindings[] = { ResourceBinding::Of(resources.GetAccelerationStructure(scene)), ResourceBinding::Of(out) };
+				list.SetResources(bindings);
+				list.Dispatch(1, 1, 1);
+			});
+			auto& readback = graph.AddPass("Readback");
+			readback.Write(result, BufferState::HostRead);
+			graph.Compile();
+			// The derived barriers: into the build, then the build to the
+			// ray query.
+			std::vector<std::pair<std::string, std::string>> derived;
+			for (const rg::RenderGraph::CompiledBarrier& barrier : graph.GetCompiledBarriers())
+				if (barrier.IsAcceleration)
+					derived.push_back({ barrier.FromName(), barrier.ToName() });
+			REQUIRE(derived.size() == 2);
+			CHECK(derived[0].first == std::string(AccelerationStateName(carried)));
+			CHECK(derived[1] == std::make_pair(std::string("Build"), std::string("RayQueryRead")));
+			gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+			carried = graph.GetFinalState(scene);
+			CHECK(carried == AccelerationState::RayQueryRead);
+			const uint32_t* hits = static_cast<const uint32_t*>(device.GetBufferMappedData(out));
+			// The rays at x = 0, 10, 10 and 5 (the shader's): the triangle
+			// covers x in [-1, 2) at y = 0, so only the first hits.
+			CHECK(std::vector<uint32_t>(hits, hits + 4) == std::vector<uint32_t>{ 1u, 0u, 0u, 0u });
+		}
+		device.WaitIdle();
+		const std::vector<std::string> errors = ValidationErrors(sink);
+		for (const std::string& error : errors)
+			MESSAGE(error);
+		CHECK(errors.empty());
+		device.DestroyPipeline(pipeline);
+		device.DestroyShader(shader);
+		device.DestroyAccelerationStructure(topLevel);
+		device.DestroyAccelerationStructure(triangle);
+		device.DestroyBuffer(instanceBuffer);
+		device.DestroyBuffer(vertexBuffer);
 		device.DestroyBuffer(indexBuffer);
 		device.DestroyBuffer(out);
 	}
