@@ -43,16 +43,29 @@ namespace hearth::rhi_gpu_tests {
 		uint32_t GetCurrentFrameSlot() const override { return Slot; }
 	};
 
+#if defined(HEARTH_GPU_DEBUG)
+	using ValidationSink = GpuFrameDebugSink;
+#else
+	// Without the developer tools there is no validation to buffer.
+	struct ValidationSink
+	{
+	};
+#endif
+
 	// An offscreen device with one window slot, torn down in order. Given a
 	// sink, the validation layer's messages are buffered there (the sink
 	// outlives the device).
 	class Gpu
 	{
 	public:
-		explicit Gpu(GpuFrameDebugSink* sink = nullptr)
+		explicit Gpu(ValidationSink* sink = nullptr)
 		{
+#if defined(HEARTH_GPU_DEBUG)
 			if (sink)
 				Rhi.GetVulkan()->SetGpuFrameDebugSink(sink);
+#else
+			(void)sink;
+#endif
 			Rhi.SetPipelineCacheFile("");
 			Rhi.EnsureDevice(nullptr);
 			VulkanDevice& vulkan = *Rhi.GetVulkan();
@@ -1277,12 +1290,16 @@ namespace hearth::rhi_gpu_tests {
 	}
 
 	// The validation layer's errors a sink buffered.
-	static std::vector<std::string> ValidationErrors(const GpuFrameDebugSink& sink)
+	static std::vector<std::string> ValidationErrors(const ValidationSink& sink)
 	{
 		std::vector<std::string> errors;
+#if defined(HEARTH_GPU_DEBUG)
 		for (const std::string& message : sink.Snapshot().ValidationMessages)
 			if (message.rfind("[ERROR]", 0) == 0)
 				errors.push_back(message);
+#else
+		(void)sink;
+#endif
 		return errors;
 	}
 
@@ -1293,7 +1310,7 @@ namespace hearth::rhi_gpu_tests {
 	// states' stage and access masks are legal together.
 	TEST_CASE("rhi gpu: a top level built in one pass and traced in the next through the graph's barrier, clean under validation")
 	{
-		GpuFrameDebugSink sink;
+		ValidationSink sink;
 		Gpu gpu(&sink);
 		VulkanRhiDevice& device = gpu.Rhi;
 		if (!device.SupportsRayQuery())
@@ -1302,7 +1319,7 @@ namespace hearth::rhi_gpu_tests {
 			return;
 		}
 		if (!device.GetVulkan()->IsValidationEnabled())
-			MESSAGE("no validation layer: the trace is checked, the masks are not");
+			MESSAGE("no validation: the trace and the barriers are checked, the masks are not");
 
 		const float vertices[] = { -1.0f, -1.0f, 0.0f, 3.0f, -1.0f, 0.0f, -1.0f, 3.0f, 0.0f };
 		const uint32_t indices[] = { 0, 1, 2 };
