@@ -478,8 +478,6 @@ method:hearth::rg::RenderGraph.GetCompiledPassCount
 method:hearth::rg::RenderGraph.GetCompiledPasses
 method:hearth::rg::RenderGraph.RenderGraph
 method:hearth::rg::RenderGraph.~RenderGraph
-method:hearth::rg::RenderGraph::CompiledBarrier.FromName
-method:hearth::rg::RenderGraph::CompiledBarrier.ToName
 method:hearth::rg::RenderGraph::PassBuilder.SetExecute
 method:hearth::rg::TransientTexturePool.GetLastState
 method:hearth::rg::TransientTexturePool.MakeKey
