@@ -351,6 +351,10 @@ namespace hearth::rhi {
 		uint64_t GetCompletedSubmitValue() override { return m_Vulkan.GetCompletedTimelineValue(); }
 		bool SupportsFormat(Format format, TextureUsage usage) const override;
 
+		/// Whether the device enabled pipeline-statistics queries (Device::SupportsPipelineStatistics).
+		bool SupportsPipelineStatistics() const override { return m_Vulkan.IsPipelineStatisticsSupported(); }
+		/// Device::SetPipelineStatistics.
+		void SetPipelineStatistics(bool enabled) override { m_Vulkan.SetPipelineStatistics(enabled); }
 		/// Whether the device enabled ray queries (Device::SupportsRayQuery).
 		bool SupportsRayQuery() const override { return m_Vulkan.IsRayQuerySupported(); }
 		/// Builds a bottom level on the transient commands (Device::CreateBottomLevel).

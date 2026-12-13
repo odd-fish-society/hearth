@@ -37,6 +37,23 @@ namespace hearth::rhi {
 	// populated once the renderer has actually completed a frame; a
 	// snapshot taken before then comes back with Available = false.
 
+	/// What a pass pushed through the pipeline (Device::SetPipelineStatistics): the counters of a Vulkan pipeline-statistics query over the pass.
+	struct GpuPipelineStatistics
+	{
+		/// Primitives the input assembler read (triangles, for a triangle list).
+		uint64_t InputPrimitives = 0;
+		/// Vertex shader invocations (fewer than the vertices read where the post-transform cache hits).
+		uint64_t VertexInvocations = 0;
+		/// Primitives that reached the clipping stage.
+		uint64_t ClippingInvocations = 0;
+		/// Primitives the clipping stage passed on to the rasteriser (after frustum clipping; the specification places back-face and zero-area culling after it, so those still count).
+		uint64_t ClippingPrimitives = 0;
+		/// Fragment shader invocations, helper lanes of partly covered pixel quads included on most hardware.
+		uint64_t FragmentInvocations = 0;
+		/// Compute shader invocations.
+		uint64_t ComputeInvocations = 0;
+	};
+
 	struct GpuPassTiming
 	{
 		std::string Name;
@@ -45,6 +62,11 @@ namespace hearth::rhi {
 		// scope recorded outside any), so the depth-0 scopes add up to the
 		// frame's GPU time without counting a nested scope twice.
 		uint32_t Depth = 0;
+		/// Whether Statistics holds the pass's counters: only outermost scopes (render graph passes) carry them, and only while Device::SetPipelineStatistics has them on.
+		// A pipeline-statistics query of one type cannot nest, hence depth 0 only.
+		bool HasStatistics = false;
+		/// What the pass pushed through the pipeline, when HasStatistics.
+		GpuPipelineStatistics Statistics;
 	};
 
 	// One VMA heap's live budget (the per-heap usage/budget

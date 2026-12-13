@@ -17,6 +17,7 @@
 #include "shaders/rhi_selftest_fill.comp.h"
 
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -317,6 +318,75 @@ namespace hearth::presenter_gpu_tests {
 		rhi.DestroyShader(shader);
 		rhi.DestroyBuffer(buffer);
 	}
+
+#if defined(HEARTH_GPU_DEBUG)
+	TEST_CASE("presenter gpu: a graph pass reports its pipeline statistics while they are on")
+	{
+		Device device;
+		VulkanRhiDevice& rhi = device.Rhi;
+		if (!rhi.SupportsPipelineStatistics())
+		{
+			MESSAGE("this device has no pipeline-statistics queries");
+			return;
+		}
+		GpuFrameDebugSink sink;
+		rhi.GetVulkan()->SetGpuFrameDebugSink(&sink);
+
+		const ShaderHandle shader = rhi.CreateShader(std::span<const uint32_t>(kRhiSelftestFillSpirv), ShaderStage::Compute, "rhi_selftest_fill.comp");
+		ComputePipelineDesc pipelineDesc;
+		pipelineDesc.ComputeShader = shader;
+		pipelineDesc.PushConstantSize = 2 * sizeof(uint32_t);
+		const PipelineHandle pipeline = rhi.CreateComputePipeline(pipelineDesc, "fill");
+		BufferDesc bufferDesc;
+		bufferDesc.Size = kCount * sizeof(uint32_t);
+		bufferDesc.HostVisible = true;
+		bufferDesc.Usage = BufferUsage::Storage;
+		const BufferHandle buffer = rhi.CreateBuffer(bufferDesc, "fill target");
+
+		const auto fillPass = [&]() -> std::optional<GpuPassTiming> {
+			for (const GpuPassTiming& pass : sink.Snapshot().PassTimings)
+				if (pass.Name == "Fill")
+					return pass;
+			return std::nullopt;
+		};
+
+		FillClient client(pipeline, buffer, rhi.GetBindlessIndex(buffer));
+		// A slot's results are read on the submit thread when the slot comes
+		// round again, so after four frames and the stop (which waits for the
+		// last submit) the second frame's are in the sink.
+		const auto run = [&]() {
+			WindowPresenterDesc desc;
+			desc.IsMainWindow = true;
+			WindowPresenter presenter(rhi, desc);
+			FrameClient* clients[] = { &client };
+			presenter.SetClients(clients);
+			for (int frame = 0; frame < 4; frame++)
+				presenter.Present();
+			presenter.Stop();
+			rhi.WaitIdle();
+			return fillPass();
+		};
+
+		const std::optional<GpuPassTiming> off = run();
+		REQUIRE(off.has_value());
+		CHECK_FALSE(off->HasStatistics);
+
+		rhi.SetPipelineStatistics(true);
+		const std::optional<GpuPassTiming> on = run();
+		REQUIRE(on.has_value());
+		CHECK(on->HasStatistics);
+		// 4 groups of 64: exactly the dispatched invocations, and no draw.
+		CHECK(on->Statistics.ComputeInvocations == kCount);
+		CHECK(on->Statistics.InputPrimitives == 0u);
+		CHECK(on->Statistics.FragmentInvocations == 0u);
+
+		rhi.SetPipelineStatistics(false);
+		rhi.GetVulkan()->SetGpuFrameDebugSink(nullptr);
+		rhi.DestroyPipeline(pipeline);
+		rhi.DestroyShader(shader);
+		rhi.DestroyBuffer(buffer);
+	}
+#endif // HEARTH_GPU_DEBUG
 
 	// Clears the target to one colour and checks the target graph's
 	// neutral accessors.

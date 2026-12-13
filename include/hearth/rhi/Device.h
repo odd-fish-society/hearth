@@ -425,6 +425,11 @@ namespace hearth::rhi {
 		virtual SwapchainHandle CreateSwapchain(void* window) = 0;
 		virtual void DestroySwapchain(SwapchainHandle handle) = 0;
 
+		/// Whether the device can count what each graph pass pushes through the pipeline (GpuPassTiming::Statistics). False on WebGPU, and in a build without the GPU debug tools.
+		virtual bool SupportsPipelineStatistics() const { return false; }
+		/// Turns the per-pass pipeline statistics on or off from the next recorded frame. They cost a query per pass, so they are off until asked for. Loop thread.
+		virtual void SetPipelineStatistics(bool enabled) { (void)enabled; }
+
 		/// Whether shaders can trace rays (ray queries against acceleration structures). False on WebGPU, and on a Vulkan device without the acceleration-structure and ray-query extensions; the calls below then make nothing.
 		virtual bool SupportsRayQuery() const { return false; }
 		/// Builds a bottom level from triangle geometries, before any work submitted after the call (on the device's transient commands: loop thread). Its buffers may be destroyed afterwards. Invalid where ray queries are unsupported or the geometry is refused (logged).

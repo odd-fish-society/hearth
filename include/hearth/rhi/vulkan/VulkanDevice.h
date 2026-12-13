@@ -179,6 +179,10 @@ namespace hearth::rhi {
 		// without the feature enabled is VUID-...-polygonMode-01507.
 		bool IsFillModeNonSolidSupported() const { return m_FillModeNonSolidSupported; }
 		bool IsImageCubeArraySupported() const { return m_ImageCubeArraySupported; }
+		/// Whether each graph pass can count what it pushes through the pipeline (the device feature, in a build with the GPU debug tools).
+		bool IsPipelineStatisticsSupported() const { return !m_PipelineStatisticsPools.empty(); }
+		/// Turns the per-pass pipeline-statistics queries on or off from the next recorded pass (Device::SetPipelineStatistics).
+		void SetPipelineStatistics(bool enabled) { m_PipelineStatisticsEnabled.store(enabled, std::memory_order_relaxed); }
 
 		// Thin wrapper over vkSetDebugUtilsObjectNameEXT. Safe to call even when
 		// validation/debug utils aren't active, it just becomes a no-op, so callers
@@ -279,6 +283,7 @@ namespace hearth::rhi {
 		void CreateAllocator();
 		void CreateCommandPools();
 		void CreateTimestampQueryPools();
+		void CreatePipelineStatisticsPools();
 		void CreateTimelineSemaphore();
 
 		bool CheckValidationLayerSupport() const;
@@ -335,6 +340,7 @@ namespace hearth::rhi {
 		bool m_SamplerAnisotropySupported = false;
 		bool m_FillModeNonSolidSupported = false;
 		bool m_ImageCubeArraySupported = false;
+		bool m_PipelineStatisticsQuerySupported = false; // the device feature, enabled when present
 		// The Offscreen mode (the null window) creates the device without
 		// the surface/swapchain extensions and without the
 		// present-capability requirement.
@@ -364,6 +370,7 @@ namespace hearth::rhi {
 			uint32_t EndQuery;
 			uint32_t ProfilerFrameIndex = 0; // the submit-time frame
 			uint32_t Depth = 0;              // the enclosing scopes still open at its end
+			uint32_t StatisticsQuery = ~0u;  // its pipeline-statistics query, if one ran
 		};
 
 		bool m_TimestampsSupported = false;
@@ -422,6 +429,17 @@ namespace hearth::rhi {
 		std::vector<std::vector<uint32_t>> m_ScopeBeginStack;
 		std::vector<std::vector<std::string>> m_ScopeNameStack;
 		std::vector<std::vector<GpuScopeRecord>> m_RecordedScopes;
+
+		// One pipeline-statistics query per depth-0 scope while they are
+		// on: the pools per frame slot (empty without the feature or the
+		// debug tools), their slot counters, and per (frame slot, record
+		// thread) the query of each open scope (kNoTimestampSlot = none).
+		static constexpr uint32_t kMaxStatisticsPerFrame = 256;
+		static constexpr uint32_t kStatisticsCounters = 6;
+		std::vector<VkQueryPool> m_PipelineStatisticsPools;
+		std::unique_ptr<std::atomic<uint32_t>[]> m_NextStatisticsSlot;
+		std::vector<std::vector<uint32_t>> m_ScopeStatisticsStack;
+		std::atomic<bool> m_PipelineStatisticsEnabled{ false };
 	};
 
 }

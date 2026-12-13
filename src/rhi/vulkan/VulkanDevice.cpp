@@ -134,6 +134,7 @@ namespace hearth::rhi {
 		// (created later, it would be handed a null semaphore).
 		CreateTimelineSemaphore();
 		CreateTimestampQueryPools();
+		CreatePipelineStatisticsPools();
 	}
 
 	void VulkanDevice::CreateTimelineSemaphore()
@@ -208,6 +209,9 @@ namespace hearth::rhi {
 			if (pool != VK_NULL_HANDLE)
 				vkDestroyQueryPool(m_Device, pool, nullptr);
 		}
+		for (VkQueryPool pool : m_PipelineStatisticsPools)
+			vkDestroyQueryPool(m_Device, pool, nullptr);
+		m_PipelineStatisticsPools.clear();
 
 		for (VkCommandPool pool : m_CommandPools)
 		{
@@ -626,6 +630,8 @@ namespace hearth::rhi {
 		m_FillModeNonSolidSupported = supportedFeatures.fillModeNonSolid == VK_TRUE;
 		// Cube arrays (one binding for many probes) likewise.
 		m_ImageCubeArraySupported = supportedFeatures.imageCubeArray == VK_TRUE;
+		// Per-pass pipeline statistics (the frame debugger's counters).
+		m_PipelineStatisticsQuerySupported = supportedFeatures.pipelineStatisticsQuery == VK_TRUE;
 
 		// Ray queries (acceleration structures traced from any shader stage),
 		// where the device has the three extensions and their features:
@@ -684,6 +690,7 @@ namespace hearth::rhi {
 		features2.features.samplerAnisotropy = m_SamplerAnisotropySupported ? VK_TRUE : VK_FALSE;
 		features2.features.fillModeNonSolid = m_FillModeNonSolidSupported ? VK_TRUE : VK_FALSE;
 		features2.features.imageCubeArray = m_ImageCubeArraySupported ? VK_TRUE : VK_FALSE;
+		features2.features.pipelineStatisticsQuery = m_PipelineStatisticsQuerySupported ? VK_TRUE : VK_FALSE;
 
 		// The Offscreen mode omits the swapchain extension (no
 		// surface).
@@ -814,6 +821,43 @@ namespace hearth::rhi {
 			vkCmdResetQueryPool(cmd, m_TimestampPools[i], 0, kMaxTimestampsPerFrame);
 			EndSingleTimeCommands(cmd);
 		}
+	}
+
+	void VulkanDevice::CreatePipelineStatisticsPools()
+	{
+		m_NextStatisticsSlot = std::make_unique<std::atomic<uint32_t>[]>(TotalFrameSlots);
+		for (uint32_t i = 0; i < TotalFrameSlots; i++)
+			m_NextStatisticsSlot[i].store(0, std::memory_order_relaxed);
+		m_ScopeStatisticsStack.resize((size_t)TotalFrameSlots * m_RecordThreadCount);
+#if defined(HEARTH_GPU_DEBUG)
+		// The queries ride on the timed scopes, so they need the timestamps too.
+		if (!m_PipelineStatisticsQuerySupported || !m_TimestampsSupported)
+			return;
+
+		VkQueryPoolCreateInfo poolCreateInfo{};
+		poolCreateInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+		poolCreateInfo.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
+		poolCreateInfo.queryCount = kMaxStatisticsPerFrame;
+		// The order GpuPipelineStatistics reads them in: results come back in
+		// bit order.
+		poolCreateInfo.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT
+			| VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT
+			| VK_QUERY_PIPELINE_STATISTIC_CLIPPING_INVOCATIONS_BIT
+			| VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT
+			| VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT
+			| VK_QUERY_PIPELINE_STATISTIC_COMPUTE_SHADER_INVOCATIONS_BIT;
+		static_assert(kStatisticsCounters == 6, "one result per statistic bit above");
+
+		m_PipelineStatisticsPools.resize(TotalFrameSlots, VK_NULL_HANDLE);
+		VkCommandBuffer cmd = BeginSingleTimeCommands();
+		for (uint32_t i = 0; i < TotalFrameSlots; i++)
+		{
+			VK_CHECK(vkCreateQueryPool(m_Device, &poolCreateInfo, nullptr, &m_PipelineStatisticsPools[i]));
+			SetObjectName(VK_OBJECT_TYPE_QUERY_POOL, (uint64_t)m_PipelineStatisticsPools[i], "GPU Frame Debugger Statistics Pool " + std::to_string(i));
+			vkCmdResetQueryPool(cmd, m_PipelineStatisticsPools[i], 0, kMaxStatisticsPerFrame);
+		}
+		EndSingleTimeCommands(cmd);
+#endif // HEARTH_GPU_DEBUG
 	}
 
 	uint32_t VulkanDevice::AllocateWindowSlot(VulkanWindowContext* owner)
@@ -1164,6 +1208,22 @@ namespace hearth::rhi {
 			// The begin/end pairing is always recorded by one worker, so the
 			// scope stacks are per (frame, record thread).
 			size_t threadKey = (size_t)frameSlot * m_RecordThreadCount + RecordThreadIndex();
+
+			// A pipeline-statistics query over each outermost timed scope
+			// (a graph pass): queries of one type cannot nest in a command
+			// buffer. Its begin sits outside the pass's rendering scope, as
+			// its end does.
+			uint32_t statisticsSlot = kNoTimestampSlot;
+			if (slot != kNoTimestampSlot && m_ScopeBeginStack[threadKey].empty() && !m_PipelineStatisticsPools.empty()
+				&& m_PipelineStatisticsEnabled.load(std::memory_order_relaxed))
+			{
+				statisticsSlot = m_NextStatisticsSlot[frameSlot].fetch_add(1, std::memory_order_relaxed);
+				if (statisticsSlot < kMaxStatisticsPerFrame)
+					vkCmdBeginQuery(commandBuffer, m_PipelineStatisticsPools[frameSlot], statisticsSlot, 0);
+				else
+					statisticsSlot = kNoTimestampSlot;
+			}
+			m_ScopeStatisticsStack[threadKey].push_back(statisticsSlot);
 			m_ScopeBeginStack[threadKey].push_back(slot);
 			m_ScopeNameStack[threadKey].push_back(name);
 		}
@@ -1189,6 +1249,10 @@ namespace hearth::rhi {
 				m_ScopeBeginStack[threadKey].pop_back();
 				std::string scopeName = m_ScopeNameStack[threadKey].back();
 				m_ScopeNameStack[threadKey].pop_back();
+				const uint32_t statisticsSlot = m_ScopeStatisticsStack[threadKey].back();
+				m_ScopeStatisticsStack[threadKey].pop_back();
+				if (statisticsSlot != kNoTimestampSlot)
+					vkCmdEndQuery(commandBuffer, m_PipelineStatisticsPools[frameSlot], statisticsSlot);
 
 				// An untimed begin stays untimed; an end that finds no
 				// slot drops the scope's timing (never a write past the pool).
@@ -1212,7 +1276,7 @@ namespace hearth::rhi {
 #else
 					uint32_t profilerFrame = 0;
 #endif // HEARTH_GPU_DEBUG
-					m_RecordedScopes[threadKey].push_back({ scopeName, beginSlot, endSlot, profilerFrame, (uint32_t)m_ScopeBeginStack[threadKey].size() });
+					m_RecordedScopes[threadKey].push_back({ scopeName, beginSlot, endSlot, profilerFrame, (uint32_t)m_ScopeBeginStack[threadKey].size(), statisticsSlot });
 				}
 			}
 		}
@@ -1252,6 +1316,16 @@ namespace hearth::rhi {
 			VkResult result = vkGetQueryPoolResults(m_Device, m_TimestampPools[frameIndex], 0, queryCount,
 				timestamps.size() * sizeof(uint64_t), timestamps.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
 
+#if defined(HEARTH_GPU_DEBUG)
+			// The statistics of the same frame: complete for the same reason.
+			const uint32_t statisticsCount = m_PipelineStatisticsPools.empty() ? 0u
+				: std::min(m_NextStatisticsSlot[frameIndex].load(std::memory_order_relaxed), kMaxStatisticsPerFrame);
+			std::vector<uint64_t> statistics((size_t)statisticsCount * kStatisticsCounters);
+			const bool statisticsRead = statisticsCount > 0
+				&& vkGetQueryPoolResults(m_Device, m_PipelineStatisticsPools[frameIndex], 0, statisticsCount,
+					statistics.size() * sizeof(uint64_t), statistics.data(), kStatisticsCounters * sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+#endif // HEARTH_GPU_DEBUG
+
 			if (result == VK_SUCCESS)
 			{
 #if defined(HEARTH_GPU_DEBUG)
@@ -1273,7 +1347,16 @@ namespace hearth::rhi {
 					{
 						uint64_t deltaTicks = timestamps[scope.EndQuery] - timestamps[scope.BeginQuery];
 						float ms = (float)((double)deltaTicks * m_TimestampPeriodNs / 1000000.0);
-						debugInfo.PassTimings.push_back({ scope.Name, ms, scope.Depth });
+						GpuPassTiming& timing = debugInfo.PassTimings.emplace_back();
+						timing.Name = scope.Name;
+						timing.GpuTimeMs = ms;
+						timing.Depth = scope.Depth;
+						if (statisticsRead && scope.StatisticsQuery < statisticsCount)
+						{
+							const uint64_t* counters = &statistics[(size_t)scope.StatisticsQuery * kStatisticsCounters];
+							timing.HasStatistics = true;
+							timing.Statistics = { counters[0], counters[1], counters[2], counters[3], counters[4], counters[5] };
+						}
 
 #if defined(HEARTH_GPU_DEBUG)
 						if (m_GpuTimingSink && m_GpuClockValid)
@@ -1328,12 +1411,14 @@ namespace hearth::rhi {
 #endif // HEARTH_GPU_DEBUG
 
 		m_NextQuerySlot[frameIndex].store(0, std::memory_order_relaxed);
+		m_NextStatisticsSlot[frameIndex].store(0, std::memory_order_relaxed);
 		for (uint32_t thread = 0; thread < m_RecordThreadCount; thread++)
 		{
 			size_t threadKey = (size_t)frameIndex * m_RecordThreadCount + thread;
 			m_RecordedScopes[threadKey].clear();
 			m_ScopeBeginStack[threadKey].clear();
 			m_ScopeNameStack[threadKey].clear();
+			m_ScopeStatisticsStack[threadKey].clear();
 		}
 	}
 
@@ -1365,6 +1450,8 @@ namespace hearth::rhi {
 			return;
 
 		vkCmdResetQueryPool(commandBuffer, m_TimestampPools[frameIndex], 0, kMaxTimestampsPerFrame);
+		if (!m_PipelineStatisticsPools.empty())
+			vkCmdResetQueryPool(commandBuffer, m_PipelineStatisticsPools[frameIndex], 0, kMaxStatisticsPerFrame);
 	}
 
 }
