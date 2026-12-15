@@ -25,8 +25,18 @@
 //
 // A buffer slot's uint is the buffer's slot in the storage-buffer array
 // (binding 1). A set slot pushes 0: the shader reads each entry's index
-// from wherever the caller put it (Device::ResourceSetEntry).
+// from wherever the caller put it (Device::ResourceSetEntry). A storage
+// texture slot's uint is the texture's entry in the storage-image array
+// (binding 3, declared once per format and dimension the shader writes,
+// with the format qualifier: WebGPU's translation needs it):
+//
+//     layout(set = 0, binding = 3, rgba16f) uniform writeonly image3D u_Volumes[];
+//     imageStore(u_Volumes[index], cell, value);
+//
+// A WebGPU storage texture slot is one binding (a write-only storage
+// texture of the slot's format and dimension).
 
+#include "hearth/rhi/Format.h"
 #include "hearth/rhi/Types.h"
 
 #include <cstdint>
@@ -80,14 +90,18 @@ namespace hearth::rhi {
 		TextureSet,
 		/// A top level traced by ray queries (where Device::SupportsRayQuery).
 		AccelerationStructure,
+		/// A 2D or 3D texture a compute shader writes, write-only, at its first level: made with TextureUsage::Storage in the slot's StorageFormat, bound in TextureState::StorageWrite. WebGPU writes rgba16float, r32float, rgba32float and rgba8unorm this way (read-write storage is r32 formats only there).
+		StorageTexture,
 	};
 
 	struct ResourceSlot
 	{
 		ResourceKind Kind = ResourceKind::Texture;
-		TextureDimension Dimension = TextureDimension::Texture2D; // the texture kinds and TextureSet
+		TextureDimension Dimension = TextureDimension::Texture2D; // the texture kinds, TextureSet and StorageTexture (2D or 3D)
 		uint32_t Capacity = 0;                                    // TextureSet only
 		const char* Name = nullptr;                               // for the logs
+		/// The texel format a StorageTexture slot writes (the shader's format qualifier); its texture must be made in it.
+		Format StorageFormat = Format::Undefined;
 	};
 
 	struct ResourceLayout
@@ -215,6 +229,8 @@ namespace hearth::rhi {
 		uint32_t SampledTexturesPerStage = 0;
 		uint32_t SamplersPerStage = 0;
 		uint32_t StorageBuffersPerStage = 0;
+		/// How many StorageTexture slots one stage may declare (WebGPU's default is 4).
+		uint32_t StorageTexturesPerStage = 0;
 		uint32_t PushConstantBytes = 0;
 		// What a texture-to-buffer copy's row pitch must be a multiple of
 		// (WebGPU 256 bytes; on Vulkan any pitch that is a whole number of

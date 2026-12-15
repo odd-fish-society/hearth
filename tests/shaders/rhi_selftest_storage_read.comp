@@ -1,0 +1,42 @@
+#version 450
+#extension GL_EXT_nonuniform_qualifier : require
+
+// The RHI self-test's storage texture check, its read: each cell of the two
+// volumes the write stored, fetched through volume slots, then one filtered
+// sample of the rgba16f volume between two cells.
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform PushConstants
+{
+	uint u_Size;
+	uint u_Pad[3];
+	uint r_Volume; // Texture, Texture3D
+	uint r_Scalar; // TextureUnfilterable, Texture3D
+	uint r_Out;    // BufferRW
+} pc;
+
+layout(set = 0, binding = 0) uniform sampler3D u_Volumes[];
+layout(set = 0, binding = 1) buffer OutBlock
+{
+	vec4 values[];
+} u_Out[];
+
+void main()
+{
+	const uint i = gl_GlobalInvocationID.x;
+	const uint size = pc.u_Size;
+	const uint cells = size * size * size;
+	if (i < cells)
+	{
+		const ivec3 cell = ivec3(i % size, (i / size) % size, i / (size * size));
+		const vec3 volume = texelFetch(u_Volumes[pc.r_Volume], cell, 0).rgb;
+		const float scalar = texelFetch(u_Volumes[pc.r_Scalar], cell, 0).r;
+		u_Out[pc.r_Out].values[i] = vec4(volume, scalar);
+	}
+	else if (i == cells)
+	{
+		// Halfway between the centres of cells (1, 2, 3) and (2, 2, 3).
+		u_Out[pc.r_Out].values[i] = textureLod(u_Volumes[pc.r_Volume], vec3(2.0, 2.5, 3.5) / float(size), 0.0);
+	}
+}

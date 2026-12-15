@@ -28,6 +28,10 @@ namespace hearth::rhi {
 		// stage, so the source scope is that stage (the colour-attachment
 		// output), not TOP_OF_PIPE. The swapchain's graph import state.
 		SwapchainAcquired,
+		// A compute shader's image stores through a StorageTexture slot
+		// (Vulkan: the GENERAL layout). Two writing passes in a row still
+		// get a barrier between them.
+		StorageWrite,
 	};
 
 	/// The encoding a window's swapchain presents in: standard dynamic range, or extended linear sRGB (scRGB: half floats, 1.0 the sRGB white of 80 nits, beyond 1 brighter, below 0 wider colour) for a high-dynamic-range display.
@@ -155,6 +159,7 @@ namespace hearth::rhi {
 		case TextureState::TransferDst:  return "TransferDst";
 		case TextureState::Present:      return "Present";
 		case TextureState::SwapchainAcquired: return "SwapchainAcquired";
+		case TextureState::StorageWrite: return "StorageWrite";
 		}
 		return "Unknown";
 	}

@@ -1,0 +1,29 @@
+#version 450
+#extension GL_EXT_nonuniform_qualifier : require
+
+// The RHI self-test's storage texture check, its write: every cell of two
+// volumes, an rgba16f one (the cell's coordinates) and an r32f one (the
+// cell's index plus a quarter), stored through StorageTexture slots.
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(push_constant) uniform PushConstants
+{
+	uint u_Size;
+	uint u_Pad[3];
+	uint r_Volume; // StorageTexture, Texture3D, R16G16B16A16_SFLOAT
+	uint r_Scalar; // StorageTexture, Texture3D, R32_SFLOAT
+} pc;
+
+// One aliased array per format the shader stores.
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image3D u_Volumes[];
+layout(set = 0, binding = 3, r32f) uniform writeonly image3D u_Scalars[];
+
+void main()
+{
+	const uvec3 cell = gl_GlobalInvocationID;
+	if (any(greaterThanEqual(cell, uvec3(pc.u_Size))))
+		return;
+	imageStore(u_Volumes[pc.r_Volume], ivec3(cell), vec4(vec3(cell), 1.0));
+	imageStore(u_Scalars[pc.r_Scalar], ivec3(cell), vec4(float(cell.x + (cell.y + cell.z * pc.u_Size) * pc.u_Size) + 0.25, 0.0, 0.0, 0.0));
+}

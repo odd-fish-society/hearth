@@ -135,6 +135,10 @@ namespace hearth::rhi {
 		// for linear textures - one entry).
 		uint32_t GetBindlessIndexSrgb() const { return m_BindlessIndexSrgb; }
 		bool IsSrgb() const { return m_Srgb; }
+		/// A 2D or 3D image made with TextureUsage::Storage: its first level's slot in the storage-image binding (~0u for any other image).
+		uint32_t GetStorageIndex() const { return m_StorageIndex; }
+		/// The view the storage-image entry names (its first level; null for an image not made for storage).
+		VkImageView GetStorageView() const { return m_StorageView; }
 
 	private:
 		// mipCount of 0 means "compute the full chain from width/height"
@@ -166,6 +170,7 @@ namespace hearth::rhi {
 		uint32_t m_ViewCount = 0;
 		uint32_t m_BindlessIndex = 0;
 		uint32_t m_BindlessIndexSrgb = 0;
+		uint32_t m_StorageIndex = ~0u;
 		bool m_Srgb = false;
 		bool m_DestructionQueued = false;
 
@@ -173,6 +178,7 @@ namespace hearth::rhi {
 		VmaAllocation m_Allocation = VK_NULL_HANDLE;
 		VkImageView m_ImageView = VK_NULL_HANDLE;
 		VkImageView m_ImageViewSrgb = VK_NULL_HANDLE;
+		VkImageView m_StorageView = VK_NULL_HANDLE;
 		VkSampler m_Sampler = VK_NULL_HANDLE;
 
 		VkFormat m_Format = VK_FORMAT_R8G8B8A8_UNORM;

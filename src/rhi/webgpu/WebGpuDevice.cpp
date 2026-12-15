@@ -494,6 +494,8 @@ namespace hearth::rhi::webgpu {
 				wgpuSamplerRelease(entry.DefaultSampler);
 			if (entry.View)
 				wgpuTextureViewRelease(entry.View);
+			if (entry.StorageView)
+				wgpuTextureViewRelease(entry.StorageView);
 			if (entry.Owned && entry.Texture)
 			{
 				wgpuTextureDestroy(entry.Texture);
@@ -813,6 +815,14 @@ namespace hearth::rhi::webgpu {
 		viewDesc.dimension = ToWgpuViewDimension(entry.Dimension);
 		viewDesc.arrayLayerCount = layers;
 		entry.View = wgpuTextureCreateView(entry.Texture, &viewDesc);
+		if (HasUsage(desc.Usage, TextureUsage::Storage)
+			&& (entry.Dimension == TextureDimension::Texture2D || entry.Dimension == TextureDimension::Texture3D))
+		{
+			WGPUTextureViewDescriptor storageDesc = viewDesc;
+			storageDesc.mipLevelCount = 1;
+			storageDesc.arrayLayerCount = 1;
+			entry.StorageView = wgpuTextureCreateView(entry.Texture, &storageDesc);
+		}
 		entry.Layers = layers;
 		entry.Width = desc.Width;
 		entry.Height = desc.Height;
@@ -1221,6 +1231,7 @@ namespace hearth::rhi::webgpu {
 		limits.SampledTexturesPerStage = m_Limits.maxSampledTexturesPerShaderStage;
 		limits.SamplersPerStage = m_Limits.maxSamplersPerShaderStage;
 		limits.StorageBuffersPerStage = m_Limits.maxStorageBuffersPerShaderStage;
+		limits.StorageTexturesPerStage = m_Limits.maxStorageTexturesPerShaderStage;
 		limits.PushConstantBytes = WebGpuCommandList::kMaxPushConstantBytes;
 		limits.CopyRowPitchAlignment = 256;
 		limits.LineFill = true;
@@ -1433,7 +1444,7 @@ namespace hearth::rhi::webgpu {
 		std::string key(1, Compute ? 'c' : 'g');
 		for (const ResourceSlot& slot : Slots)
 		{
-			const uint32_t fields[3] = { (uint32_t)slot.Kind, (uint32_t)slot.Dimension, slot.Capacity };
+			const uint32_t fields[4] = { (uint32_t)slot.Kind, (uint32_t)slot.Dimension, slot.Capacity, (uint32_t)slot.StorageFormat };
 			key.append(reinterpret_cast<const char*>(fields), sizeof(fields));
 		}
 		return key;
@@ -1457,6 +1468,7 @@ namespace hearth::rhi::webgpu {
 			case ResourceKind::BufferRW: return "BufferRW";
 			case ResourceKind::TextureSet: return "TextureSet";
 			case ResourceKind::AccelerationStructure: return "AccelerationStructure";
+			case ResourceKind::StorageTexture: return "StorageTexture";
 			}
 			return "?";
 		}
@@ -1484,6 +1496,18 @@ namespace hearth::rhi::webgpu {
 				buffer.visibility = slot.Kind == ResourceKind::BufferRW && !layout.Compute ? WGPUShaderStage_Fragment : shared;
 				buffer.buffer.type = slot.Kind == ResourceKind::BufferRW ? WGPUBufferBindingType_Storage : WGPUBufferBindingType_ReadOnlyStorage;
 				entries.push_back(buffer);
+				continue;
+			}
+			if (slot.Kind == ResourceKind::StorageTexture)
+			{
+				WGPUBindGroupLayoutEntry storage = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+				storage.binding = (uint32_t)entries.size();
+				// A vertex stage cannot write storage.
+				storage.visibility = layout.Compute ? WGPUShaderStage_Compute : WGPUShaderStage_Fragment;
+				storage.storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+				storage.storageTexture.format = ToWgpu(slot.StorageFormat);
+				storage.storageTexture.viewDimension = ToWgpuViewDimension(slot.Dimension);
+				entries.push_back(storage);
 				continue;
 			}
 			const uint32_t pairs = slot.Kind == ResourceKind::TextureSet ? slot.Capacity : 1u;
@@ -1620,6 +1644,25 @@ namespace hearth::rhi::webgpu {
 				groupEntries.push_back(entry);
 				continue;
 			}
+			if (slot.Kind == ResourceKind::StorageTexture)
+			{
+				const TextureEntry* texture = m_Textures.Get(binding.Texture);
+				if (!texture || !texture->View)
+					return fail(i, "the texture is not live");
+				if (!texture->StorageView)
+					return fail(i, "the texture was made without TextureUsage::Storage (or is neither 2D nor 3D)");
+				if (texture->Dimension != slot.Dimension)
+					return fail(i, std::string("a ") + DimensionName(texture->Dimension) + " texture on a " + DimensionName(slot.Dimension) + " storage slot");
+				if (texture->PixelFormat != slot.StorageFormat)
+					return fail(i, "a texture of format " + std::to_string((uint32_t)texture->PixelFormat) + " on a storage slot of format "
+						+ std::to_string((uint32_t)slot.StorageFormat));
+				key.push_back(texture->StorageView);
+				WGPUBindGroupEntry entry = WGPU_BIND_GROUP_ENTRY_INIT;
+				entry.binding = (uint32_t)groupEntries.size();
+				entry.textureView = texture->StorageView;
+				groupEntries.push_back(entry);
+				continue;
+			}
 			if (slot.Kind == ResourceKind::TextureSet)
 			{
 				if (binding.EntryCount == 0)
@@ -1673,7 +1716,7 @@ namespace hearth::rhi::webgpu {
 	bool WebGpuDevice::MakeGroupLayout(const ResourceLayout& resources, bool compute, const char* debugName, GroupLayout& layout) const
 	{
 		layout.Compute = compute;
-		uint32_t textures = 0, buffers = 0;
+		uint32_t textures = 0, buffers = 0, storageTextures = 0;
 		for (const ResourceSlot& slot : resources.Slots)
 		{
 			ResourceSlot copy = slot;
@@ -1682,8 +1725,18 @@ namespace hearth::rhi::webgpu {
 			layout.Names.emplace_back(slot.Name ? slot.Name : "");
 			if (IsBufferKind(slot.Kind))
 				++buffers;
+			else if (slot.Kind == ResourceKind::StorageTexture)
+				++storageTextures;
 			else
 				textures += slot.Kind == ResourceKind::TextureSet ? slot.Capacity : 1u;
+			if (slot.Kind == ResourceKind::StorageTexture
+				&& (ToWgpu(slot.StorageFormat) == WGPUTextureFormat_Undefined || !SupportsFormat(slot.StorageFormat, TextureUsage::Storage)
+					|| (slot.Dimension != TextureDimension::Texture2D && slot.Dimension != TextureDimension::Texture3D)))
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "pipeline '{}' refused: storage slot '{}' writes format {} as a {} texture (2D or 3D, a storage format)",
+					debugName ? debugName : "", layout.Names.back(), (uint32_t)slot.StorageFormat, DimensionName(slot.Dimension));
+				return false;
+			}
 			if (slot.Kind == ResourceKind::TextureSet && slot.Capacity == 0)
 			{
 				HEARTH_LOG_ERROR(LogWebGpu, "pipeline '{}' refused: set slot '{}' has no capacity", debugName ? debugName : "", layout.Names.back());
@@ -1696,6 +1749,12 @@ namespace hearth::rhi::webgpu {
 					layout.Names.back());
 				return false;
 			}
+		}
+		if (storageTextures > m_Limits.maxStorageTexturesPerShaderStage)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "pipeline '{}' refused: {} storage textures (the adapter's per-stage limit: {})", debugName ? debugName : "",
+				storageTextures, m_Limits.maxStorageTexturesPerShaderStage);
+			return false;
 		}
 		if (textures > m_Limits.maxSampledTexturesPerShaderStage || textures > m_Limits.maxSamplersPerShaderStage
 			|| buffers > m_Limits.maxStorageBuffersPerShaderStage)
@@ -2958,6 +3017,11 @@ struct Out {
 				ForgetResourceGroups(entry->View);
 				if (entry->View)
 					wgpuTextureViewRelease(entry->View);
+				if (entry->StorageView)
+				{
+					ForgetResourceGroups(entry->StorageView);
+					wgpuTextureViewRelease(entry->StorageView);
+				}
 				if (entry->Owned && entry->Texture)
 				{
 					wgpuTextureDestroy(entry->Texture);

@@ -215,6 +215,10 @@ namespace hearth::rhi {
 		static constexpr uint32_t kBindingAccelerationStructures = 2;
 		/// How many top levels can live at once (binding 2's size).
 		static constexpr uint32_t kBindlessAccelerationStructures = 64;
+		/// The storage images compute shaders write: one entry per texture made with TextureUsage::Storage (a view of its first level, in GENERAL), an index space of its own.
+		static constexpr uint32_t kBindingStorageImages = 3;
+		/// How many storage textures can live at once (binding 3's size).
+		static constexpr uint32_t kBindlessStorageImages = 1024;
 
 		VkDescriptorSet GetGlobalDescriptorSet(uint32_t slot) const { return m_GlobalSets[slot]; }
 		VkDescriptorSetLayout GetGlobalSetLayout() const { return m_GlobalSetLayout; }
@@ -247,6 +251,15 @@ namespace hearth::rhi {
 		void DeactivateWindowSlots(uint32_t base);
 		void QueueTextureForDestruction(VkImage image, VmaAllocation allocation,
 			VkImageView imageView, uint32_t bindlessIndex);
+		/// A fresh entry in the storage-image binding, for a storage texture at its creation.
+		///
+		/// The entry is written, tombstoned and recycled through the
+		/// descriptor log and the retire queue like a texture's sampled entry.
+		uint32_t AllocateBindlessStorageImageIndex();
+		/// Writes a storage-image entry: the view of one level, in GENERAL.
+		void WriteStorageImageDescriptor(uint32_t index, VkImageView imageView);
+		/// Retires a storage texture's view and its entry (the entry recycles once every slot's set dropped it).
+		void QueueStorageImageForDestruction(VkImageView imageView, uint32_t storageIndex);
 		// The submit thread's record-start reset notification - the slot's
 		// command buffers (the last reference to the frame's resources)
 		// are freed here, so the retire entries tagged for this reset can
@@ -492,6 +505,8 @@ namespace hearth::rhi {
 		// reason in `error` when the binding does not suit the slot.
 		bool ResolveResource(const ResourceSlot& slot, const ResourceBinding& binding, uint32_t& value, std::string& error);
 		bool ResolveTexture(const ResourceSlot& slot, const ResourceBinding& binding, uint32_t& value, std::string& error);
+		/// A StorageTexture slot's uint (the texture's storage-image entry), or false with the reason when the texture is not for storage, or of another format or dimension.
+		bool ResolveStorageTexture(const ResourceSlot& slot, const ResourceBinding& binding, uint32_t& value, std::string& error);
 
 	private:
 		// `slot` (DestroyBuffer's) is the RHI handle whose table slot
@@ -519,6 +534,10 @@ namespace hearth::rhi {
 		// feature, which is not enabled).
 		void CreateNullBuffer();
 		void DestroyNullBuffer();
+		// The tombstone target for a freed storage-image slot (a real 1x1x1
+		// storage image in GENERAL).
+		void CreateNullStorageImage();
+		void DestroyNullStorageImage();
 
 		// The descriptor write log. All writes - creation, rewrite,
 		// tombstone - append here; nothing writes a set directly. A slot's
@@ -527,13 +546,15 @@ namespace hearth::rhi {
 		struct DescriptorWriteLogEntry
 		{
 			// A Texture or Tombstone entry writes binding 0 at its index, a
-			// Buffer entry binding 1.
-			enum class Kind : uint8_t { Texture, Buffer, Tombstone };
+			// Buffer entry binding 1, a StorageImage entry binding 3 (a
+			// freed buffer or storage image is rewritten with the null one,
+			// under its own kind).
+			enum class Kind : uint8_t { Texture, Buffer, Tombstone, StorageImage };
 
 			Kind           Kind_ = Kind::Texture;
 			uint64_t       Seq = 0;
 			uint32_t       Index = 0; // array element in the bindless binding
-			uint32_t       Binding = 0; // the bindless binding (0 = textures, 1 = buffers)
+			uint32_t       Binding = 0; // the bindless binding (0 = textures, 1 = buffers, 3 = storage images)
 			VkImageView    ImageView = VK_NULL_HANDLE;
 			VkSampler      Sampler = VK_NULL_HANDLE;
 			VkImageLayout  ImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -553,7 +574,7 @@ namespace hearth::rhi {
 
 		struct RetireEntry
 		{
-			enum class Kind : uint8_t { Texture, Buffer, Pipeline, Shader, AccelerationStructure };
+			enum class Kind : uint8_t { Texture, Buffer, Pipeline, Shader, AccelerationStructure, StorageImage };
 
 			Kind        Kind_ = Kind::Texture;
 			// The frame-boundary tags - one per window live at the retire:
@@ -827,6 +848,10 @@ namespace hearth::rhi {
 		// The buffer-side null descriptor (16 bytes).
 		VkBuffer m_NullBuffer = VK_NULL_HANDLE;
 		VmaAllocation m_NullBufferAllocation = VK_NULL_HANDLE;
+		// The storage-image-side null descriptor.
+		VkImage m_NullStorageImage = VK_NULL_HANDLE;
+		VmaAllocation m_NullStorageAllocation = VK_NULL_HANDLE;
+		VkImageView m_NullStorageView = VK_NULL_HANDLE;
 
 		VkDescriptorSetLayout m_GlobalSetLayout = VK_NULL_HANDLE;
 		VkDescriptorPool m_GlobalSetPool = VK_NULL_HANDLE;
@@ -860,6 +885,7 @@ namespace hearth::rhi {
 		// tail. Guarded by m_DescriptorLogMutex.
 		std::vector<DescriptorWriteLogEntry> m_CurrentTextureDescriptors;
 		std::vector<DescriptorWriteLogEntry> m_CurrentBufferDescriptors;
+		std::vector<DescriptorWriteLogEntry> m_CurrentStorageImageDescriptors;
 		// The combined entries made for a texture bound with a sampler other
 		// than its own, by (texture index << 32 | sampler slot), and each
 		// texture index's pairs (rewritten with it, retired with it).
@@ -908,6 +934,12 @@ namespace hearth::rhi {
 		uint32_t m_NextBindlessBufferIndex = 0;
 		uint32_t AllocateBindlessBufferIndex();
 		void WriteBufferDescriptor(uint32_t index, VkBuffer buffer);
+		// The storage-image binding's own free/reuse lists.
+		std::vector<std::pair<uint32_t, uint64_t>> m_PendingStorageImageIndexReuse;
+		std::vector<uint32_t> m_FreeBindlessStorageImageIndices;
+		uint32_t m_NextBindlessStorageImageIndex = 0;
+		// The current-descriptor table of a binding (m_DescriptorLogMutex held).
+		std::vector<DescriptorWriteLogEntry>& CurrentDescriptors(uint32_t binding);
 
 		// The sampler cache (AcquireSampler): the create info each sampler
 		// was made from, in slot order. Guarded by m_SamplerMutex.

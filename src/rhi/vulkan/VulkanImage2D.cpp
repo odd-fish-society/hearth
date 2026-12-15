@@ -158,6 +158,19 @@ namespace hearth::rhi {
 		m_Sampler = m_RhiDevice->AcquireSampler(samplerCreateInfo, "Image Sampler");
 		AcquireBindlessSlot();
 
+		// A storage texture's shaders store to its first level, through a
+		// view of that level alone (a storage view has one level).
+		if (HasUsage(usage, TextureUsage::Storage)
+			&& (m_ViewDimension == TextureDimension::Texture2D || m_ViewDimension == TextureDimension::Texture3D))
+		{
+			VkImageViewCreateInfo storageViewInfo = viewCreateInfo;
+			storageViewInfo.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+			VK_CHECK(vkCreateImageView(device.GetDevice(), &storageViewInfo, nullptr, &m_StorageView));
+			device.SetObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)m_StorageView, "Storage Image View");
+			m_StorageIndex = m_RhiDevice->AllocateBindlessStorageImageIndex();
+			m_RhiDevice->WriteStorageImageDescriptor(m_StorageIndex, m_StorageView);
+		}
+
 		// Created in the sampled layout, so the bindless entry's promise
 		// holds from the start and every later write starts from it.
 		VkCommandBuffer cmd = device.BeginSingleTimeCommands();
@@ -343,6 +356,8 @@ namespace hearth::rhi {
 		// sampling this texture through its bindless slot, so the Vk objects
 		// and the slot's recycle both wait for the retire queue to observe
 		// the graphics timeline pass the next submit.
+		if (m_StorageView != VK_NULL_HANDLE)
+			m_RhiDevice->QueueStorageImageForDestruction(m_StorageView, m_StorageIndex);
 		if (m_Image != VK_NULL_HANDLE)
 			m_RhiDevice->QueueTextureForDestruction(m_Image, m_Allocation, m_ImageView, m_BindlessIndex);
 		// The sRGB view's own entry retires too (a second entry carrying

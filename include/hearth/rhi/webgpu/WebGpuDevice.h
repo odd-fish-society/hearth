@@ -359,6 +359,9 @@ namespace hearth::rhi::webgpu {
 		{
 			WGPUTexture Texture = nullptr;
 			WGPUTextureView View = nullptr;
+			// A storage texture's first level, the view a StorageTexture
+			// slot binds (a storage binding sees one level).
+			WGPUTextureView StorageView = nullptr;
 			uint32_t Width = 0, Height = 0, MipLevels = 1;
 			uint32_t Layers = 1;
 			// A 3D texture's slices at its first level (1 for any other).

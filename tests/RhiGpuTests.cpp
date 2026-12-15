@@ -18,6 +18,8 @@
 #include "shaders/rhi_selftest_resources.comp.h"
 #include "shaders/rhi_selftest_resources.frag.h"
 #include "shaders/rhi_selftest_rayquery.comp.h"
+#include "shaders/rhi_selftest_storage_read.comp.h"
+#include "shaders/rhi_selftest_storage_write.comp.h"
 #include "shaders/rhi_selftest_uint.frag.h"
 #include "shaders/rhi_selftest_uint.vert.h"
 #include "shaders/rhi_selftest_volume.comp.h"
@@ -1702,6 +1704,173 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyTexture(volume);
 		for (const BufferHandle buffer : { points, whole, fromLevel1 })
 			device.DestroyBuffer(buffer);
+	}
+
+	// Storage textures: a compute pass writes two volumes through write-only
+	// StorageTexture slots, the graph moves them from StorageWrite to
+	// ShaderRead, and a second pass reads them through volume slots.
+	TEST_CASE("rhi gpu: a compute pass writes 3D storage textures (rgba16f, r32f) that a second pass samples, clean under validation")
+	{
+		ValidationSink sink;
+		Gpu gpu(&sink);
+		VulkanRhiDevice& device = gpu.Rhi;
+		CHECK(device.GetLimits().StorageTexturesPerStage >= 4u);
+
+		constexpr uint32_t kSize = 8;
+		TextureDesc volumeDesc;
+		volumeDesc.Width = kSize;
+		volumeDesc.Height = kSize;
+		volumeDesc.Depth = kSize;
+		volumeDesc.PixelFormat = Format::R16G16B16A16_SFLOAT;
+		volumeDesc.Usage = TextureUsage::Sampled | TextureUsage::Storage;
+		const TextureHandle volume = device.CreateTexture(volumeDesc, nullptr, 0, "storage volume");
+		TextureDesc scalarDesc = volumeDesc;
+		scalarDesc.PixelFormat = Format::R32_SFLOAT;
+		const TextureHandle scalar = device.CreateTexture(scalarDesc, nullptr, 0, "storage scalar volume");
+		TextureDesc sampledDesc = volumeDesc;
+		sampledDesc.Usage = TextureUsage::Sampled;
+		const TextureHandle sampledOnly = device.CreateTexture(sampledDesc, nullptr, 0, "sampled volume");
+		TextureDesc flatDesc = volumeDesc;
+		flatDesc.Depth = 1;
+		const TextureHandle flat = device.CreateTexture(flatDesc, nullptr, 0, "storage 2D");
+		REQUIRE(IsValid(volume));
+		REQUIRE(IsValid(scalar));
+
+		// A storage slot takes a texture made for storage, in its format and
+		// dimension; each storage texture has its own entry.
+		const ResourceSlot volumeSlot = { .Kind = ResourceKind::StorageTexture, .Dimension = TextureDimension::Texture3D, .Name = "volume",
+			.StorageFormat = Format::R16G16B16A16_SFLOAT };
+		const ResourceSlot scalarSlot = { .Kind = ResourceKind::StorageTexture, .Dimension = TextureDimension::Texture3D, .Name = "scalar",
+			.StorageFormat = Format::R32_SFLOAT };
+		const ResourceSlot flatSlot = { .Kind = ResourceKind::StorageTexture, .Dimension = TextureDimension::Texture2D, .Name = "flat",
+			.StorageFormat = Format::R16G16B16A16_SFLOAT };
+		uint32_t volumeIndex = ~0u, scalarIndex = ~0u, flatIndex = ~0u, refused = 0;
+		std::string error;
+		CHECK(device.ResolveResource(volumeSlot, ResourceBinding::Of(volume), volumeIndex, error));
+		CHECK(device.ResolveResource(scalarSlot, ResourceBinding::Of(scalar), scalarIndex, error));
+		CHECK(device.ResolveResource(flatSlot, ResourceBinding::Of(flat), flatIndex, error));
+		CHECK(volumeIndex != scalarIndex);
+		CHECK(flatIndex != volumeIndex);
+		CHECK_FALSE(device.ResolveResource(volumeSlot, ResourceBinding::Of(scalar), refused, error)); // another format
+		CHECK_FALSE(device.ResolveResource(volumeSlot, ResourceBinding::Of(sampledOnly), refused, error)); // not for storage
+		CHECK_FALSE(device.ResolveResource(volumeSlot, ResourceBinding::Of(flat), refused, error)); // another dimension
+
+		const ShaderHandle writeShader = device.CreateShader(std::span<const uint32_t>(kRhiSelftestStorageWriteSpirv), ShaderStage::Compute, "rhi_selftest_storage_write.comp");
+		const ShaderHandle readShader = device.CreateShader(std::span<const uint32_t>(kRhiSelftestStorageReadSpirv), ShaderStage::Compute, "rhi_selftest_storage_read.comp");
+		const ResourceSlot writeSlots[] = { volumeSlot, scalarSlot };
+		ComputePipelineDesc writeDesc;
+		writeDesc.ComputeShader = writeShader;
+		writeDesc.PushConstantSize = 6 * sizeof(uint32_t);
+		writeDesc.Resources = { writeSlots, 4 * sizeof(uint32_t) };
+		const PipelineHandle writePipeline = device.CreateComputePipeline(writeDesc, "storage write");
+		const ResourceSlot readSlots[] = {
+			{ .Kind = ResourceKind::Texture, .Dimension = TextureDimension::Texture3D, .Name = "volume" },
+			{ .Kind = ResourceKind::TextureUnfilterable, .Dimension = TextureDimension::Texture3D, .Name = "scalar" },
+			{ .Kind = ResourceKind::BufferRW, .Name = "out" },
+		};
+		ComputePipelineDesc readDesc;
+		readDesc.ComputeShader = readShader;
+		readDesc.PushConstantSize = 7 * sizeof(uint32_t);
+		readDesc.Resources = { readSlots, 4 * sizeof(uint32_t) };
+		const PipelineHandle readPipeline = device.CreateComputePipeline(readDesc, "storage read");
+
+		constexpr uint32_t kCells = kSize * kSize * kSize;
+		BufferDesc outDesc;
+		outDesc.Size = (kCells + 1) * 4 * sizeof(float);
+		outDesc.HostVisible = true;
+		outDesc.Usage = BufferUsage::Storage;
+		const BufferHandle out = device.CreateBuffer(outDesc, "storage samples");
+		const std::vector<float> fill((kCells + 1) * 4, -1.0f);
+		device.SetBufferData(out, fill.data(), outDesc.Size);
+		gpu.BeginFrame(1);
+		gpu.BeginFrame(2);
+
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGTexture volumeIn = graph.Import(volume, TextureState::ShaderRead);
+		const rg::RGTexture scalarIn = graph.Import(scalar, TextureState::ShaderRead);
+		const rg::RGBuffer outBuffer = graph.ImportBuffer(out, BufferState::Undefined);
+		auto& write = graph.AddPass("Store volumes");
+		write.Write(volumeIn, TextureState::StorageWrite);
+		write.Write(scalarIn, TextureState::StorageWrite);
+		write.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			list.BindPipeline(writePipeline);
+			const uint32_t push[4] = { kSize, 0, 0, 0 };
+			list.PushConstants(kPushStageCompute, 0, push, sizeof push);
+			const ResourceBinding bindings[] = { ResourceBinding::Of(volume), ResourceBinding::Of(scalar) };
+			list.SetResources(bindings);
+			list.Dispatch(kSize / 4, kSize / 4, kSize / 4);
+		});
+		auto& read = graph.AddPass("Sample volumes");
+		read.Read(volumeIn, TextureState::ShaderRead);
+		read.Read(scalarIn, TextureState::ShaderRead);
+		read.Write(outBuffer, BufferState::ComputeWrite);
+		read.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			list.BindPipeline(readPipeline);
+			const uint32_t push[4] = { kSize, 0, 0, 0 };
+			list.PushConstants(kPushStageCompute, 0, push, sizeof push);
+			const ResourceBinding bindings[] = { ResourceBinding::Of(volume), ResourceBinding::Of(scalar), ResourceBinding::Of(out) };
+			list.SetResources(bindings);
+			list.Dispatch((kCells + 1 + 63) / 64, 1, 1);
+		});
+		auto& readback = graph.AddPass("Readback");
+		readback.Write(outBuffer, BufferState::HostRead);
+		graph.Compile();
+		uint32_t intoWrite = 0, intoRead = 0;
+		for (const auto& barrier : graph.GetCompiledBarriers())
+		{
+			intoWrite += !barrier.IsBuffer && barrier.From == TextureState::ShaderRead && barrier.To == TextureState::StorageWrite;
+			intoRead += !barrier.IsBuffer && barrier.From == TextureState::StorageWrite && barrier.To == TextureState::ShaderRead;
+		}
+		CHECK(intoWrite == 2u);
+		CHECK(intoRead == 2u);
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+		CHECK(graph.GetFinalState(volumeIn) == TextureState::ShaderRead);
+
+		const float* values = static_cast<const float*>(device.GetBufferMappedData(out));
+		REQUIRE(values != nullptr);
+		uint32_t wrong = 0;
+		for (uint32_t i = 0; i < kCells; i++)
+		{
+			const float x = (float)(i % kSize), y = (float)((i / kSize) % kSize), z = (float)(i / (kSize * kSize));
+			const float* v = values + i * 4;
+			if (v[0] != x || v[1] != y || v[2] != z || v[3] != (float)i + 0.25f)
+				wrong++;
+		}
+		CHECK(wrong == 0u);
+		// Filtered across the cells, in x alone.
+		const float* filtered = values + kCells * 4;
+		CHECK(std::abs(filtered[0] - 1.5f) <= 1.0e-3f);
+		CHECK(std::abs(filtered[1] - 2.0f) <= 1.0e-3f);
+		CHECK(std::abs(filtered[2] - 3.0f) <= 1.0e-3f);
+		CHECK(std::abs(filtered[3] - 1.0f) <= 1.0e-3f);
+
+		device.WaitIdle();
+		const std::vector<std::string> errors = ValidationErrors(sink);
+		for (const std::string& message : errors)
+			MESSAGE(message);
+		CHECK(errors.empty());
+
+		// A destroyed storage texture's entry is recycled through the retire
+		// queue, once every slot's set has dropped it, to the next one made.
+		device.DestroyTexture(flat);
+		for (uint32_t frame = 3; frame < 11; frame++)
+		{
+			gpu.BeginFrame(frame);
+			device.DrainRetireQueue();
+		}
+		const TextureHandle again = device.CreateTexture(flatDesc, nullptr, 0, "storage 2D again");
+		uint32_t againIndex = ~0u;
+		CHECK(device.ResolveResource(flatSlot, ResourceBinding::Of(again), againIndex, error));
+		CHECK(againIndex == flatIndex);
+
+		device.DestroyPipeline(writePipeline);
+		device.DestroyPipeline(readPipeline);
+		device.DestroyShader(writeShader);
+		device.DestroyShader(readShader);
+		for (const TextureHandle texture : { volume, scalar, sampledOnly, again })
+			device.DestroyTexture(texture);
+		device.DestroyBuffer(out);
 	}
 
 	TEST_CASE("rhi gpu: copies move texture regions (colour and part of a depth texture), a depth clear value lands, async reads return texels and bytes")

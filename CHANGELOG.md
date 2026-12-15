@@ -4,6 +4,32 @@ Each release is an annotated tag (`v0.x.0`, or `v0.x.y` for a release of
 fixes only) whose message is the entry below. Versions before 1.0 may change
 the API; every entry says what callers need to change.
 
+## Unreleased
+
+Storage textures. A caller needs no change; a host that lists the resource
+kinds or texture states by number sees the new values at the end.
+
+- `rhi::ResourceKind::StorageTexture`: a 2D or 3D texture a compute shader
+  writes, write-only, at its first level. `ResourceSlot::StorageFormat`
+  names the format the shader stores (its format qualifier); the bound
+  texture must be made with `TextureUsage::Storage` in that format and
+  dimension. WebGPU stores rgba16float, r32float, rgba32float and
+  rgba8unorm this way.
+- `rhi::TextureState::StorageWrite`: a compute pass's image stores (Vulkan:
+  the GENERAL layout); the render graph derives its barriers like any
+  state's.
+- Vulkan: the global set gains binding 3, an array of storage images
+  (`kBindlessStorageImages`, 1024) with its own index space, written,
+  tombstoned and recycled like the other bindings. A texture made with
+  `TextureUsage::Storage` gets its entry at creation (a view of its first
+  level). The device enables `descriptorBindingStorageImageUpdateAfterBind`.
+- WebGPU: a storage texture slot is one write-only storage-texture binding
+  in group 0; a pipeline is refused over the adapter's per-stage limit.
+- `DeviceLimits::StorageTexturesPerStage`.
+- Vulkan: a freed storage buffer's tombstone write stays in the descriptor
+  log until every slot's set has applied it (it was dropped with the
+  buffer's other writes).
+
 ## 0.24.0
 
 Acceleration structures in the render graph. A caller needs no change; a

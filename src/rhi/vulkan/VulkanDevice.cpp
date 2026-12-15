@@ -608,12 +608,13 @@ namespace hearth::rhi {
 		vulkan12Features.runtimeDescriptorArray = VK_TRUE;
 		vulkan12Features.timelineSemaphore = VK_TRUE;
 		// The global bindless set writes descriptors after binding
-		// (UPDATE_AFTER_BIND) - the three per-type feature bits the
+		// (UPDATE_AFTER_BIND) - the per-type feature bits the
 		// descriptorIndexing umbrella does NOT enable. The
 		// update-unused-while-pending bit is a safety net, not the reuse
 		// mechanism (the retire queue is).
 		vulkan12Features.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
 		vulkan12Features.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
+		vulkan12Features.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
 		vulkan12Features.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
 		vulkan12Features.pNext = &vulkan13Features;
 

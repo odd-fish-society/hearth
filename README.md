@@ -158,13 +158,14 @@ graph.Execute(device, list);
 - **Resource tables** (`hearth/rhi/Resources.h`): a pipeline declares the
   resources its shaders read, slot by slot (textures and their samplers,
   depth by value or by comparison, read-only and read-write storage
-  buffers, cubes, sets of textures), and `CommandList::SetResources` binds
+  buffers, cubes, sets of textures, 2D and 3D storage textures a compute
+  shader writes), and `CommandList::SetResources` binds
   them in that order on either device. Vulkan pushes each slot's index into
   the bindless set (a texture's packs its image and its sampler); WebGPU
   builds and caches the bind group. A slot that gets the wrong kind of
   resource is an error, the same on both.
-- **One bindless set per frame slot.** Every texture, sampler and storage
-  buffer has an index in it (sampled images and samplers apart, so any
+- **One bindless set per frame slot.** Every texture, sampler, storage
+  buffer and storage texture has an index in it (sampled images and samplers apart, so any
   texture pairs with any sampler); a write reaches a slot's set when that
   slot next starts recording, so writing a live index is always safe.
   Samplers are cached by their description and live as long as the device.

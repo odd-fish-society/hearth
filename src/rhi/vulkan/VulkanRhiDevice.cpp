@@ -105,6 +105,8 @@ namespace hearth::rhi {
 			case TextureState::TransferDst:  return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 			case TextureState::Present:      return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 			case TextureState::SwapchainAcquired: return VK_IMAGE_LAYOUT_UNDEFINED;
+			// Image stores need GENERAL (the storage descriptor's layout).
+			case TextureState::StorageWrite: return VK_IMAGE_LAYOUT_GENERAL;
 			}
 			return VK_IMAGE_LAYOUT_UNDEFINED;
 		}
@@ -146,6 +148,7 @@ namespace hearth::rhi {
 			// not: the syncval WAR against vkAcquireNextImageKHR).
 			// Change the two together.
 			case TextureState::SwapchainAcquired: return VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+			case TextureState::StorageWrite: return VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 			}
 			return VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
 		}
@@ -164,6 +167,7 @@ namespace hearth::rhi {
 			case TextureState::TransferDst:  return VK_ACCESS_2_TRANSFER_WRITE_BIT;
 			case TextureState::Present:      return VK_ACCESS_2_NONE;
 			case TextureState::SwapchainAcquired: return VK_ACCESS_2_NONE;
+			case TextureState::StorageWrite: return VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
 			}
 			return VK_ACCESS_2_NONE;
 		}
@@ -728,6 +732,7 @@ namespace hearth::rhi {
 		CreateFixedSamplers();
 		CreateNullTexture();
 		CreateNullBuffer();
+		CreateNullStorageImage();
 		CreatePipelineCache();
 	}
 
@@ -975,6 +980,72 @@ namespace hearth::rhi {
 		m_NullBufferAllocation = VK_NULL_HANDLE;
 	}
 
+	void VulkanRhiDevice::CreateNullStorageImage()
+	{
+		// The storage-image tombstone target: a 1x1x1 volume in a format
+		// every device stores to, left in GENERAL (the layout a storage
+		// descriptor names). Nothing ever writes it: a freed slot is never
+		// named by a dispatch.
+		VkImageCreateInfo imageInfo{};
+		imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+		imageInfo.imageType = VK_IMAGE_TYPE_3D;
+		imageInfo.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+		imageInfo.extent = { 1, 1, 1 };
+		imageInfo.mipLevels = 1;
+		imageInfo.arrayLayers = 1;
+		imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+		imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+		imageInfo.usage = VK_IMAGE_USAGE_STORAGE_BIT;
+		imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+		imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		VmaAllocationCreateInfo allocInfo{};
+		allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+		VulkanCheckResult(vmaCreateImage(m_Vulkan.GetAllocator(), &imageInfo, &allocInfo, &m_NullStorageImage, &m_NullStorageAllocation, nullptr),
+			"vmaCreateImage", __FILE__, __LINE__);
+		m_Vulkan.SetObjectName(VK_OBJECT_TYPE_IMAGE, (uint64_t)m_NullStorageImage, "Bindless Null Storage Image");
+
+		VkImageViewCreateInfo viewInfo{};
+		viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+		viewInfo.image = m_NullStorageImage;
+		viewInfo.viewType = VK_IMAGE_VIEW_TYPE_3D;
+		viewInfo.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+		viewInfo.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+		VulkanCheckResult(vkCreateImageView(m_Vulkan.GetDevice(), &viewInfo, nullptr, &m_NullStorageView), "vkCreateImageView", __FILE__, __LINE__);
+		m_Vulkan.SetObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)m_NullStorageView, "Bindless Null Storage Image View");
+
+		VkCommandBuffer cmd = m_Vulkan.BeginSingleTimeCommands();
+		VkImageMemoryBarrier2 toGeneral{};
+		toGeneral.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+		toGeneral.srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+		toGeneral.srcAccessMask = VK_ACCESS_2_NONE;
+		toGeneral.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		toGeneral.dstAccessMask = VK_ACCESS_2_NONE;
+		toGeneral.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		toGeneral.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+		toGeneral.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		toGeneral.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		toGeneral.image = m_NullStorageImage;
+		toGeneral.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+		VkDependencyInfo dependency{};
+		dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		dependency.imageMemoryBarrierCount = 1;
+		dependency.pImageMemoryBarriers = &toGeneral;
+		vkCmdPipelineBarrier2(cmd, &dependency);
+		m_Vulkan.EndSingleTimeCommands(cmd);
+	}
+
+	void VulkanRhiDevice::DestroyNullStorageImage()
+	{
+		// After DestroyGlobalBindlessSet: no set references the view.
+		if (m_NullStorageView != VK_NULL_HANDLE)
+			vkDestroyImageView(m_Vulkan.GetDevice(), m_NullStorageView, nullptr);
+		if (m_NullStorageImage != VK_NULL_HANDLE)
+			vmaDestroyImage(m_Vulkan.GetAllocator(), m_NullStorageImage, m_NullStorageAllocation);
+		m_NullStorageView = VK_NULL_HANDLE;
+		m_NullStorageImage = VK_NULL_HANDLE;
+		m_NullStorageAllocation = VK_NULL_HANDLE;
+	}
+
 	void VulkanRhiDevice::ShutdownDevice()
 	{
 		if (!m_Initialized)
@@ -1050,6 +1121,7 @@ namespace hearth::rhi {
 		DrainRetireQueueUnconditional();
 		DestroyGlobalBindlessSet();
 		DestroyNullBuffer();
+		DestroyNullStorageImage();
 		DestroyNullTexture();
 		// Every sampler is the cache's (never in a retire entry).
 		DestroySamplerCache();
@@ -1086,6 +1158,10 @@ namespace hearth::rhi {
 			"the device's update-after-bind storage-buffer capacity is below the bindless buffer array");
 		HEARTH_ASSERT(indexingProperties.maxPerStageDescriptorUpdateAfterBindStorageBuffers >= kBindlessBuffers,
 			"the device's per-stage update-after-bind storage-buffer capacity is below the bindless buffer array");
+		HEARTH_ASSERT(indexingProperties.maxDescriptorSetUpdateAfterBindStorageImages >= kBindlessStorageImages,
+			"the device's update-after-bind storage-image capacity is below the bindless storage-image array");
+		HEARTH_ASSERT(indexingProperties.maxPerStageDescriptorUpdateAfterBindStorageImages >= kBindlessStorageImages,
+			"the device's per-stage update-after-bind storage-image capacity is below the bindless storage-image array");
 
 		// PARTIALLY_BOUND | UPDATE_AFTER_BIND; deliberately no
 		// VARIABLE_DESCRIPTOR_COUNT (one binding per set, and the full
@@ -1096,27 +1172,34 @@ namespace hearth::rhi {
 		// at the null texture while the set may still be pending).
 		constexpr VkDescriptorBindingFlags kFlags =
 			VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
-		VkDescriptorBindingFlags flags[] = { kFlags, kFlags, kFlags };
-		// The top levels' binding exists only where ray queries do.
-		const uint32_t bindingCount = SupportsRayQuery() ? 3u : 2u;
-		VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{};
-		flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-		flagsInfo.bindingCount = bindingCount;
-		flagsInfo.pBindingFlags = flags;
+		VkDescriptorBindingFlags flags[] = { kFlags, kFlags, kFlags, kFlags };
 
+		// The top levels' binding exists only where ray queries do (the
+		// binding numbers stay put without it).
 		const struct { uint32_t Binding; VkDescriptorType Type; uint32_t Count; } kBindings[] = {
 			{ kBindingCombined, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kBindlessTextures },
 			{ kBindingBuffers, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBuffers },
 			{ kBindingAccelerationStructures, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kBindlessAccelerationStructures },
+			{ kBindingStorageImages, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kBindlessStorageImages },
 		};
-		VkDescriptorSetLayoutBinding bindings[3] = {};
-		for (uint32_t i = 0; i < bindingCount; ++i)
+		VkDescriptorSetLayoutBinding bindings[std::size(kBindings)] = {};
+		VkDescriptorPoolSize poolSizes[std::size(kBindings)] = {};
+		uint32_t bindingCount = 0;
+		for (const auto& binding : kBindings)
 		{
-			bindings[i].binding = kBindings[i].Binding;
-			bindings[i].descriptorType = kBindings[i].Type;
-			bindings[i].descriptorCount = kBindings[i].Count;
-			bindings[i].stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT;
+			if (binding.Binding == kBindingAccelerationStructures && !SupportsRayQuery())
+				continue;
+			bindings[bindingCount].binding = binding.Binding;
+			bindings[bindingCount].descriptorType = binding.Type;
+			bindings[bindingCount].descriptorCount = binding.Count;
+			bindings[bindingCount].stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT;
+			poolSizes[bindingCount] = { binding.Type, binding.Count * VulkanDevice::TotalFrameSlots };
+			++bindingCount;
 		}
+		VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{};
+		flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+		flagsInfo.bindingCount = bindingCount;
+		flagsInfo.pBindingFlags = flags;
 
 		VkDescriptorSetLayoutCreateInfo layoutInfo{};
 		layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -1132,11 +1215,6 @@ namespace hearth::rhi {
 			"vkCreateDescriptorSetLayout", __FILE__, __LINE__);
 		m_Vulkan.SetObjectName(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, (uint64_t)m_GlobalSetLayout, "Global Bindless Set Layout");
 
-		VkDescriptorPoolSize poolSizes[3] = {
-			{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kBindlessTextures * VulkanDevice::TotalFrameSlots },
-			{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindlessBuffers * VulkanDevice::TotalFrameSlots },
-			{ VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kBindlessAccelerationStructures * VulkanDevice::TotalFrameSlots },
-		};
 		VkDescriptorPoolCreateInfo poolInfo{};
 		poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
 		poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
@@ -1178,9 +1256,11 @@ namespace hearth::rhi {
 		m_DescriptorWriteLog.clear();
 		m_CurrentTextureDescriptors.clear();
 		m_CurrentBufferDescriptors.clear();
+		m_CurrentStorageImageDescriptors.clear();
 		m_SamplerPairIndex.clear();
 		m_SamplerPairsOf.clear();
 		m_PendingIndexReuse.clear();
+		m_PendingStorageImageIndexReuse.clear();
 	}
 
 	uint32_t VulkanRhiDevice::AllocateBindlessTextureIndex()
@@ -1372,9 +1452,53 @@ namespace hearth::rhi {
 		RecordCurrentDescriptor(entry);
 	}
 
+	uint32_t VulkanRhiDevice::AllocateBindlessStorageImageIndex()
+	{
+		std::lock_guard lock(m_DescriptorLogMutex);
+
+		uint32_t index;
+		if (!m_FreeBindlessStorageImageIndices.empty())
+		{
+			index = m_FreeBindlessStorageImageIndices.back();
+			m_FreeBindlessStorageImageIndices.pop_back();
+			DropSupersededEntries(m_DescriptorWriteLog, index, kBindingStorageImages);
+		}
+		else
+		{
+			HEARTH_ASSERT(m_NextBindlessStorageImageIndex < kBindlessStorageImages, "bindless storage-image array exhausted");
+			index = m_NextBindlessStorageImageIndex++;
+		}
+		return index;
+	}
+
+	void VulkanRhiDevice::WriteStorageImageDescriptor(uint32_t index, VkImageView imageView)
+	{
+		HEARTH_ASSERT(index < kBindlessStorageImages, "a storage-image descriptor's index lies inside the bindless array");
+		DescriptorWriteLogEntry entry;
+		entry.Kind_ = DescriptorWriteLogEntry::Kind::StorageImage;
+		entry.Binding = kBindingStorageImages;
+		entry.Index = index;
+		entry.ImageView = imageView;
+		entry.ImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+
+		std::lock_guard lock(m_DescriptorLogMutex);
+		entry.Seq = m_NextDescriptorSeq++;
+		m_DescriptorWriteLog.push_back(entry);
+		RecordCurrentDescriptor(entry);
+	}
+
+	std::vector<VulkanRhiDevice::DescriptorWriteLogEntry>& VulkanRhiDevice::CurrentDescriptors(uint32_t binding)
+	{
+		if (binding == kBindingBuffers)
+			return m_CurrentBufferDescriptors;
+		if (binding == kBindingStorageImages)
+			return m_CurrentStorageImageDescriptors;
+		return m_CurrentTextureDescriptors;
+	}
+
 	void VulkanRhiDevice::RecordCurrentDescriptor(const DescriptorWriteLogEntry& entry)
 	{
-		std::vector<DescriptorWriteLogEntry>& table = entry.Binding == kBindingBuffers ? m_CurrentBufferDescriptors : m_CurrentTextureDescriptors;
+		std::vector<DescriptorWriteLogEntry>& table = CurrentDescriptors(entry.Binding);
 		if (entry.Index >= table.size())
 			table.resize((size_t)entry.Index + 1);
 		table[entry.Index] = entry;
@@ -1415,6 +1539,9 @@ namespace hearth::rhi {
 				if (entry.Seq != 0)
 					pending.push_back(&entry);
 			for (const DescriptorWriteLogEntry& entry : m_CurrentBufferDescriptors)
+				if (entry.Seq != 0)
+					pending.push_back(&entry);
+			for (const DescriptorWriteLogEntry& entry : m_CurrentStorageImageDescriptors)
 				if (entry.Seq != 0)
 					pending.push_back(&entry);
 		}
@@ -1461,13 +1588,15 @@ namespace hearth::rhi {
 				continue;
 			}
 
-			// A texture (or its tombstone, which names the null texture).
+			// A texture (or its tombstone, which names the null texture), or
+			// a storage image (or the null one, for a freed slot).
 			VkDescriptorImageInfo imageInfo{};
 			imageInfo.imageLayout = entry.ImageLayout;
 			imageInfo.imageView = entry.ImageView;
 			imageInfo.sampler = entry.Sampler;
 			imageInfos.push_back(imageInfo);
-			write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+			write.descriptorType = entry.Kind_ == DescriptorWriteLogEntry::Kind::StorageImage ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+				: VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 			write.pImageInfo = &imageInfos.back();
 			writes.push_back(write);
 			maxSeq = std::max(maxSeq, entry.Seq);
@@ -1582,6 +1711,21 @@ namespace hearth::rhi {
 			write++;
 		}
 		m_PendingBufferIndexReuse.resize(write);
+
+		// The storage-image binding's.
+		write = 0;
+		for (size_t i = 0; i < m_PendingStorageImageIndexReuse.size(); i++)
+		{
+			if (m_PendingStorageImageIndexReuse[i].second <= floor)
+			{
+				m_FreeBindlessStorageImageIndices.push_back(m_PendingStorageImageIndexReuse[i].first);
+				continue;
+			}
+			if (write != i)
+				m_PendingStorageImageIndexReuse[write] = m_PendingStorageImageIndexReuse[i];
+			write++;
+		}
+		m_PendingStorageImageIndexReuse.resize(write);
 	}
 
 	void VulkanRhiDevice::QueueTextureForDestruction(VkImage image, VmaAllocation allocation,
@@ -1639,6 +1783,32 @@ namespace hearth::rhi {
 
 		for (RetireEntry& pair : pairs)
 			QueueRetire(std::move(pair));
+		QueueRetire(std::move(entry));
+	}
+
+	void VulkanRhiDevice::QueueStorageImageForDestruction(VkImageView imageView, uint32_t storageIndex)
+	{
+		RetireEntry entry;
+		entry.Kind_ = RetireEntry::Kind::StorageImage;
+		entry.ImageView = imageView;
+		entry.BindlessIndex = storageIndex;
+		entry.HasBindlessIndex = storageIndex < kBindlessStorageImages;
+		// The slot is re-pointed at the null storage image; the index
+		// recycles once every slot's set applied that write.
+		if (entry.HasBindlessIndex)
+		{
+			DescriptorWriteLogEntry tombstone;
+			tombstone.Kind_ = DescriptorWriteLogEntry::Kind::StorageImage;
+			tombstone.Binding = kBindingStorageImages;
+			tombstone.Index = storageIndex;
+			tombstone.ImageView = m_NullStorageView;
+			tombstone.ImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+			std::lock_guard lock(m_DescriptorLogMutex);
+			tombstone.Seq = m_NextDescriptorSeq++;
+			m_DescriptorWriteLog.push_back(tombstone);
+			RecordCurrentDescriptor(tombstone);
+			entry.TombstoneSeq = tombstone.Seq;
+		}
 		QueueRetire(std::move(entry));
 	}
 
@@ -1817,6 +1987,10 @@ namespace hearth::rhi {
 			if (entry.Image != VK_NULL_HANDLE)
 				vmaDestroyImage(m_Vulkan.GetAllocator(), entry.Image, entry.Allocation);
 			break;
+		case RetireEntry::Kind::StorageImage:
+			if (entry.ImageView != VK_NULL_HANDLE)
+				vkDestroyImageView(m_Vulkan.GetDevice(), entry.ImageView, nullptr);
+			break;
 		case RetireEntry::Kind::Buffer:
 			if (entry.Buffer != VK_NULL_HANDLE)
 				vmaDestroyBuffer(m_Vulkan.GetAllocator(), entry.Buffer, entry.Allocation);
@@ -1854,10 +2028,15 @@ namespace hearth::rhi {
 			// freed view, and the min-lastApplied GC floor never advances
 			// while any slot is idle). Drop them; the tombstone stays to
 			// clear the slots.
-			const uint32_t binding = entry.Kind_ == RetireEntry::Kind::Buffer ? 1u : 0u;
+			const uint32_t binding = entry.Kind_ == RetireEntry::Kind::Buffer ? kBindingBuffers
+				: entry.Kind_ == RetireEntry::Kind::StorageImage		 ? kBindingStorageImages
+																		 : kBindingCombined;
 			for (auto it = m_DescriptorWriteLog.begin(); it != m_DescriptorWriteLog.end();)
 			{
-				if (it->Index == entry.BindlessIndex && it->Binding == binding && it->Kind_ != DescriptorWriteLogEntry::Kind::Tombstone)
+				// (A buffer's or storage image's tombstone has its binding's
+				// own kind: its seq tells it apart.)
+				if (it->Index == entry.BindlessIndex && it->Binding == binding && it->Kind_ != DescriptorWriteLogEntry::Kind::Tombstone
+					&& it->Seq != entry.TombstoneSeq)
 					it = m_DescriptorWriteLog.erase(it);
 				else
 					++it;
@@ -1865,13 +2044,18 @@ namespace hearth::rhi {
 			// The re-seed table must never name the freed view/buffer either
 			// - a write that followed the tombstone (dropped from the log
 			// above) falls back to the null descriptor the tombstone wrote.
-			std::vector<DescriptorWriteLogEntry>& table = binding == 1 ? m_CurrentBufferDescriptors : m_CurrentTextureDescriptors;
+			std::vector<DescriptorWriteLogEntry>& table = CurrentDescriptors(binding);
 			if (entry.TombstoneSeq != 0 && entry.BindlessIndex < table.size() && table[entry.BindlessIndex].Seq > entry.TombstoneSeq)
 			{
 				DescriptorWriteLogEntry& current = table[entry.BindlessIndex];
-				if (binding == 1)
+				if (binding == kBindingBuffers)
 				{
 					current.Buffer = m_NullBuffer;
+				}
+				else if (binding == kBindingStorageImages)
+				{
+					current.ImageView = m_NullStorageView;
+					current.ImageLayout = VK_IMAGE_LAYOUT_GENERAL;
 				}
 				else
 				{
@@ -1889,6 +2073,13 @@ namespace hearth::rhi {
 					m_FreeBindlessBufferIndices.push_back(entry.BindlessIndex);
 				else
 					m_PendingBufferIndexReuse.emplace_back(entry.BindlessIndex, entry.TombstoneSeq);
+			}
+			else if (entry.Kind_ == RetireEntry::Kind::StorageImage)
+			{
+				if (recycled)
+					m_FreeBindlessStorageImageIndices.push_back(entry.BindlessIndex);
+				else
+					m_PendingStorageImageIndexReuse.emplace_back(entry.BindlessIndex, entry.TombstoneSeq);
 			}
 			else
 			{
@@ -2517,6 +2708,40 @@ namespace hearth::rhi {
 		return true;
 	}
 
+	bool VulkanRhiDevice::ResolveStorageTexture(const ResourceSlot& slot, const ResourceBinding& binding, uint32_t& value, std::string& error)
+	{
+		std::shared_lock lock(m_Textures.Mutex);
+		const VulkanTextureEntry* entry = m_Textures.GetResolvableNoLock(binding.Texture);
+		if (!entry)
+		{
+			error = "no live texture";
+			return false;
+		}
+		if (!entry->Owned)
+		{
+			error = "a storage slot binds a texture the device made, not a view or an adopted image";
+			return false;
+		}
+		const VulkanImage2D& image = *entry->Owned;
+		if (image.GetStorageIndex() >= kBindlessStorageImages)
+		{
+			error = "the texture was made without TextureUsage::Storage (or is neither 2D nor 3D)";
+			return false;
+		}
+		if (image.GetViewDimension() != slot.Dimension)
+		{
+			error = std::string("a ") + DimensionName(image.GetViewDimension()) + " texture on a " + DimensionName(slot.Dimension) + " storage slot";
+			return false;
+		}
+		if (slot.StorageFormat == Format::Undefined || ToVkFormat(slot.StorageFormat) != image.GetFormat())
+		{
+			error = "the texture's format is not the storage slot's (format " + std::to_string((uint32_t)slot.StorageFormat) + ")";
+			return false;
+		}
+		value = image.GetStorageIndex();
+		return true;
+	}
+
 	bool VulkanRhiDevice::ResolveResource(const ResourceSlot& slot, const ResourceBinding& binding, uint32_t& value, std::string& error)
 	{
 		switch (slot.Kind)
@@ -2547,6 +2772,8 @@ namespace hearth::rhi {
 			// The entries' indices travel with the draw (ResourceSetEntry).
 			value = 0;
 			return true;
+		case ResourceKind::StorageTexture:
+			return ResolveStorageTexture(slot, binding, value, error);
 		case ResourceKind::AccelerationStructure:
 		{
 			VulkanAccelerationStructure structure;
@@ -2805,6 +3032,7 @@ namespace hearth::rhi {
 		limits.SampledTexturesPerStage = kBindlessTextures;
 		limits.SamplersPerStage = kBindlessSamplers;
 		limits.StorageBuffersPerStage = kBindlessBuffers;
+		limits.StorageTexturesPerStage = kBindlessStorageImages;
 		VkPhysicalDeviceProperties properties;
 		vkGetPhysicalDeviceProperties(const_cast<VulkanDevice&>(m_Vulkan).GetPhysicalDevice(), &properties);
 		limits.PushConstantBytes = properties.limits.maxPushConstantsSize;
