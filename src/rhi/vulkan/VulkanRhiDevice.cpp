@@ -631,13 +631,14 @@ namespace hearth::rhi {
 			m_Device->GetTextureImage(dst), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 	}
 
-	void VulkanCommandList::CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch)
+	void VulkanCommandList::CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch, uint32_t depth)
 	{
 		VulkanRhiDevice::CopyTarget source;
 		const bool known = m_Device->GetCopyTarget(src, source);
-		if (known && source.Dimension == TextureDimension::Texture3D)
+		const bool volume = known && source.Dimension == TextureDimension::Texture3D;
+		if (volume ? depth < 1 || depth > source.Depth : depth != 1)
 		{
-			HEARTH_LOG_ERROR(::hearth::LogVulkan, "CopyTextureToBuffer: a 3D texture is not copied - skipped");
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "CopyTextureToBuffer: {} slices of a texture {} deep - skipped", depth, known ? source.Depth : 0u);
 			return;
 		}
 		VkBufferImageCopy region{};
@@ -650,7 +651,7 @@ namespace hearth::rhi {
 				region.bufferRowLength = rowPitch / texel;
 		}
 		region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-		region.imageExtent = { width, height, 1 };
+		region.imageExtent = { width, height, depth };
 		vkCmdCopyImageToBuffer(m_CommandBuffer, m_Device->GetTextureImage(src),
 			VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_Device->GetBufferHandle(dst), 1, &region);
 	}
@@ -3704,6 +3705,7 @@ namespace hearth::rhi {
 			target.Width = image.GetWidth();
 			target.Height = image.GetHeight();
 			target.Dimension = image.GetViewDimension();
+			target.Depth = image.GetVolumeDepth();
 		}
 		return true;
 	}

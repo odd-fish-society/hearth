@@ -6,8 +6,15 @@ the API; every entry says what callers need to change.
 
 ## Unreleased
 
-Storage textures. A caller needs no change; a host that lists the resource
-kinds or texture states by number sees the new values at the end.
+Storage textures, and 3D texture copies to buffers. A caller needs no
+change; a host that lists the resource kinds or texture states by number
+sees the new values at the end. A class implementing `rhi::CommandList`
+adds the `depth` parameter to its `CopyTextureToBuffer`.
+
+- `CommandList::CopyTextureToBuffer` takes `depth`: a 3D texture copies that
+  many slices from its first, each `height` rows after the last (Vulkan and
+  WebGPU). It defaults to 1, and any other texture copies one slice as
+  before; a 3D texture is no longer refused.
 
 - `rhi::ResourceKind::StorageTexture`: a 2D or 3D texture a compute shader
   writes, write-only, at its first level. `ResourceSlot::StorageFormat`

@@ -94,7 +94,7 @@ namespace hearth::rhi {
 		void CopyBufferToTexture(BufferHandle src, TextureHandle dst,
 			uint32_t width, uint32_t height) override;
 		void CopyTextureToBuffer(TextureHandle src, BufferHandle dst,
-			uint32_t width, uint32_t height, uint32_t rowPitch) override;
+			uint32_t width, uint32_t height, uint32_t rowPitch, uint32_t depth) override;
 		void CopyTexture(TextureHandle src, TextureHandle dst, const TextureCopy& copy) override;
 		void BeginLabel(const char* name, bool timed = true) override;
 		void EndLabel() override;
@@ -489,6 +489,7 @@ namespace hearth::rhi {
 			VkImageAspectFlags Aspect = VK_IMAGE_ASPECT_COLOR_BIT;
 			uint32_t BaseMip = 0, BaseLayer = 0;
 			uint32_t Width = 0, Height = 0;
+			uint32_t Depth = 1; // a 3D texture's slices
 			VkFormat Format = VK_FORMAT_UNDEFINED;
 			TextureDimension Dimension = TextureDimension::Texture2D;
 		};

@@ -115,6 +115,16 @@ namespace hearth::rhi_gpu_tests {
 
 	constexpr uint32_t kCount = 1000;
 
+
+	// A half float's value (normal, subnormal and zero; no infinities met).
+	float HalfToFloat(uint16_t h)
+	{
+		const int exponent = (h >> 10) & 0x1F;
+		const float mantissa = (float)(h & 0x3FF);
+		const float value = exponent == 0 ? std::ldexp(mantissa, -24) : std::ldexp(1024.0f + mantissa, exponent - 25);
+		return (h & 0x8000) ? -value : value;
+	}
+
 	TEST_CASE("rhi gpu: a compute dispatch fills a storage buffer through the render graph, read back on the host")
 	{
 		Gpu gpu;
@@ -1722,9 +1732,10 @@ namespace hearth::rhi_gpu_tests {
 		volumeDesc.Height = kSize;
 		volumeDesc.Depth = kSize;
 		volumeDesc.PixelFormat = Format::R16G16B16A16_SFLOAT;
-		volumeDesc.Usage = TextureUsage::Sampled | TextureUsage::Storage;
+		volumeDesc.Usage = TextureUsage::Sampled | TextureUsage::Storage | TextureUsage::CopySrc;
 		const TextureHandle volume = device.CreateTexture(volumeDesc, nullptr, 0, "storage volume");
 		TextureDesc scalarDesc = volumeDesc;
+		scalarDesc.Usage = TextureUsage::Sampled | TextureUsage::Storage;
 		scalarDesc.PixelFormat = Format::R32_SFLOAT;
 		const TextureHandle scalar = device.CreateTexture(scalarDesc, nullptr, 0, "storage scalar volume");
 		TextureDesc sampledDesc = volumeDesc;
@@ -1815,6 +1826,20 @@ namespace hearth::rhi_gpu_tests {
 		});
 		auto& readback = graph.AddPass("Readback");
 		readback.Write(outBuffer, BufferState::HostRead);
+		// The whole volume copied out: rows at the copy pitch, slices one
+		// after another.
+		const uint32_t volumePitch = CopyRowPitch(kSize * 8, device.GetLimits());
+		BufferDesc copyDesc;
+		copyDesc.Size = (uint64_t)volumePitch * kSize * kSize;
+		copyDesc.Usage = BufferUsage::Readback | BufferUsage::TransferDst;
+		const BufferHandle volumeCopy = device.CreateBuffer(copyDesc, "volume copy");
+		const rg::RGBuffer copyOut = graph.ImportBuffer(volumeCopy, BufferState::Undefined);
+		auto& copyPass = graph.AddPass("Copy volume");
+		copyPass.Read(volumeIn, TextureState::TransferSrc);
+		copyPass.Write(copyOut, BufferState::TransferDst);
+		copyPass.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(volume, volumeCopy, kSize, kSize, volumePitch, kSize); });
+		auto& copyRead = graph.AddPass("Copy readback");
+		copyRead.Write(copyOut, BufferState::HostRead);
 		graph.Compile();
 		uint32_t intoWrite = 0, intoRead = 0;
 		for (const auto& barrier : graph.GetCompiledBarriers())
@@ -1825,7 +1850,7 @@ namespace hearth::rhi_gpu_tests {
 		CHECK(intoWrite == 2u);
 		CHECK(intoRead == 2u);
 		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
-		CHECK(graph.GetFinalState(volumeIn) == TextureState::ShaderRead);
+		CHECK(graph.GetFinalState(volumeIn) == TextureState::TransferSrc);
 
 		const float* values = static_cast<const float*>(device.GetBufferMappedData(out));
 		REQUIRE(values != nullptr);
@@ -1838,6 +1863,20 @@ namespace hearth::rhi_gpu_tests {
 				wrong++;
 		}
 		CHECK(wrong == 0u);
+		{
+			const uint8_t* copied = static_cast<const uint8_t*>(device.GetBufferMappedData(volumeCopy));
+			REQUIRE(copied != nullptr);
+			uint32_t copyWrong = 0;
+			for (uint32_t i = 0; i < kCells; i++)
+			{
+				const uint32_t x = i % kSize, y = (i / kSize) % kSize, z = i / (kSize * kSize);
+				uint16_t h[4];
+				std::memcpy(h, copied + ((size_t)z * kSize + y) * volumePitch + (size_t)x * 8, sizeof h);
+				if (HalfToFloat(h[0]) != (float)x || HalfToFloat(h[1]) != (float)y || HalfToFloat(h[2]) != (float)z || HalfToFloat(h[3]) != 1.0f)
+					copyWrong++;
+			}
+			CHECK(copyWrong == 0u);
+		}
 		// Filtered across the cells, in x alone.
 		const float* filtered = values + kCells * 4;
 		CHECK(std::abs(filtered[0] - 1.5f) <= 1.0e-3f);
@@ -1870,7 +1909,8 @@ namespace hearth::rhi_gpu_tests {
 		device.DestroyShader(readShader);
 		for (const TextureHandle texture : { volume, scalar, sampledOnly, again })
 			device.DestroyTexture(texture);
-		device.DestroyBuffer(out);
+device.DestroyBuffer(volumeCopy);
+				device.DestroyBuffer(out);
 	}
 
 	TEST_CASE("rhi gpu: copies move texture regions (colour and part of a depth texture), a depth clear value lands, async reads return texels and bytes")

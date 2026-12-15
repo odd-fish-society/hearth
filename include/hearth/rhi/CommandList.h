@@ -187,9 +187,10 @@ namespace hearth::rhi {
 			uint32_t width, uint32_t height) = 0;
 		// `rowPitch` is the buffer's bytes per row: 0 packs the rows tightly,
 		// which WebGPU accepts only for 256-byte rows (CopyRowPitch). A 3D
-		// texture is refused (logged, nothing recorded).
+		// texture copies `depth` slices from its first, each one height rows
+		// after the last; any other texture copies one (depth 1).
 		virtual void CopyTextureToBuffer(TextureHandle src, BufferHandle dst,
-			uint32_t width, uint32_t height, uint32_t rowPitch) = 0;
+			uint32_t width, uint32_t height, uint32_t rowPitch, uint32_t depth = 1) = 0;
 		// Outside BeginRendering. A depth copy of part of a subresource
 		// draws on WebGPU (which copies depth whole only); either way the
 		// destination holds the source's values. A copy naming a 3D texture

@@ -2550,11 +2550,12 @@ namespace hearth::rhi::webgpu {
 				const uint32_t texelRow = c->Width * (src ? BytesPerPixel(src->PixelFormat) : 0);
 				const uint32_t rowBytes = c->RowPitch ? c->RowPitch : texelRow;
 				const bool volume = src && src->Dimension == TextureDimension::Texture3D;
-				if (r.RenderPass || !src || !src->Texture || !dst || volume || texelRow == 0 || rowBytes < texelRow || rowBytes % 256 != 0)
+				const bool depthOk = volume ? c->Depth >= 1 && c->Depth <= src->Depth : c->Depth == 1;
+				if (r.RenderPass || !src || !src->Texture || !dst || !depthOk || texelRow == 0 || rowBytes < texelRow || rowBytes % 256 != 0)
 				{
 					HEARTH_LOG_ERROR(LogWebGpu, "CopyTextureToBuffer refused: {}", r.RenderPass ? "inside BeginRendering"
 						: (!src || !src->Texture || !dst) ? "the texture or buffer is not live"
-						: volume ? "a 3D texture is not copied" : "WebGPU needs 256-byte-aligned rows (CopyRowPitch)");
+						: !depthOk ? "a slice count past the texture's depth (or not 1 for a 2D texture)" : "WebGPU needs 256-byte-aligned rows (CopyRowPitch)");
 					continue;
 				}
 				WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
@@ -2563,7 +2564,7 @@ namespace hearth::rhi::webgpu {
 				to.buffer = dst->Buffer;
 				to.layout.bytesPerRow = rowBytes;
 				to.layout.rowsPerImage = c->Height;
-				const WGPUExtent3D size{ c->Width, c->Height, 1 };
+				const WGPUExtent3D size{ c->Width, c->Height, c->Depth };
 				wgpuCommandEncoderCopyTextureToBuffer(r.Encoder, &from, &to, &size);
 			}
 		}

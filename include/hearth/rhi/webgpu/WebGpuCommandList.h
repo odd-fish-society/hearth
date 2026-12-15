@@ -47,7 +47,7 @@ namespace hearth::rhi::webgpu {
 		struct DispatchIndirect { BufferHandle Arguments; uint64_t Offset; };
 		struct CopyBufferToBuffer { BufferHandle Src, Dst; uint64_t SrcOffset, DstOffset, Size; };
 		struct CopyBufferToTexture { BufferHandle Src; TextureHandle Dst; uint32_t Width, Height; };
-		struct CopyTextureToBuffer { TextureHandle Src; BufferHandle Dst; uint32_t Width, Height, RowPitch; };
+		struct CopyTextureToBuffer { TextureHandle Src; BufferHandle Dst; uint32_t Width, Height, RowPitch, Depth; };
 		struct CopyTexture { TextureHandle Src, Dst; TextureCopy Copy; };
 		// A label's name is bytes [NameOffset, NameOffset + NameSize) of the
 		// list's byte arena.
@@ -129,7 +129,7 @@ namespace hearth::rhi::webgpu {
 		// an error when it replays.
 		void CopyBufferToBuffer(BufferHandle src, BufferHandle dst, uint64_t srcOffset, uint64_t dstOffset, uint64_t size) override;
 		void CopyBufferToTexture(BufferHandle src, TextureHandle dst, uint32_t width, uint32_t height) override;
-		void CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch) override;
+		void CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch, uint32_t depth) override;
 		// A depth copy of less than a whole subresource replays as a draw
 		// (WebGPU copies depth whole only).
 		void CopyTexture(TextureHandle src, TextureHandle dst, const TextureCopy& copy) override;

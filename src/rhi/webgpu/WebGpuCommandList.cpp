@@ -166,9 +166,9 @@ namespace hearth::rhi::webgpu {
 		m_Commands.emplace_back(cmd::CopyBufferToTexture{ src, dst, width, height });
 	}
 
-	void WebGpuCommandList::CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch)
+	void WebGpuCommandList::CopyTextureToBuffer(TextureHandle src, BufferHandle dst, uint32_t width, uint32_t height, uint32_t rowPitch, uint32_t depth)
 	{
-		m_Commands.emplace_back(cmd::CopyTextureToBuffer{ src, dst, width, height, rowPitch });
+		m_Commands.emplace_back(cmd::CopyTextureToBuffer{ src, dst, width, height, rowPitch, depth });
 	}
 
 	namespace {
