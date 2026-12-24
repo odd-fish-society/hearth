@@ -110,12 +110,12 @@ namespace hearth::rhi::webgpu {
 		uint32_t GetBindlessIndex(BufferHandle handle) override;
 
 		TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) override;
+		using Device::CreateTextureFromBakedMips;
 		// A streamed prefix's finer levels start as the finest resident one
 		// repeated texel by texel (the Vulkan device filters it up), until
 		// UploadTextureMip replaces them. `format` is RGBA8 UNORM or sRGB
 		// (BGRA8 likewise): one level per entry, as many as given (a full
 		// chain is floor(log2(max(width, height))) + 1 levels).
-		using Device::CreateTextureFromBakedMips;
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
 			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount = 0) override;
 		// `nativeImage` is a WGPUTexture the caller owns.
