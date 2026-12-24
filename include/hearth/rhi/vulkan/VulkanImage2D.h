@@ -67,7 +67,8 @@ namespace hearth::rhi {
 		// A firstMipCount of 0 (or >= the chain length) uploads the whole
 		// chain; otherwise the coarse prefix uploads and every finer level
 		// is filled by upscaling the finest resident level.
-		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels, uint32_t firstMipCount = 0);
+		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels, uint32_t firstMipCount = 0,
+			VkFormat format = VK_FORMAT_R8G8B8A8_UNORM);
 		~VulkanImage2D();
 		VulkanImage2D(const VulkanImage2D&) = delete;
 		VulkanImage2D& operator=(const VulkanImage2D&) = delete;

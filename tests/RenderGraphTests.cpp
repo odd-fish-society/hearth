@@ -34,7 +34,8 @@ namespace hearth::rg_tests {
 			handle.Index = TextureCreates; // distinct per call, never ~0u
 			return handle;
 		}
-		rhi::TextureHandle CreateTextureFromBakedMips(uint32_t, uint32_t, const std::vector<std::vector<uint8_t>>&, const char*, uint32_t) override
+		using rhi::Device::CreateTextureFromBakedMips;
+		rhi::TextureHandle CreateTextureFromBakedMips(uint32_t, uint32_t, const std::vector<std::vector<uint8_t>>&, rhi::Format, const char*, uint32_t) override
 		{
 			TextureCreates++;
 			rhi::TextureHandle handle;

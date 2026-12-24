@@ -334,8 +334,9 @@ namespace hearth::rhi {
 		void UploadBufferViaStaging(BufferHandle handle, const void* data, uint64_t size) override;
 
 		TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) override;
+		using Device::CreateTextureFromBakedMips;
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount = 0) override;
+			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount = 0) override;
 		TextureHandle CreateTextureFromNativeImage(void* nativeImage, uint32_t width, uint32_t height, Format format) override;
 		TextureHandle AdoptExternalImage(void* nativeImage) override;
 		// An image and a view of it that their owner keeps (a swapchain's

@@ -45,8 +45,9 @@ namespace hearth::rhi {
 		UploadAndGenerateMips(rgba8.data());
 	}
 
-	VulkanImage2D::VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels, uint32_t firstMipCount)
-		: m_RhiDevice(&rhiDevice)
+	VulkanImage2D::VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels, uint32_t firstMipCount,
+		VkFormat format)
+		: m_RhiDevice(&rhiDevice), m_Format(format)
 	{
 		HEARTH_ZONE_FUNCTION();
 

@@ -862,12 +862,6 @@ namespace hearth::rhi::webgpu {
 	}
 
 	TextureHandle WebGpuDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-		const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount)
-	{
-		return CreateTextureFromBakedMips(width, height, mipLevels, Format::R8G8B8A8_UNORM, debugName, firstMipCount);
-	}
-
-	TextureHandle WebGpuDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
 		const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount)
 	{
 		if (firstMipCount > 0 && firstMipCount < mipLevels.size())

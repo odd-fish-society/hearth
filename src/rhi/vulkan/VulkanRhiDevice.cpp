@@ -2349,12 +2349,13 @@ namespace hearth::rhi {
 	}
 
 	TextureHandle VulkanRhiDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-		const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount)
+		const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount)
 	{
 		HEARTH_ASSERT(m_Initialized, "RHI texture created before the device");
+		HEARTH_ASSERT(format == Format::R8G8B8A8_UNORM || format == Format::R8G8B8A8_SRGB, "baked textures are RGBA8 UNORM or sRGB");
 		TextureHandle handle = m_Textures.Acquire();
 		std::unique_ptr<VulkanTextureEntry> entry = std::make_unique<VulkanTextureEntry>();
-		entry->Owned.reset(new VulkanImage2D(*this, width, height, mipLevels, firstMipCount));
+		entry->Owned.reset(new VulkanImage2D(*this, width, height, mipLevels, firstMipCount, ToVkFormat(format)));
 		m_Textures.Publish(handle, std::move(entry));
 		(void)debugName;
 		return handle;

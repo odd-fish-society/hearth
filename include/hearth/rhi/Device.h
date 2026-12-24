@@ -262,9 +262,16 @@ namespace hearth::rhi {
 		// With `firstMipCount` (above 0 and below the chain's length) only
 		// the `firstMipCount` coarsest levels upload, and every finer level
 		// starts as the finest of them scaled up - a streamed texture's
-		// stand-in until UploadTextureMip brings each finer level.
+		// stand-in until UploadTextureMip brings each finer level. `format` is
+		// RGBA8 UNORM or sRGB (an sRGB one is decoded by the sampler).
 		virtual TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount = 0) = 0;
+			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount = 0) = 0;
+		// The same in RGBA8 UNORM.
+		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
+			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount = 0)
+		{
+			return CreateTextureFromBakedMips(width, height, mipLevels, Format::R8G8B8A8_UNORM, debugName, firstMipCount);
+		}
 		// Wraps an image the CALLER owns (a framebuffer's colour
 		// attachment) as a samplable texture - the RHI owns only the view +
 		// bindless slot; DestroyTexture releases just those.
