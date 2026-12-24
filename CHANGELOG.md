@@ -6,10 +6,33 @@ the API; every entry says what callers need to change.
 
 ## Unreleased
 
-Storage textures, and 3D texture copies to buffers. A caller needs no
-change; a host that lists the resource kinds or texture states by number
-sees the new values at the end. A class implementing `rhi::CommandList`
-adds the `depth` parameter to its `CopyTextureToBuffer`.
+Block-compressed textures, level copies between textures, storage textures,
+and 3D texture copies to buffers. A caller needs no change; a host that
+lists the formats, resource kinds or texture states by number sees the new
+values at the end. A class implementing `rhi::CommandList` adds the `depth`
+parameter to its `CopyTextureToBuffer`, and one implementing `rhi::Device`
+adds `CopyTextureLevels`. `VulkanImage2D::UploadSubresource` and
+`UploadRegion` take no texel size any more: it is the image's format's.
+
+- `rhi::Format` gains `BC7_UNORM`, `BC7_SRGB`, `BC5_UNORM`, `BC4_UNORM`,
+  `ASTC_4x4_UNORM` and `ASTC_4x4_SRGB`, sampled and copied only.
+  `Device::SupportsFormat` says which the GPU has: the Vulkan device enables
+  `textureCompressionBC` and `textureCompressionASTC_LDR` where present, the
+  WebGPU one asks for `texture-compression-bc` and
+  `texture-compression-astc`. A texture in a format the GPU lacks is not
+  made (logged).
+- `rhi::BlockOf(Format)` gives a format's `FormatBlock`: the texels and
+  bytes of a block (one texel for an uncompressed format), and from them a
+  row's and a level's bytes and whether a rectangle is whole blocks. Every
+  upload, copy and read of a compressed texture is in tight rows of blocks,
+  a level's last row and column whole blocks whatever its size.
+- `CreateTextureFromBakedMips` takes the compressed formats, whole chains
+  only: no `firstMipCount`, since a blit cannot scale blocks up. On WebGPU a
+  compressed texture's own size is whole blocks (WebGPU's rule).
+- `Device::CopyTextureLevels` copies whole levels of one texture into
+  another of the same format on the GPU, with the uploads and before any
+  work submitted after it: what a texture made again with more or fewer
+  levels keeps.
 
 - `CommandList::CopyTextureToBuffer` takes `depth`: a 3D texture copies that
   many slices from its first, each `height` rows after the last (Vulkan and

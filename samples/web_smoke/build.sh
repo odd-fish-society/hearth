@@ -17,7 +17,7 @@ HEARTH=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 LOOM=${LOOM:-$HEARTH/.kiln/deps/loom}
 mkdir -p "$OUT/obj"
 
-FLAGS="-m64 -pthread -std=c++20 -O2 -DHEARTH_PLATFORM_WEB -DHEARTH_ENABLE_ASSERTS -I$HEARTH/include -isystem $LOOM/include -isystem $PKG/webgpu/include"
+FLAGS="-m64 -pthread -std=c++20 -O2 -DHEARTH_PLATFORM_WEB -DHEARTH_ENABLE_ASSERTS -DHEARTH_GPU_DEBUG -I$HEARTH/include -isystem $LOOM/include -isystem $PKG/webgpu/include"
 OBJS=""
 for src in "$HEARTH"/src/core/*.cpp "$HEARTH"/src/default_host/*.cpp "$HEARTH"/src/platform/web/*.cpp \
 	"$HEARTH"/src/rhi/*.cpp "$HEARTH"/src/rhi/webgpu/*.cpp "$HEARTH"/samples/web_smoke/WebSmoke.cpp; do

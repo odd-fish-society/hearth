@@ -1,0 +1,36 @@
+#version 450
+#extension GL_EXT_nonuniform_qualifier : require
+
+// The RHI self-test's texel reader: texels of one level of a 2D texture,
+// each fetched as the sampler decodes it, u_Step texels apart from
+// (u_First, u_First), a row of u_Columns after another.
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform PushConstants
+{
+	uint u_Columns;
+	uint u_Rows;
+	uint u_Mip;
+	uint u_Step;
+	uint u_First;
+	uint u_Pad[3];
+	uint r_Texture; // Texture
+	uint r_Out;     // BufferRW
+} pc;
+
+layout(set = 0, binding = 0) uniform sampler2D u_Textures[];
+layout(set = 0, binding = 1) buffer OutBlock
+{
+	vec4 values[];
+} u_Out[];
+
+void main()
+{
+	const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 64u * gl_NumWorkGroups.x;
+	if (i < pc.u_Columns * pc.u_Rows)
+	{
+		const ivec2 texel = ivec2(i % pc.u_Columns, i / pc.u_Columns) * int(pc.u_Step) + int(pc.u_First);
+		u_Out[pc.r_Out].values[i] = texelFetch(u_Textures[pc.r_Texture], texel, int(pc.u_Mip));
+	}
+}

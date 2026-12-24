@@ -20,10 +20,12 @@
 #include "shaders/rhi_selftest_rayquery.comp.h"
 #include "shaders/rhi_selftest_storage_read.comp.h"
 #include "shaders/rhi_selftest_storage_write.comp.h"
+#include "shaders/rhi_selftest_texels.comp.h"
 #include "shaders/rhi_selftest_uint.frag.h"
 #include "shaders/rhi_selftest_uint.vert.h"
 #include "shaders/rhi_selftest_volume.comp.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -2099,6 +2101,474 @@ device.DestroyBuffer(volumeCopy);
 			wrong += value != 7;
 		CHECK(wrong == 0u);
 		device.DestroyTexture(texture);
+	}
+
+	// ---- Block-compressed textures ----------------------------------------------
+
+	// A block's bits, from the lowest of its first byte.
+	static uint32_t BlockBits(const uint8_t* block, uint32_t first, uint32_t count)
+	{
+		uint32_t value = 0;
+		for (uint32_t i = 0; i < count; ++i)
+			value |= (uint32_t)((block[(first + i) / 8] >> ((first + i) % 8)) & 1u) << i;
+		return value;
+	}
+
+	// How far from the exact fraction a GPU blends BC4's two endpoints, as a
+	// share of their distance: NVIDIA's weights are of 257, 96 where 2/5
+	// asks for 102.8. An endpoint itself, a 0 and a 1 are exact. One that
+	// blends in 8 bits rounds down besides.
+	static constexpr float kBc4WeightError = 0.027f;
+
+	// One texel of a BC4 block (a channel of BC5), and in `slack` how far a
+	// GPU's may be from it.
+	static float DecodeBc4(const uint8_t* block, uint32_t x, uint32_t y, float& slack)
+	{
+		const float a = block[0], b = block[1];
+		const uint32_t index = BlockBits(block, 16 + 3 * (y * 4 + x), 3);
+		if (index < 2)
+			return (index == 0 ? a : b) / 255.0f;
+		if (block[0] > block[1] || index < 6)
+			slack = (kBc4WeightError * std::abs(a - b) + 0.5f) / 255.0f;
+		if (block[0] > block[1])
+			return (a * (float)(8 - index) + b * (float)(index - 1)) / (7.0f * 255.0f);
+		return index == 6 ? 0.0f : index == 7 ? 1.0f : (a * (float)(6 - index) + b * (float)(index - 1)) / (5.0f * 255.0f);
+	}
+
+	// One texel of a BC7 block of mode 6 (one pair of RGBA endpoints, four
+	// index bits a texel), which decodes to exact 8-bit values.
+	static void DecodeBc7Mode6(const uint8_t* block, uint32_t x, uint32_t y, uint8_t texel[4])
+	{
+		static constexpr uint32_t kWeights[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+		const uint32_t at = y * 4 + x;
+		// The first texel's index leaves out its top bit, always 0.
+		const uint32_t weight = kWeights[at == 0 ? BlockBits(block, 65, 3) : BlockBits(block, 64 + 4 * at, 4)];
+		for (uint32_t channel = 0; channel < 4; ++channel)
+		{
+			const uint32_t first = BlockBits(block, 7 + 14 * channel, 7) << 1 | BlockBits(block, 63, 1);
+			const uint32_t second = BlockBits(block, 14 + 14 * channel, 7) << 1 | BlockBits(block, 64, 1);
+			texel[channel] = (uint8_t)((first * (64 - weight) + second * weight + 32) >> 6);
+		}
+	}
+
+	static float SrgbToLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
+
+	// A level of random blocks the decoders above read, the same every run.
+	static std::vector<uint8_t> RandomBlocks(Format format, uint32_t width, uint32_t height, uint32_t seed)
+	{
+		std::vector<uint8_t> bytes(BlockOf(format).LevelBytes(width, height));
+		uint32_t state = seed * 2654435761u + 1u;
+		for (uint8_t& byte : bytes)
+		{
+			state = state * 1664525u + 1013904223u;
+			byte = (uint8_t)(state >> 24);
+		}
+		for (size_t block = 0; block < bytes.size(); block += BlockOf(format).Bytes)
+		{
+			if (format == Format::BC7_UNORM || format == Format::BC7_SRGB)
+				bytes[block] = (uint8_t)((bytes[block] & 0x80u) | 0x40u);
+			// One colour a block (a void extent), its 16 bits a channel an
+			// 8-bit value's, for a GPU that decodes to 8.
+			else if (format == Format::ASTC_4x4_UNORM || format == Format::ASTC_4x4_SRGB)
+			{
+				static constexpr uint8_t kVoidExtent[8] = { 0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+				std::memcpy(&bytes[block], kVoidExtent, sizeof kVoidExtent);
+				for (size_t channel = block + 8; channel < block + 16; channel += 2)
+					bytes[channel + 1] = bytes[channel];
+			}
+		}
+		return bytes;
+	}
+
+	// The texel at (x, y) of a level, as the sampler gives it, and how far a
+	// GPU's may be from it.
+	static void DecodeTexel(Format format, const std::vector<uint8_t>& level, uint32_t width, uint32_t x, uint32_t y, float texel[4], float slack[4])
+	{
+		const FormatBlock layout = BlockOf(format);
+		const uint8_t* block = &level[y / layout.Height * layout.RowBytes(width) + (size_t)(x / layout.Width) * layout.Bytes];
+		texel[0] = texel[1] = texel[2] = 0.0f;
+		texel[3] = 1.0f;
+		slack[0] = slack[1] = slack[2] = slack[3] = 0.0f;
+		if (format == Format::R8G8B8A8_UNORM)
+		{
+			for (uint32_t channel = 0; channel < 4; ++channel)
+				texel[channel] = block[channel] / 255.0f;
+		}
+		else if (format == Format::BC4_UNORM)
+			texel[0] = DecodeBc4(block, x % 4, y % 4, slack[0]);
+		else if (format == Format::BC5_UNORM)
+		{
+			texel[0] = DecodeBc4(block, x % 4, y % 4, slack[0]);
+			texel[1] = DecodeBc4(block + 8, x % 4, y % 4, slack[1]);
+		}
+		else if (format == Format::BC7_UNORM || format == Format::BC7_SRGB)
+		{
+			uint8_t bytes[4];
+			DecodeBc7Mode6(block, x % 4, y % 4, bytes);
+			for (uint32_t channel = 0; channel < 4; ++channel)
+				texel[channel] = bytes[channel] / 255.0f;
+		}
+		else
+		{
+			for (uint32_t channel = 0; channel < 4; ++channel)
+				texel[channel] = (float)(block[8 + 2 * channel] | block[9 + 2 * channel] << 8) / 65535.0f;
+		}
+		if (format == Format::BC7_SRGB || format == Format::ASTC_4x4_SRGB)
+			for (uint32_t channel = 0; channel < 3; ++channel)
+			{
+				// A GPU's curve may be half an 8-bit step of the encoded
+				// value off.
+				const float linear = SrgbToLinear(texel[channel]);
+				slack[channel] = SrgbToLinear(texel[channel] + 0.5f / 255.0f) - linear;
+				texel[channel] = linear;
+			}
+	}
+
+	// Fetches levels' texels in a compute shader and compares them with the
+	// CPU's decode.
+	class TexelReader
+	{
+	public:
+		explicit TexelReader(Gpu& gpu) : m_Gpu(gpu)
+		{
+			VulkanRhiDevice& device = gpu.Rhi;
+			m_Shader = device.CreateShader(std::span<const uint32_t>(kRhiSelftestTexelsSpirv), ShaderStage::Compute, "rhi_selftest_texels.comp");
+			static constexpr ResourceSlot kSlots[] = {
+				{ .Kind = ResourceKind::Texture, .Name = "texture" },
+				{ .Kind = ResourceKind::BufferRW, .Name = "out" },
+			};
+			ComputePipelineDesc desc;
+			desc.ComputeShader = m_Shader;
+			desc.PushConstantSize = 10 * sizeof(uint32_t);
+			desc.Resources = { kSlots, 8 * sizeof(uint32_t) };
+			m_Pipeline = device.CreateComputePipeline(desc, "texels");
+			BufferDesc outDesc;
+			outDesc.Size = (uint64_t)kSide * kSide * 4 * sizeof(float);
+			outDesc.HostVisible = true;
+			outDesc.Usage = BufferUsage::Storage;
+			m_Out = device.CreateBuffer(outDesc, "texels");
+		}
+
+		~TexelReader()
+		{
+			m_Gpu.Rhi.DestroyBuffer(m_Out);
+			m_Gpu.Rhi.DestroyPipeline(m_Pipeline);
+			m_Gpu.Rhi.DestroyShader(m_Shader);
+		}
+
+		// The largest difference of any channel between the level's texels
+		// (at most kSide a side, spread over it) and its blocks' decode,
+		// beyond a texel's slack.
+		float WorstError(TextureHandle texture, Format format, uint32_t mip, uint32_t width, uint32_t height, const std::vector<uint8_t>& level)
+		{
+			VulkanRhiDevice& device = m_Gpu.Rhi;
+			// The step is odd, so every place in a block is read.
+			const uint32_t largest = std::max(width, height);
+			const uint32_t step = largest <= kSide ? 1u : (largest / kSide) | 1u;
+			const uint32_t columns = std::min(width / step + (step == 1 ? 0u : 1u), kSide), rows = std::min(height / step + (step == 1 ? 0u : 1u), kSide);
+			m_Gpu.BeginFrame(++m_Frame);
+			rg::TransientTexturePool pool;
+			rg::RenderGraph graph(pool);
+			const rg::RGTexture in = graph.Import(texture, TextureState::ShaderRead);
+			const rg::RGBuffer out = graph.ImportBuffer(m_Out, BufferState::Undefined);
+			auto& read = graph.AddPass("Read texels");
+			read.Read(in, TextureState::ShaderRead);
+			read.Write(out, BufferState::ComputeWrite);
+			read.SetExecute([=, this](CommandList& list, const rg::PassResources&) {
+				list.BindPipeline(m_Pipeline);
+				const uint32_t push[8] = { columns, rows, mip, step, 0, 0, 0, 0 };
+				list.PushConstants(kPushStageCompute, 0, push, sizeof push);
+				const ResourceBinding bindings[] = { ResourceBinding::Of(texture), ResourceBinding::Of(m_Out) };
+				list.SetResources(bindings);
+				list.Dispatch(kSide / 64, (columns * rows + kSide - 1) / kSide, 1);
+			});
+			auto& readback = graph.AddPass("Readback");
+			readback.Write(out, BufferState::HostRead);
+			graph.Compile();
+			m_Gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+			const float* values = static_cast<const float*>(device.GetBufferMappedData(m_Out));
+			REQUIRE(values != nullptr);
+			float worst = 0.0f;
+			for (uint32_t y = 0; y < rows; ++y)
+				for (uint32_t x = 0; x < columns; ++x)
+				{
+					float expected[4], slack[4];
+					DecodeTexel(format, level, width, x * step, y * step, expected, slack);
+					for (uint32_t channel = 0; channel < 4; ++channel)
+						worst = std::max(worst, std::abs(values[(y * columns + x) * 4 + channel] - expected[channel]) - slack[channel]);
+				}
+			return worst;
+		}
+
+	private:
+		static constexpr uint32_t kSide = 256;
+		Gpu& m_Gpu;
+		ShaderHandle m_Shader;
+		PipelineHandle m_Pipeline;
+		BufferHandle m_Out;
+		uint32_t m_Frame = 0;
+	};
+
+	static constexpr Format kCompressedFormats[] = { Format::BC7_UNORM, Format::BC7_SRGB, Format::BC5_UNORM, Format::BC4_UNORM, Format::ASTC_4x4_UNORM,
+		Format::ASTC_4x4_SRGB };
+	static constexpr TextureUsage kUploaded = TextureUsage::Sampled | TextureUsage::CopySrc | TextureUsage::CopyDst;
+	// Half a step of 8 bits, for the decoders that interpolate in 8 bits.
+	static constexpr float kDecodeTolerance = 0.6f / 255.0f;
+
+	static std::vector<std::vector<uint8_t>> RandomChain(Format format, uint32_t width, uint32_t height, uint32_t seed)
+	{
+		std::vector<std::vector<uint8_t>> levels;
+		for (uint32_t mip = 0; mip == 0 || std::max(width, height) >> mip != 0; ++mip)
+			levels.push_back(RandomBlocks(format, std::max(width >> mip, 1u), std::max(height >> mip, 1u), seed + mip));
+		return levels;
+	}
+
+	TEST_CASE("rhi: a format's block gives the layout of its levels, regions and texels")
+	{
+		CHECK(BlockOf(Format::R8G8B8A8_UNORM).LevelBytes(17, 9) == 17u * 9u * 4u);
+		CHECK(BlockOf(Format::R16G16B16A16_SFLOAT).LevelBytes(4, 4, 4) == 512u);
+		CHECK(BlockOf(Format::BC7_SRGB).LevelBytes(17, 9) == 5u * 3u * 16u);
+		CHECK(BlockOf(Format::BC4_UNORM).LevelBytes(1, 1) == 8u);
+		CHECK(BlockOf(Format::BC5_UNORM).RowBytes(4096) == 16384u);
+		CHECK(TexelBytes(Format::R16G16B16A16_SFLOAT) == 8u);
+		CHECK(TexelBytes(Format::BC7_UNORM) == 0u);
+		CHECK(TexelBytes(Format::D32_SFLOAT) == 0u);
+		const FormatBlock block = BlockOf(Format::BC7_UNORM);
+		CHECK(block.HoldsRegion(17, 9, 4, 4, 8, 4));
+		CHECK(block.HoldsRegion(17, 9, 16, 8, 1, 1)); // ends at the edge
+		CHECK_FALSE(block.HoldsRegion(17, 9, 2, 0, 4, 4));
+		CHECK_FALSE(block.HoldsRegion(17, 9, 0, 0, 6, 4));
+		CHECK_FALSE(block.HoldsRegion(17, 9, 16, 8, 4, 4)); // past the edge
+		CHECK(BlockOf(Format::R8_UNORM).HoldsRegion(17, 9, 3, 1, 5, 2));
+	}
+
+	TEST_CASE("rhi gpu: block-compressed chains upload and sample as their blocks decode, at every size")
+	{
+		ValidationSink sink;
+		Gpu gpu(&sink);
+		VulkanRhiDevice& device = gpu.Rhi;
+		{
+			TexelReader reader(gpu);
+			// The reader itself, on a texture with nothing to decode.
+			const std::vector<std::vector<uint8_t>> plain = RandomChain(Format::R8G8B8A8_UNORM, 17, 9, 3);
+			const TextureHandle control = device.CreateTextureFromBakedMips(17, 9, plain, Format::R8G8B8A8_UNORM, "control");
+			CHECK(reader.WorstError(control, Format::R8G8B8A8_UNORM, 0, 17, 9, plain[0]) <= kDecodeTolerance);
+			CHECK(reader.WorstError(control, Format::R8G8B8A8_UNORM, 2, 4, 2, plain[2]) <= kDecodeTolerance);
+			device.DestroyTexture(control);
+			uint32_t formats = 0;
+			for (const Format format : kCompressedFormats)
+			{
+				CHECK_FALSE(device.SupportsFormat(format, TextureUsage::ColorTarget));
+				CHECK_FALSE(device.SupportsFormat(format, TextureUsage::Storage));
+				if (!device.SupportsFormat(format, kUploaded))
+				{
+					// Refused, not made in a format the GPU lacks.
+					CHECK_FALSE(IsValid(device.CreateTextureFromBakedMips(4, 4, { RandomBlocks(format, 4, 4, 1) }, format, "not on this GPU")));
+					continue;
+				}
+				++formats;
+				struct Size
+				{
+					uint32_t Width, Height;
+				};
+				for (const Size size : { Size{ 1, 1 }, Size{ 17, 9 }, Size{ 4096, 4096 } })
+				{
+					const std::vector<std::vector<uint8_t>> levels = RandomChain(format, size.Width, size.Height, (uint32_t)format);
+					const TextureHandle texture = device.CreateTextureFromBakedMips(size.Width, size.Height, levels, format, "compressed");
+					REQUIRE(IsValid(texture));
+					for (uint32_t mip = 0; mip < levels.size(); ++mip)
+					{
+						INFO("format " << (uint32_t)format << ", " << size.Width << "x" << size.Height << ", level " << mip);
+						CHECK(reader.WorstError(texture, format, mip, std::max(size.Width >> mip, 1u), std::max(size.Height >> mip, 1u), levels[mip])
+							<= kDecodeTolerance);
+					}
+					// Read back, the blocks are the ones sent.
+					uint32_t width = 0, height = 0;
+					CHECK(ReadBack(device, texture, TextureState::ShaderRead, width, height) == levels[0]);
+					CHECK(width == size.Width);
+					CHECK(height == size.Height);
+					// A coarse prefix cannot be scaled up into blocks.
+					if (levels.size() > 1)
+						CHECK_FALSE(IsValid(device.CreateTextureFromBakedMips(size.Width, size.Height, levels, format, "prefix", 1)));
+					device.DestroyTexture(texture);
+				}
+			}
+			CHECK(formats > 0u);
+		}
+		const std::vector<std::string> errors = ValidationErrors(sink);
+		for (const std::string& message : errors)
+			MESSAGE(message);
+		CHECK(errors.empty());
+	}
+
+	// How a streamed texture changes its finest level: made again a level
+	// larger or smaller, the levels both have copied on the GPU.
+	TEST_CASE("rhi gpu: levels copy between textures of different sizes, inside an upload batch too")
+	{
+		ValidationSink sink;
+		Gpu gpu(&sink);
+		VulkanRhiDevice& device = gpu.Rhi;
+		{
+			TexelReader reader(gpu);
+			for (const Format format : { Format::BC7_SRGB, Format::BC4_UNORM, Format::ASTC_4x4_UNORM, Format::R8G8B8A8_UNORM })
+			{
+				if (!device.SupportsFormat(format, kUploaded))
+					continue;
+				INFO("format " << (uint32_t)format);
+				const std::vector<std::vector<uint8_t>> levels = RandomChain(format, 17, 9, 7);
+				REQUIRE(levels.size() == 5u);
+				const TextureHandle whole = device.CreateTextureFromBakedMips(17, 9, levels, format, "whole");
+				const auto made = [&](uint32_t firstMip) {
+					TextureDesc desc;
+					desc.Width = 17u >> firstMip;
+					desc.Height = 9u >> firstMip;
+					desc.MipLevels = 5u - firstMip;
+					desc.PixelFormat = format;
+					return device.CreateTexture(desc, nullptr, 0, "resized");
+				};
+				// Compared level by level, read back through a view of each.
+				const auto wrongLevels = [&](TextureHandle texture, uint32_t firstMip) {
+					uint32_t wrong = 0;
+					for (uint32_t mip = firstMip; mip < 5; ++mip)
+					{
+						TextureViewDesc viewDesc;
+						viewDesc.BaseMip = mip - firstMip;
+						const TextureHandle view = device.CreateTextureView(texture, viewDesc, "level");
+						uint32_t width = 0, height = 0;
+						wrong += ReadBack(device, view, TextureState::ShaderRead, width, height) != levels[mip];
+						device.DestroyTexture(view);
+					}
+					return wrong;
+				};
+				if (format != Format::R8G8B8A8_UNORM)
+				{
+					// Down a level, and the source destroyed at once.
+					const TextureHandle smaller = made(1);
+					device.CopyTextureLevels(whole, 1, smaller, 0, 4);
+					device.DestroyTexture(whole);
+					CHECK(wrongLevels(smaller, 1) == 0u);
+					// Back up: the kept levels copied and the new one uploaded in one batch.
+					const TextureHandle larger = made(0);
+					device.BeginUploadBatch();
+					device.CopyTextureLevels(smaller, 0, larger, 1, 4);
+					device.SetTextureSubresource(larger, 0, 0, levels[0].data(), levels[0].size());
+					device.EndUploadBatch();
+					CHECK(wrongLevels(larger, 0) == 0u);
+					CHECK(reader.WorstError(larger, format, 0, 17, 9, levels[0]) <= kDecodeTolerance);
+					CHECK(reader.WorstError(larger, format, 4, 1, 1, levels[4]) <= kDecodeTolerance);
+					// Refused, and nothing changes: levels of another size, a
+					// level past the chain, a texture onto itself, a source
+					// made without CopySrc.
+					TextureDesc closedDesc;
+					closedDesc.Width = 17;
+					closedDesc.Height = 9;
+					closedDesc.MipLevels = 5;
+					closedDesc.PixelFormat = format;
+					closedDesc.Usage = TextureUsage::Sampled | TextureUsage::CopyDst;
+					const TextureHandle closed = device.CreateTexture(closedDesc, nullptr, 0, "no CopySrc");
+					device.CopyTextureLevels(closed, 0, larger, 0, 5);
+					device.DestroyTexture(closed);
+					device.CopyTextureLevels(smaller, 1, larger, 1, 1);
+					device.CopyTextureLevels(smaller, 0, larger, 1, 5);
+					device.CopyTextureLevels(larger, 1, larger, 1, 1);
+					CHECK(wrongLevels(larger, 0) == 0u);
+					device.DestroyTexture(smaller);
+					device.DestroyTexture(larger);
+				}
+				else
+				{
+					// An uncompressed chain (made in the sampled state, as a
+					// baked one is) copies the same way.
+					const std::vector<std::vector<uint8_t>> coarse(levels.begin() + 1, levels.end());
+					const std::vector<std::vector<uint8_t>> blank = { std::vector<uint8_t>(128), std::vector<uint8_t>(32), std::vector<uint8_t>(8), std::vector<uint8_t>(4) };
+					const TextureHandle smaller = device.CreateTextureFromBakedMips(8, 4, blank, format, "blank");
+					device.CopyTextureLevels(whole, 1, smaller, 0, 4);
+					CHECK(wrongLevels(smaller, 1) == 0u);
+					device.DestroyTexture(smaller);
+					device.DestroyTexture(whole);
+				}
+			}
+		}
+		const std::vector<std::string> errors = ValidationErrors(sink);
+		for (const std::string& message : errors)
+			MESSAGE(message);
+		CHECK(errors.empty());
+	}
+
+	TEST_CASE("rhi gpu: a block-compressed texture is copied, written and read back by whole blocks")
+	{
+		ValidationSink sink;
+		Gpu gpu(&sink);
+		VulkanRhiDevice& device = gpu.Rhi;
+		const Format format = device.SupportsFormat(Format::BC7_UNORM, kUploaded) ? Format::BC7_UNORM : Format::ASTC_4x4_UNORM;
+		REQUIRE(device.SupportsFormat(format, kUploaded));
+		// 10x6: three blocks across, two down, the last of each partly past
+		// the level's edge.
+		std::vector<uint8_t> source = RandomBlocks(format, 10, 6, 1);
+		std::vector<uint8_t> target = RandomBlocks(format, 10, 6, 2);
+		REQUIRE(source.size() == 96u);
+		TextureDesc desc;
+		desc.Width = 10;
+		desc.Height = 6;
+		desc.PixelFormat = format;
+		const TextureHandle from = device.CreateTexture(desc, source.data(), source.size(), "from");
+		const TextureHandle to = device.CreateTexture(desc, target.data(), target.size(), "to");
+
+		const uint32_t pitch = 256;
+		BufferDesc copyDesc;
+		copyDesc.Size = pitch * 2;
+		copyDesc.Usage = BufferUsage::Readback | BufferUsage::TransferDst;
+		const BufferHandle copied = device.CreateBuffer(copyDesc, "copied blocks");
+		rg::TransientTexturePool pool;
+		rg::RenderGraph graph(pool);
+		const rg::RGTexture src = graph.Import(from, TextureState::ShaderRead);
+		const rg::RGTexture dst = graph.Import(to, TextureState::ShaderRead);
+		const rg::RGBuffer out = graph.ImportBuffer(copied, BufferState::Undefined);
+		auto& copy = graph.AddPass("Copy one block");
+		copy.Read(src, TextureState::TransferSrc);
+		copy.Write(dst, TextureState::TransferDst);
+		copy.SetExecute([=](CommandList& list, const rg::PassResources&) {
+			list.CopyTexture(from, to, { .SrcX = 4, .SrcY = 0, .DstX = 0, .DstY = 0, .Width = 4, .Height = 4 });
+		});
+		auto& toBuffer = graph.AddPass("Copy to a buffer");
+		toBuffer.Read(dst, TextureState::TransferSrc);
+		toBuffer.Write(out, BufferState::TransferDst);
+		toBuffer.SetExecute([=](CommandList& list, const rg::PassResources&) { list.CopyTextureToBuffer(to, copied, 10, 6, pitch); });
+		auto& back = graph.AddPass("Back to sampled");
+		back.Read(dst, TextureState::ShaderRead);
+		back.Write(out, BufferState::HostRead);
+		back.SetExecute([](CommandList&, const rg::PassResources&) {});
+		graph.Compile();
+		gpu.Submit([&](VulkanCommandList& list) { graph.Execute(device, list); });
+		std::memcpy(&target[0], &source[16], 16);
+
+		std::vector<uint8_t> rows;
+		device.ReadBufferAsync(copied, 0, pitch * 2, [&](bool ok, std::vector<uint8_t> bytes) {
+			if (ok)
+				rows = std::move(bytes);
+		});
+		device.WaitIdle();
+		device.Poll();
+		REQUIRE(rows.size() == pitch * 2u);
+		CHECK(std::memcmp(&rows[0], &target[0], 48) == 0);
+		CHECK(std::memcmp(&rows[pitch], &target[48], 48) == 0);
+
+		// The corner block, two texels wide and high in the level.
+		device.SetTextureRegion(to, 0, 0, 8, 4, 2, 2, &source[80], 16);
+		std::memcpy(&target[80], &source[80], 16);
+		// Not on a block: refused.
+		device.SetTextureRegion(to, 0, 0, 2, 0, 4, 4, &source[0], 16);
+		uint32_t width = 0, height = 0;
+		CHECK(ReadBack(device, to, TextureState::ShaderRead, width, height) == target);
+		device.SetTextureData(to, source.data(), source.size());
+		CHECK(ReadBack(device, to, TextureState::ShaderRead, width, height) == source);
+		device.DestroyBuffer(copied);
+		device.DestroyTexture(from);
+		device.DestroyTexture(to);
+		const std::vector<std::string> errors = ValidationErrors(sink);
+		for (const std::string& message : errors)
+			MESSAGE(message);
+		CHECK(errors.empty());
 	}
 
 	TEST_CASE("rhi gpu: a depth layer copies onto another through copy states alone (the depth aspect from the format)")

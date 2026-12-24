@@ -356,6 +356,8 @@ namespace hearth::rhi {
 		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
 		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
 		void UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels) override;
+		/// Copies whole levels between two sampled textures, ordered with the uploads (Device::CopyTextureLevels).
+		void CopyTextureLevels(TextureHandle src, uint32_t srcMip, TextureHandle dst, uint32_t dstMip, uint32_t mipCount) override;
 		void SetTextureSampler(TextureHandle texture, SamplerHandle sampler, TextureState sampledIn = TextureState::ShaderRead) override;
 		uint32_t GetBindlessIndex(TextureHandle handle) override;
 		uint32_t ResourceSetCapacity(const ResourceSlot& slot) override;
@@ -976,6 +978,8 @@ namespace hearth::rhi {
 		};
 		std::vector<PendingRead> m_PendingReads;
 		void RefuseRead(TextureReadCallback done);
+		// A block-compressed texture the GPU cannot make (true, logged).
+		bool RefuseCompressed(Format format, TextureUsage usage, const char* debugName) const;
 		void RefuseRead(BufferReadCallback done);
 		bool BeginRead(uint64_t size, PendingRead& read);
 		void FinishPendingReads(bool shutdown);

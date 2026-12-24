@@ -114,7 +114,8 @@ namespace hearth::rhi::webgpu {
 		// A streamed prefix's finer levels start as the finest resident one
 		// repeated texel by texel (the Vulkan device filters it up), until
 		// UploadTextureMip replaces them. `format` is RGBA8 UNORM or sRGB
-		// (BGRA8 likewise): one level per entry, as many as given (a full
+		// (BGRA8 likewise), or a block-compressed one, whose size is whole
+		// blocks and whose chain comes whole: one level per entry, as many as given (a full
 		// chain is floor(log2(max(width, height))) + 1 levels).
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
 			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount = 0) override;
@@ -133,6 +134,8 @@ namespace hearth::rhi::webgpu {
 		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
 		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
 		void UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels) override;
+		/// Copies whole levels between two sampled textures, ordered with the uploads (Device::CopyTextureLevels).
+		void CopyTextureLevels(TextureHandle src, uint32_t srcMip, TextureHandle dst, uint32_t dstMip, uint32_t mipCount) override;
 		// The state is Vulkan's (a descriptor's layout); WebGPU tracks none.
 		void SetTextureSampler(TextureHandle texture, SamplerHandle sampler, TextureState sampledIn = TextureState::ShaderRead) override;
 		uint32_t GetBindlessIndex(TextureHandle handle) override;
@@ -142,7 +145,9 @@ namespace hearth::rhi::webgpu {
 		uint32_t ResourceSetEntry(TextureHandle texture, SamplerHandle sampler, uint32_t position) override;
 		// The adapter's limits, which the device asked for at creation.
 		DeviceLimits GetLimits() const override;
-		// Core WebGPU's format table, R16G16_UNORM with texture-formats-tier1.
+		// Core WebGPU's format table, R16G16_UNORM with texture-formats-tier1,
+		// the block-compressed families with texture-compression-bc and
+		// texture-compression-astc.
 		bool SupportsFormat(Format format, TextureUsage usage) const override;
 #if defined(HEARTH_GPU_DEBUG)
 		// Where timed labels report (the program's; null: nothing is timed).
@@ -483,6 +488,8 @@ namespace hearth::rhi::webgpu {
 		std::string m_CanvasSelector;
 		WGPULimits m_Limits{};
 		bool m_TextureFormatsTier1 = false;
+		bool m_TextureCompressionBc = false;
+		bool m_TextureCompressionAstc = false;
 		bool m_TimestampQuery = false;
 #if defined(HEARTH_GPU_DEBUG)
 		GpuTimingSink* m_TimingSink = nullptr;

@@ -181,6 +181,10 @@ namespace hearth::rhi {
 		bool IsImageCubeArraySupported() const { return m_ImageCubeArraySupported; }
 		/// Whether each graph pass can count what it pushes through the pipeline (the device feature, in a build with the GPU debug tools).
 		bool IsPipelineStatisticsSupported() const { return !m_PipelineStatisticsPools.empty(); }
+		/// Whether the GPU samples the BC formats (every desktop one does); enabled when present.
+		bool IsTextureCompressionBcSupported() const { return m_TextureCompressionBcSupported; }
+		/// Whether the GPU samples the ASTC formats (phones and a few others); enabled when present.
+		bool IsTextureCompressionAstcSupported() const { return m_TextureCompressionAstcSupported; }
 		/// Turns the per-pass pipeline-statistics queries on or off from the next recorded pass (Device::SetPipelineStatistics).
 		void SetPipelineStatistics(bool enabled) { m_PipelineStatisticsEnabled.store(enabled, std::memory_order_relaxed); }
 
@@ -341,6 +345,8 @@ namespace hearth::rhi {
 		bool m_FillModeNonSolidSupported = false;
 		bool m_ImageCubeArraySupported = false;
 		bool m_PipelineStatisticsQuerySupported = false; // the device feature, enabled when present
+		bool m_TextureCompressionBcSupported = false;
+		bool m_TextureCompressionAstcSupported = false;
 		// The Offscreen mode (the null window) creates the device without
 		// the surface/swapchain extensions and without the
 		// present-capability requirement.

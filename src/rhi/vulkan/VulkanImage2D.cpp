@@ -17,6 +17,33 @@ namespace hearth::rhi {
 	static constexpr VkPipelineStageFlags2 kSampledStages =
 		VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 
+	FormatBlock BlockOf(VkFormat format)
+	{
+		switch (format)
+		{
+		case VK_FORMAT_R8_UNORM: return BlockOf(Format::R8_UNORM);
+		case VK_FORMAT_R8G8B8A8_UNORM:
+		case VK_FORMAT_R8G8B8A8_SRGB:
+		case VK_FORMAT_B8G8R8A8_UNORM:
+		case VK_FORMAT_B8G8R8A8_SRGB:
+		case VK_FORMAT_R16G16_UNORM:
+		case VK_FORMAT_R16G16_SFLOAT:
+		case VK_FORMAT_R32_SFLOAT:
+		case VK_FORMAT_D32_SFLOAT: return BlockOf(Format::R8G8B8A8_UNORM);
+		case VK_FORMAT_R16G16B16A16_SFLOAT:
+		case VK_FORMAT_R32G32_SFLOAT: return BlockOf(Format::R16G16B16A16_SFLOAT);
+		case VK_FORMAT_R32G32B32_SFLOAT: return BlockOf(Format::R32G32B32_SFLOAT);
+		case VK_FORMAT_R32G32B32A32_SFLOAT: return BlockOf(Format::R32G32B32A32_SFLOAT);
+		case VK_FORMAT_BC4_UNORM_BLOCK: return BlockOf(Format::BC4_UNORM);
+		case VK_FORMAT_BC5_UNORM_BLOCK:
+		case VK_FORMAT_BC7_UNORM_BLOCK:
+		case VK_FORMAT_BC7_SRGB_BLOCK:
+		case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
+		case VK_FORMAT_ASTC_4x4_SRGB_BLOCK: return BlockOf(Format::BC7_UNORM);
+		default: return {};
+		}
+	}
+
 	static uint32_t CalculateMipCount(uint32_t width, uint32_t height)
 	{
 		return (uint32_t)std::floor(std::log2((double)std::max(width, height))) + 1;
@@ -93,6 +120,7 @@ namespace hearth::rhi {
 		m_Layers = std::max(layers, 1u);
 		m_Cube = cube;
 		m_Depth = HasUsage(usage, TextureUsage::DepthTarget);
+		m_CopySource = HasUsage(usage, TextureUsage::CopySrc);
 		m_Format = format;
 		m_ViewDimension = volume ? TextureDimension::Texture3D
 			: cube ? (m_Layers > 6 ? TextureDimension::CubeArray : TextureDimension::Cube)
@@ -196,27 +224,28 @@ namespace hearth::rhi {
 		m_CurrentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 	}
 
-	void VulkanImage2D::UploadSubresource(uint32_t mip, uint32_t layer, const void* data, uint64_t size, uint32_t texelBytes)
+	void VulkanImage2D::UploadSubresource(uint32_t mip, uint32_t layer, const void* data, uint64_t size)
 	{
 		HEARTH_ZONE_FUNCTION();
 		HEARTH_ASSERT(mip < m_MipLevels && layer < m_Layers, "UploadSubresource: the mip or layer is out of range");
 		const uint32_t width = std::max(m_Width >> mip, 1u);
 		const uint32_t height = std::max(m_Height >> mip, 1u);
 		const uint32_t slices = std::max(m_VolumeDepth >> mip, 1u);
-		const uint64_t levelBytes = (uint64_t)width * height * slices * texelBytes;
-		HEARTH_ASSERT(texelBytes != 0 && size == levelBytes, "UploadSubresource: the bytes are not the level's tight rows (a 3D level's every slice)");
-		if (mip >= m_MipLevels || layer >= m_Layers || texelBytes == 0 || size != levelBytes)
+		const uint64_t levelBytes = m_Depth ? 0 : BlockOf(m_Format).LevelBytes(width, height, slices);
+		HEARTH_ASSERT(levelBytes != 0 && size == levelBytes, "UploadSubresource: the bytes are not the level's tight rows (a 3D level's every slice)");
+		if (mip >= m_MipLevels || layer >= m_Layers || levelBytes == 0 || size != levelBytes)
 			return;
 		Upload(mip, layer, { 0, 0, 0 }, { width, height, slices }, data, size);
 	}
 
 	void VulkanImage2D::UploadRegion(uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* data,
-		uint64_t size, uint32_t texelBytes)
+		uint64_t size)
 	{
 		HEARTH_ZONE_FUNCTION();
-		const bool inLevel = mip < m_MipLevels && layer < m_Layers && m_VolumeDepth <= 1 && width > 0 && height > 0
-			&& (uint64_t)x + width <= std::max(m_Width >> mip, 1u) && (uint64_t)y + height <= std::max(m_Height >> mip, 1u);
-		const bool tight = texelBytes != 0 && size == (uint64_t)width * height * texelBytes;
+		const FormatBlock block = BlockOf(m_Format);
+		const bool inLevel = mip < m_MipLevels && layer < m_Layers && m_VolumeDepth <= 1 && !m_Depth
+			&& block.HoldsRegion(std::max(m_Width >> mip, 1u), std::max(m_Height >> mip, 1u), x, y, width, height);
+		const bool tight = block.Bytes != 0 && size == block.LevelBytes(width, height);
 		if (!inLevel || !tight)
 		{
 			HEARTH_LOG_ERROR(::hearth::LogVulkan, "SetTextureRegion refused: mip {} layer {}, {}x{} at ({}, {}), {} bytes (the image is {}x{}x{}, {} mips, {} layers)",
@@ -272,6 +301,52 @@ namespace hearth::rhi {
 
 		if (!device.BatchRetireStaging(staging.GetHandle(), staging.GetAllocation()))
 			staging.Shutdown();
+	}
+
+	void VulkanImage2D::CopyLevelsFrom(const VulkanImage2D& source, uint32_t sourceMip, uint32_t mip, uint32_t mipCount)
+	{
+		HEARTH_ZONE_FUNCTION();
+		VulkanDevice& device = *m_RhiDevice->GetVulkan();
+		VkCommandBuffer cmd = device.BeginSingleTimeCommands();
+		// Both images' levels between the sampled layout and the copy's.
+		// Whatever wrote or sampled them before, at any stage, comes first.
+		const auto transition = [&](bool toCopy) {
+			VkImageMemoryBarrier2 barriers[2]{};
+			for (uint32_t i = 0; i < 2; ++i)
+			{
+				const bool from = i == 0;
+				const VkImageLayout copyLayout = from ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+				const VkAccessFlags2 copyAccess = from ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_TRANSFER_WRITE_BIT;
+				VkImageMemoryBarrier2& barrier = barriers[i];
+				barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+				barrier.srcStageMask = toCopy ? kSampledStages : VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+				barrier.srcAccessMask = toCopy ? VK_ACCESS_2_SHADER_READ_BIT : (from ? VK_ACCESS_2_NONE : copyAccess);
+				barrier.dstStageMask = toCopy ? VK_PIPELINE_STAGE_2_TRANSFER_BIT : kSampledStages;
+				barrier.dstAccessMask = toCopy ? copyAccess : VK_ACCESS_2_SHADER_READ_BIT;
+				barrier.oldLayout = toCopy ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : copyLayout;
+				barrier.newLayout = toCopy ? copyLayout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				barrier.image = from ? source.m_Image : m_Image;
+				barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, from ? sourceMip : mip, mipCount, 0, m_Layers };
+			}
+			VkDependencyInfo dependency{};
+			dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+			dependency.imageMemoryBarrierCount = 2;
+			dependency.pImageMemoryBarriers = barriers;
+			vkCmdPipelineBarrier2(cmd, &dependency);
+		};
+		transition(true);
+		std::vector<VkImageCopy> regions(mipCount);
+		for (uint32_t i = 0; i < mipCount; ++i)
+		{
+			regions[i].srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, sourceMip + i, 0, m_Layers };
+			regions[i].dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip + i, 0, m_Layers };
+			regions[i].extent = { std::max(m_Width >> (mip + i), 1u), std::max(m_Height >> (mip + i), 1u), 1 };
+		}
+		vkCmdCopyImage(cmd, source.m_Image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, mipCount, regions.data());
+		transition(false);
+		device.EndSingleTimeCommands(cmd);
 	}
 
 	void VulkanImage2D::CreateImageRenderTarget(uint32_t width, uint32_t height, VkFormat format, bool depthTarget)
@@ -692,13 +767,14 @@ namespace hearth::rhi {
 		HEARTH_ASSERT(width == m_Width && height == m_Height, "VulkanImage2D: UpdateBakedMips dims don't match the allocated image - a re-cook of the same source always keeps its dimensions!");
 		HEARTH_ASSERT(mipLevels.size() == m_MipLevels, "VulkanImage2D: baked mip level count doesn't match what CreateImage was told to allocate!");
 
-		// Each level must carry exactly levelWidth*levelHeight*4 bytes, or
+		// Each level must carry exactly its size in the image's format, or
 		// the per-level copy offsets below would silently misalign.
+		const FormatBlock block = BlockOf(m_Format);
 		uint32_t checkWidth = m_Width;
 		uint32_t checkHeight = m_Height;
 		for (uint32_t level = 0; level < m_MipLevels; level++)
 		{
-			HEARTH_ASSERT(mipLevels[level].size() == (size_t)checkWidth * checkHeight * 4, "VulkanImage2D: baked mip level byte size doesn't match its dimensions!");
+			HEARTH_ASSERT(mipLevels[level].size() == block.LevelBytes(checkWidth, checkHeight), "VulkanImage2D: baked mip level byte size doesn't match its dimensions!");
 			checkWidth = checkWidth > 1 ? checkWidth / 2 : 1;
 			checkHeight = checkHeight > 1 ? checkHeight / 2 : 1;
 		}
@@ -1007,7 +1083,7 @@ namespace hearth::rhi {
 			levelWidth = levelWidth > 1 ? levelWidth / 2 : 1;
 			levelHeight = levelHeight > 1 ? levelHeight / 2 : 1;
 		}
-		HEARTH_ASSERT(pixels.size() == (size_t)levelWidth * levelHeight * 4, "VulkanImage2D: UploadMipLevel byte size doesn't match its level dimensions!");
+		HEARTH_ASSERT(pixels.size() == BlockOf(m_Format).LevelBytes(levelWidth, levelHeight), "VulkanImage2D: UploadMipLevel byte size doesn't match its level dimensions!");
 
 		VulkanBuffer staging;
 		staging.Init(device, pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanBuffer::Memory::HostWrite, "Streaming Mip Upload Staging Buffer");
@@ -1082,6 +1158,13 @@ namespace hearth::rhi {
 	{
 		HEARTH_ZONE_FUNCTION();
 
+		// No blit makes a compressed image's other levels: only the first
+		// is written.
+		if (BlockOf(m_Format).Compressed())
+		{
+			UploadSubresource(0, 0, data, size);
+			return;
+		}
 		uint32_t expectedSize = m_Width * m_Height * 4;
 		HEARTH_ASSERT(size == expectedSize, "Data Must Be Entire Texture!");
 

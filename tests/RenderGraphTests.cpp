@@ -62,6 +62,7 @@ namespace hearth::rg_tests {
 		rhi::TextureHandle CreateTextureView(rhi::TextureHandle, const rhi::TextureViewDesc&, const char*) override { return {}; }
 		void UpdateTextureBakedMips(rhi::TextureHandle, const std::vector<std::vector<uint8_t>>&) override {}
 		void UploadTextureMip(rhi::TextureHandle, uint32_t, const std::vector<uint8_t>&) override {}
+		void CopyTextureLevels(rhi::TextureHandle, uint32_t, rhi::TextureHandle, uint32_t, uint32_t) override {}
 		void SetTextureSampler(rhi::TextureHandle, rhi::SamplerHandle, rhi::TextureState) override {}
 		uint32_t GetBindlessIndex(rhi::TextureHandle) override { return 0; }
 		uint32_t ResourceSetCapacity(const rhi::ResourceSlot&) override { return 0; }

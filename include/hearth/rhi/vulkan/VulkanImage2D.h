@@ -23,10 +23,15 @@ namespace hearth::rhi {
 		}
 	}
 
-	// A sampled 2D image in the global bindless set: always RGBA8 (the one
+	// How a Vulkan format's texels are laid out (rhi::BlockOf); no bytes for
+	// one the RHI has no format for.
+	FormatBlock BlockOf(VkFormat format);
+
+	// A sampled 2D image in the global bindless set: RGBA8 (the one
 	// four-channel format every conformant driver supports; three-channel
 	// formats are optional), with a full mip chain built by blits, or a
-	// baked chain uploaded level by level, or a render target of any format,
+	// baked chain (RGBA8 or block-compressed) uploaded level by level, or a
+	// render target of any format,
 	// or a layered image (a cube, or a colour target with a mip chain) or a
 	// volume of any colour format whose subresources are written one at a
 	// time.
@@ -84,7 +89,8 @@ namespace hearth::rhi {
 		// A 3D image's slices at level 0 (1 for every other image).
 		uint32_t GetVolumeDepth() const { return m_VolumeDepth; }
 
-		// The whole image's RGBA8 pixels; the mip chain is rebuilt.
+		// The whole image's RGBA8 pixels; the mip chain is rebuilt. A
+		// block-compressed image takes its first level alone.
 		void SetData(const void* data, uint32_t size);
 
 		void UpdateBakedMips(uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels);
@@ -94,17 +100,20 @@ namespace hearth::rhi {
 		// back - the whole-image layout tracker stays true at every frame
 		// boundary.
 		void UploadMipLevel(uint32_t level, const std::vector<uint8_t>& pixels);
-		// One mip of one layer, in tight rows of `texelBytes` texels (a 3D
+		// One mip of one layer, in tight rows of the image's format (a 3D
 		// image's level: every slice, in order): that subresource
 		// SHADER_READ -> TRANSFER_DST, the copy, and back. The image must be
 		// sampled (not a plain render target, whose layouts the render graph
 		// owns).
-		void UploadSubresource(uint32_t mip, uint32_t layer, const void* data, uint64_t size, uint32_t texelBytes);
+		void UploadSubresource(uint32_t mip, uint32_t layer, const void* data, uint64_t size);
 		// A rectangle of one mip of one layer of a 2D image (tight rows),
 		// the same transitions as UploadSubresource; the rest of the level
 		// keeps its texels.
-		void UploadRegion(uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* data, uint64_t size,
-			uint32_t texelBytes);
+		void UploadRegion(uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* data, uint64_t size);
+		// Whole levels of another sampled image of the same format, layers
+		// and level sizes, copied on the GPU (Device::CopyTextureLevels,
+		// which checks them); both stay sampled.
+		void CopyLevelsFrom(const VulkanImage2D& source, uint32_t sourceMip, uint32_t mip, uint32_t mipCount);
 
 		uint32_t GetMipLevels() const { return m_MipLevels; }
 		uint32_t GetLayers() const { return m_Layers; }
@@ -112,6 +121,8 @@ namespace hearth::rhi {
 		// How the default view samples.
 		TextureDimension GetViewDimension() const { return m_ViewDimension; }
 		bool IsDepth() const { return m_Depth; }
+		/// Whether the image can be a copy's source (TextureUsage::CopySrc; only a layered or compressed one can lack it).
+		bool IsCopySource() const { return m_CopySource; }
 		VkFormat GetFormat() const { return m_Format; }
 		// The views made of it (VulkanRhiDevice::CreateTextureView), which
 		// must all be gone before it is.
@@ -167,6 +178,7 @@ namespace hearth::rhi {
 		uint32_t m_Layers = 1;
 		bool m_Cube = false;
 		bool m_Depth = false;
+		bool m_CopySource = true;
 		TextureDimension m_ViewDimension = TextureDimension::Texture2D;
 		uint32_t m_ViewCount = 0;
 		uint32_t m_BindlessIndex = 0;

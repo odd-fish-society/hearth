@@ -263,7 +263,12 @@ namespace hearth::rhi {
 		// the `firstMipCount` coarsest levels upload, and every finer level
 		// starts as the finest of them scaled up - a streamed texture's
 		// stand-in until UploadTextureMip brings each finer level. `format` is
-		// RGBA8 UNORM or sRGB (an sRGB one is decoded by the sampler).
+		// RGBA8 UNORM or sRGB (an sRGB one is decoded by the sampler), or a
+		// block-compressed one the device has (SupportsFormat; else logged
+		// and an invalid handle). A block-compressed texture takes no
+		// `firstMipCount`, its levels cannot be scaled up: make it with
+		// CreateTexture and write each level as it arrives. On WebGPU its
+		// width and height are whole blocks.
 		virtual TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
 			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount = 0) = 0;
 		// The same in RGBA8 UNORM.
@@ -284,15 +289,17 @@ namespace hearth::rhi {
 		virtual void SetTextureData(TextureHandle handle, const void* data, uint64_t size) = 0;
 		// One mip of one layer of a texture made with CreateTexture (a cube's
 		// face, a level of a mip chain): its texels in tight rows of the
-		// texture's format (TexelBytes). For a 3D texture `layer` is 0 and
+		// texture's format (BlockOf: rows of blocks for a compressed one).
+		// For a 3D texture `layer` is 0 and
 		// the data is the level's every slice, in order (width x height x
 		// depth texels at that mip). The bytes reach the texture before any
 		// work submitted after the call.
 		virtual void SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size) = 0;
 		// A rectangle of one mip of one layer of a 2D texture made with
 		// CreateTexture: `width` x `height` texels from (x, y), in tight rows
-		// of the texture's format (TexelBytes); the rest of the level keeps
-		// its texels. For editing part of a large texture (a terrain's tiles)
+		// of the texture's format (BlockOf); the rest of the level keeps
+		// its texels. A compressed texture's rectangle is whole blocks, or
+		// ends at the level's edge. For editing part of a large texture (a terrain's tiles)
 		// without sending the whole level. The bytes reach the texture
 		// before any work submitted after the call; a rectangle outside the
 		// level, or a 3D texture, is refused (logged).
@@ -308,8 +315,17 @@ namespace hearth::rhi {
 		virtual TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) = 0;
 		virtual void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) = 0;
 		// One level of a baked texture's mip chain, in place (a streamed
-		// level arriving): `pixels` is the level's RGBA8 texels.
+		// level arriving): `pixels` is the level in the texture's format.
 		virtual void UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels) = 0;
+		// Copies `mipCount` whole levels on the GPU, every layer: level
+		// `srcMip` + i of `src` becomes level `dstMip` + i of `dst`. For a
+		// texture made again with more or fewer levels, which keeps the ones
+		// both have. Two different 2D, cube or array textures the device
+		// made, of one format, whose levels match in size, both sampled now
+		// (`src` with CopySrc); anything else is refused (logged). The
+		// levels are in place before any work submitted after the call, and
+		// `src` may be destroyed at once.
+		virtual void CopyTextureLevels(TextureHandle src, uint32_t srcMip, TextureHandle dst, uint32_t dstMip, uint32_t mipCount) = 0;
 		// The sampler a texture's (or a view's) own descriptor carries - the
 		// one a resource binding without a sampler uses, and on Vulkan the
 		// combined bindless entry shaders index - and the state draws sample
@@ -336,7 +352,9 @@ namespace hearth::rhi {
 		virtual bool IsDeviceThread() const = 0;
 		// Whether a texture of `format` can be made for every use in
 		// `usage` (WebGPU's R16G16_UNORM needs the adapter's
-		// texture-formats-tier1, which the device asks for when offered).
+		// texture-formats-tier1, which the device asks for when offered). The
+		// block-compressed formats are sampled and copied only, BC and ASTC
+		// each where the GPU has them.
 		virtual bool SupportsFormat(Format format, TextureUsage usage) const = 0;
 
 		virtual SamplerHandle CreateSampler(const SamplerDesc& desc, const char* debugName) = 0;

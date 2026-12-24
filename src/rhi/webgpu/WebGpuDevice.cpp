@@ -83,6 +83,12 @@ namespace hearth::rhi::webgpu {
 			case Format::R32G32_SFLOAT: return WGPUTextureFormat_RG32Float;
 			case Format::R32G32B32A32_SFLOAT: return WGPUTextureFormat_RGBA32Float;
 			case Format::R16G16_UNORM: return WGPUTextureFormat_RG16Unorm; // texture-formats-tier1
+			case Format::BC7_UNORM: return WGPUTextureFormat_BC7RGBAUnorm; // texture-compression-bc
+			case Format::BC7_SRGB: return WGPUTextureFormat_BC7RGBAUnormSrgb;
+			case Format::BC5_UNORM: return WGPUTextureFormat_BC5RGUnorm;
+			case Format::BC4_UNORM: return WGPUTextureFormat_BC4RUnorm;
+			case Format::ASTC_4x4_UNORM: return WGPUTextureFormat_ASTC4x4Unorm; // texture-compression-astc
+			case Format::ASTC_4x4_SRGB: return WGPUTextureFormat_ASTC4x4UnormSrgb;
 			default: return WGPUTextureFormat_Undefined;
 			}
 		}
@@ -103,32 +109,22 @@ namespace hearth::rhi::webgpu {
 			case WGPUTextureFormat_RG32Float: return Format::R32G32_SFLOAT;
 			case WGPUTextureFormat_RGBA32Float: return Format::R32G32B32A32_SFLOAT;
 			case WGPUTextureFormat_RG16Unorm: return Format::R16G16_UNORM;
+			case WGPUTextureFormat_BC7RGBAUnorm: return Format::BC7_UNORM;
+			case WGPUTextureFormat_BC7RGBAUnormSrgb: return Format::BC7_SRGB;
+			case WGPUTextureFormat_BC5RGUnorm: return Format::BC5_UNORM;
+			case WGPUTextureFormat_BC4RUnorm: return Format::BC4_UNORM;
+			case WGPUTextureFormat_ASTC4x4Unorm: return Format::ASTC_4x4_UNORM;
+			case WGPUTextureFormat_ASTC4x4UnormSrgb: return Format::ASTC_4x4_SRGB;
 			default: return Format::Undefined;
 			}
 		}
 
-		uint32_t BytesPerPixel(Format format)
-		{
-			switch (format)
-			{
-			case Format::R8_UNORM: return 1;
-			case Format::R16G16_SFLOAT:
-			case Format::R16G16_UNORM:
-			case Format::R32_SFLOAT:
-			case Format::D32_SFLOAT:
-			case Format::B8G8R8A8_UNORM:
-			case Format::B8G8R8A8_SRGB:
-			case Format::R8G8B8A8_UNORM:
-			case Format::R8G8B8A8_SRGB: return 4;
-			case Format::R16G16B16A16_SFLOAT:
-			case Format::R32G32_SFLOAT: return 8;
-			case Format::R32G32B32_SFLOAT: return 12;
-			case Format::R32G32B32A32_SFLOAT: return 16;
-			case Format::R32_UINT:
-			case Format::Undefined: return 0;
-			}
-			return 0;
-		}
+		bool IsDepthFormat(Format format) { return format == Format::D32_SFLOAT; }
+
+		// The texels a copy of `size` texels at a level's edge covers: WebGPU
+		// counts a compressed level in whole blocks, past its own size when
+		// that is not a multiple of four.
+		uint32_t WholeBlocks(uint32_t size, uint32_t block) { return (size + block - 1) / block * block; }
 
 		WGPUVertexFormat ToVertexFormat(Format format)
 		{
@@ -374,10 +370,13 @@ namespace hearth::rhi::webgpu {
 			if (wgpuAdapterGetLimits(adapter, &limits) == WGPUStatus_Success)
 				deviceDesc.requiredLimits = &limits;
 			// The optional features the RHI uses, when the adapter has them:
-			// rg16unorm render targets, and GPU timing.
-			WGPUFeatureName features[2];
+			// rg16unorm render targets, GPU timing, and the compressed
+			// texture families (an adapter has BC, ASTC or both).
+			constexpr WGPUFeatureName kWanted[] = { WGPUFeatureName_TextureFormatsTier1, WGPUFeatureName_TimestampQuery,
+				WGPUFeatureName_TextureCompressionBC, WGPUFeatureName_TextureCompressionASTC };
+			WGPUFeatureName features[std::size(kWanted)];
 			size_t featureCount = 0;
-			for (WGPUFeatureName feature : { WGPUFeatureName_TextureFormatsTier1, WGPUFeatureName_TimestampQuery })
+			for (WGPUFeatureName feature : kWanted)
 				if (wgpuAdapterHasFeature(adapter, feature))
 					features[featureCount++] = feature;
 			deviceDesc.requiredFeatureCount = featureCount;
@@ -443,9 +442,11 @@ namespace hearth::rhi::webgpu {
 		m_Limits = WGPU_LIMITS_INIT;
 		wgpuDeviceGetLimits(m_Device, &m_Limits);
 		m_TextureFormatsTier1 = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureFormatsTier1);
+		m_TextureCompressionBc = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureCompressionBC);
+		m_TextureCompressionAstc = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TextureCompressionASTC);
 		m_TimestampQuery = wgpuDeviceHasFeature(m_Device, WGPUFeatureName_TimestampQuery);
-		HEARTH_LOG_INFO(LogWebGpu, "WebGPU features: texture-formats-tier1 {}, timestamp-query {}", m_TextureFormatsTier1 ? "yes" : "no",
-			m_TimestampQuery ? "yes" : "no");
+		HEARTH_LOG_INFO(LogWebGpu, "WebGPU features: texture-formats-tier1 {}, timestamp-query {}, texture-compression-bc {}, texture-compression-astc {}",
+			m_TextureFormatsTier1 ? "yes" : "no", m_TimestampQuery ? "yes" : "no", m_TextureCompressionBc ? "yes" : "no", m_TextureCompressionAstc ? "yes" : "no");
 		m_PushAlignment = std::max<uint32_t>(m_Limits.minStorageBufferOffsetAlignment, WebGpuCommandList::kMaxPushConstantBytes);
 
 		WGPUBindGroupLayoutDescriptor emptyDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
@@ -740,11 +741,11 @@ namespace hearth::rhi::webgpu {
 	void WebGpuDevice::WriteTextureLevels(WGPUTexture texture, Format format, uint32_t width, uint32_t height,
 		const std::vector<std::vector<uint8_t>>& levels)
 	{
-		const uint32_t bpp = BytesPerPixel(format);
+		const FormatBlock block = BlockOf(format);
 		for (uint32_t mip = 0; mip < levels.size(); ++mip)
 		{
 			const uint32_t w = std::max(width >> mip, 1u), h = std::max(height >> mip, 1u);
-			const uint64_t expected = (uint64_t)w * h * bpp;
+			const uint64_t expected = block.LevelBytes(w, h);
 			if (levels[mip].size() < expected)
 			{
 				HEARTH_LOG_ERROR(LogWebGpu, "texture level {} holds {} bytes of the {} a {}x{} level needs - not written", mip, levels[mip].size(), expected, w, h);
@@ -754,9 +755,9 @@ namespace hearth::rhi::webgpu {
 			dst.texture = texture;
 			dst.mipLevel = mip;
 			WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-			layout.bytesPerRow = w * bpp;
-			layout.rowsPerImage = h;
-			const WGPUExtent3D size{ w, h, 1 };
+			layout.bytesPerRow = (uint32_t)block.RowBytes(w);
+			layout.rowsPerImage = block.Rows(h);
+			const WGPUExtent3D size{ WholeBlocks(w, block.Width), WholeBlocks(h, block.Height), 1 };
 			wgpuQueueWriteTexture(m_Queue, &dst, levels[mip].data(), (size_t)expected, &layout, &size);
 		}
 	}
@@ -774,6 +775,12 @@ namespace hearth::rhi::webgpu {
 				LogOnce(s_Rg16Notice, "R16G16_UNORM (the adapter has no texture-formats-tier1)");
 			HEARTH_LOG_ERROR(LogWebGpu, "texture '{}': format {} cannot be made for usage {:#x} on this adapter - not created", debugName ? debugName : "",
 				(uint32_t)desc.PixelFormat, (uint32_t)desc.Usage);
+			return {};
+		}
+		if (const FormatBlock block = BlockOf(desc.PixelFormat); desc.Width % block.Width != 0 || desc.Height % block.Height != 0)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "texture '{}': WebGPU makes a block-compressed texture only in whole {}x{} blocks, not {}x{} - not created",
+				debugName ? debugName : "", block.Width, block.Height, desc.Width, desc.Height);
 			return {};
 		}
 		const uint32_t mips = std::max(desc.MipLevels, 1u);
@@ -866,6 +873,12 @@ namespace hearth::rhi::webgpu {
 	{
 		if (firstMipCount > 0 && firstMipCount < mipLevels.size())
 		{
+			if (IsBlockCompressed(format))
+			{
+				HEARTH_LOG_ERROR(LogWebGpu, "texture '{}': a block-compressed chain uploads whole, not its {} coarsest levels - not created",
+					debugName ? debugName : "", firstMipCount);
+				return {};
+			}
 			// The resident prefix, and each finer level the finest resident
 			// one repeated (every texel of a level is a 2x2 block of the next
 			// finer one), so every level holds valid texels.
@@ -1040,11 +1053,12 @@ namespace hearth::rhi::webgpu {
 		const uint32_t height = std::max(entry->Height >> mip, 1u);
 		// A 3D texture's level is written whole: every slice, in order.
 		const uint32_t slices = std::max(entry->Depth >> mip, 1u);
-		const uint32_t texelBytes = TexelBytes(entry->PixelFormat);
-		if (mip >= entry->MipLevels || layer >= entry->Layers || texelBytes == 0 || size != (uint64_t)width * height * slices * texelBytes)
+		const FormatBlock block = BlockOf(entry->PixelFormat);
+		const uint64_t levelBytes = IsDepthFormat(entry->PixelFormat) ? 0 : block.LevelBytes(width, height, slices);
+		if (mip >= entry->MipLevels || layer >= entry->Layers || levelBytes == 0 || size != levelBytes)
 		{
-			HEARTH_LOG_ERROR(LogWebGpu, "SetTextureSubresource refused: mip {} layer {}, {} bytes (the level is {}x{}x{} of {}-byte texels, {} mips, {} layers)",
-				mip, layer, size, width, height, slices, texelBytes, entry->MipLevels, entry->Layers);
+			HEARTH_LOG_ERROR(LogWebGpu, "SetTextureSubresource refused: mip {} layer {}, {} bytes (the level is {}x{}x{}, {} bytes, {} mips, {} layers)",
+				mip, layer, size, width, height, slices, levelBytes, entry->MipLevels, entry->Layers);
 			return;
 		}
 		WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
@@ -1052,9 +1066,9 @@ namespace hearth::rhi::webgpu {
 		destination.mipLevel = mip;
 		destination.origin = { 0, 0, layer };
 		WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-		layout.bytesPerRow = width * texelBytes;
-		layout.rowsPerImage = height;
-		const WGPUExtent3D extent{ width, height, slices };
+		layout.bytesPerRow = (uint32_t)block.RowBytes(width);
+		layout.rowsPerImage = block.Rows(height);
+		const WGPUExtent3D extent{ WholeBlocks(width, block.Width), WholeBlocks(height, block.Height), slices };
 		wgpuQueueWriteTexture(m_Queue, &destination, data, (size_t)size, &layout, &extent);
 	}
 
@@ -1068,12 +1082,12 @@ namespace hearth::rhi::webgpu {
 			return;
 		const uint32_t levelWidth = std::max(entry->Width >> mip, 1u);
 		const uint32_t levelHeight = std::max(entry->Height >> mip, 1u);
-		const uint32_t texelBytes = TexelBytes(entry->PixelFormat);
-		if (mip >= entry->MipLevels || layer >= entry->Layers || entry->Depth > 1 || texelBytes == 0 || width == 0 || height == 0
-			|| (uint64_t)x + width > levelWidth || (uint64_t)y + height > levelHeight || size != (uint64_t)width * height * texelBytes)
+		const FormatBlock block = BlockOf(entry->PixelFormat);
+		if (mip >= entry->MipLevels || layer >= entry->Layers || entry->Depth > 1 || block.Bytes == 0 || IsDepthFormat(entry->PixelFormat)
+			|| !block.HoldsRegion(levelWidth, levelHeight, x, y, width, height) || size != block.LevelBytes(width, height))
 		{
-			HEARTH_LOG_ERROR(LogWebGpu, "SetTextureRegion refused: mip {} layer {}, {}x{} at ({}, {}), {} bytes (the level is {}x{} of {}-byte texels, {} mips, {} layers, depth {})",
-				mip, layer, width, height, x, y, size, levelWidth, levelHeight, texelBytes, entry->MipLevels, entry->Layers, entry->Depth);
+			HEARTH_LOG_ERROR(LogWebGpu, "SetTextureRegion refused: mip {} layer {}, {}x{} at ({}, {}), {} bytes (the level is {}x{} in {}x{} blocks of {} bytes, {} mips, {} layers, depth {})",
+				mip, layer, width, height, x, y, size, levelWidth, levelHeight, block.Width, block.Height, block.Bytes, entry->MipLevels, entry->Layers, entry->Depth);
 			return;
 		}
 		// The queue's write takes rows at any pitch (the 256-byte rule is
@@ -1083,9 +1097,9 @@ namespace hearth::rhi::webgpu {
 		destination.mipLevel = mip;
 		destination.origin = { x, y, layer };
 		WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-		layout.bytesPerRow = width * texelBytes;
-		layout.rowsPerImage = height;
-		const WGPUExtent3D extent{ width, height, 1 };
+		layout.bytesPerRow = (uint32_t)block.RowBytes(width);
+		layout.rowsPerImage = block.Rows(height);
+		const WGPUExtent3D extent{ WholeBlocks(width, block.Width), WholeBlocks(height, block.Height), 1 };
 		wgpuQueueWriteTexture(m_Queue, &destination, data, (size_t)size, &layout, &extent);
 	}
 
@@ -1122,6 +1136,53 @@ namespace hearth::rhi::webgpu {
 	{
 		AssertDeviceThread("UploadTextureMip");
 		SetTextureSubresource(handle, mip, 0, pixels.data(), pixels.size());
+	}
+
+	void WebGpuDevice::CopyTextureLevels(TextureHandle src, uint32_t srcMip, TextureHandle dst, uint32_t dstMip, uint32_t mipCount)
+	{
+		AssertDeviceThread("CopyTextureLevels");
+		const TextureEntry* from = m_Textures.Get(src);
+		const TextureEntry* to = m_Textures.Get(dst);
+		const char* refusal = nullptr;
+		if (!from || !to || !from->Owned || !to->Owned || from->Retiring || to->Retiring || from == to)
+			refusal = "two different textures the device made";
+		else if (from->PixelFormat != to->PixelFormat || IsDepthFormat(from->PixelFormat) || from->Layers != to->Layers)
+			refusal = "colour textures of one format and one number of layers";
+		else if (from->Dimension == TextureDimension::Texture3D || to->Dimension == TextureDimension::Texture3D)
+			refusal = "no 3D texture";
+		else if (!(wgpuTextureGetUsage(from->Texture) & WGPUTextureUsage_CopySrc))
+			refusal = "a source made with CopySrc";
+		else if (mipCount == 0 || srcMip + mipCount > from->MipLevels || dstMip + mipCount > to->MipLevels)
+			refusal = "levels both have";
+		else
+			for (uint32_t i = 0; i < mipCount && !refusal; ++i)
+				if (std::max(from->Width >> (srcMip + i), 1u) != std::max(to->Width >> (dstMip + i), 1u)
+					|| std::max(from->Height >> (srcMip + i), 1u) != std::max(to->Height >> (dstMip + i), 1u))
+					refusal = "levels of the same size";
+		if (refusal)
+		{
+			HEARTH_LOG_ERROR(LogWebGpu, "CopyTextureLevels refused ({} levels, {} to {}): it takes {}", mipCount, srcMip, dstMip, refusal);
+			return;
+		}
+		const FormatBlock block = BlockOf(from->PixelFormat);
+		WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(m_Device, nullptr);
+		for (uint32_t i = 0; i < mipCount; ++i)
+		{
+			WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+			source.texture = from->Texture;
+			source.mipLevel = srcMip + i;
+			WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+			destination.texture = to->Texture;
+			destination.mipLevel = dstMip + i;
+			const WGPUExtent3D size{ WholeBlocks(std::max(from->Width >> (srcMip + i), 1u), block.Width),
+				WholeBlocks(std::max(from->Height >> (srcMip + i), 1u), block.Height), from->Layers };
+			wgpuCommandEncoderCopyTextureToTexture(encoder, &source, &destination, &size);
+		}
+		// The queue runs its writes and submissions in call order.
+		WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+		wgpuCommandEncoderRelease(encoder);
+		wgpuQueueSubmit(m_Queue, 1, &commands);
+		wgpuCommandBufferRelease(commands);
 	}
 
 	void WebGpuDevice::SetTextureSampler(TextureHandle texture, SamplerHandle sampler, TextureState)
@@ -1199,6 +1260,20 @@ namespace hearth::rhi::webgpu {
 			if (!m_TextureFormatsTier1)
 				return false;
 			storage = true;
+			break;
+		case Format::BC7_UNORM:
+		case Format::BC7_SRGB:
+		case Format::BC5_UNORM:
+		case Format::BC4_UNORM:
+			if (!m_TextureCompressionBc)
+				return false;
+			render = false;
+			break;
+		case Format::ASTC_4x4_UNORM:
+		case Format::ASTC_4x4_SRGB:
+			if (!m_TextureCompressionAstc)
+				return false;
+			render = false;
 			break;
 		case Format::D32_SFLOAT:
 			// A depth texture takes no queue upload (a texture-to-texture
@@ -1445,11 +1520,6 @@ namespace hearth::rhi::webgpu {
 	}
 
 	namespace {
-
-		bool IsDepthFormat(Format format)
-		{
-			return format == Format::D32_SFLOAT;
-		}
 
 		const char* KindName(ResourceKind kind)
 		{
@@ -2430,7 +2500,8 @@ namespace hearth::rhi::webgpu {
 				endPasses();
 				const BufferEntry* src = m_Buffers.Get(c->Src);
 				const TextureEntry* dst = m_Textures.Get(c->Dst);
-				const uint32_t rowBytes = c->Width * (dst ? BytesPerPixel(dst->PixelFormat) : 0);
+				const FormatBlock block = dst ? BlockOf(dst->PixelFormat) : FormatBlock{};
+				const uint32_t rowBytes = (uint32_t)block.RowBytes(c->Width);
 				const bool volume = dst && dst->Dimension == TextureDimension::Texture3D;
 				if (r.RenderPass || !src || !dst || !dst->Texture || volume || rowBytes == 0 || rowBytes % 256 != 0)
 				{
@@ -2442,10 +2513,10 @@ namespace hearth::rhi::webgpu {
 				WGPUTexelCopyBufferInfo from = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
 				from.buffer = src->Buffer;
 				from.layout.bytesPerRow = rowBytes;
-				from.layout.rowsPerImage = c->Height;
+				from.layout.rowsPerImage = block.Rows(c->Height);
 				WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
 				to.texture = dst->Texture;
-				const WGPUExtent3D size{ c->Width, c->Height, 1 };
+				const WGPUExtent3D size{ WholeBlocks(c->Width, block.Width), WholeBlocks(c->Height, block.Height), 1 };
 				wgpuCommandEncoderCopyBufferToTexture(r.Encoder, &from, &to, &size);
 			}
 			else if (const auto* c = std::get_if<cmd::BeginLabel>(&command))
@@ -2533,7 +2604,8 @@ namespace hearth::rhi::webgpu {
 				to.texture = dst->Texture;
 				to.mipLevel = dst->BaseMip + copy.DstMip;
 				to.origin = { copy.DstX, copy.DstY, dst->BaseLayer + copy.DstLayer };
-				const WGPUExtent3D size{ width, height, copy.LayerCount };
+				const FormatBlock block = BlockOf(src->PixelFormat);
+				const WGPUExtent3D size{ WholeBlocks(width, block.Width), WholeBlocks(height, block.Height), copy.LayerCount };
 				wgpuCommandEncoderCopyTextureToTexture(r.Encoder, &from, &to, &size);
 			}
 			else if (const auto* c = std::get_if<cmd::CopyTextureToBuffer>(&command))
@@ -2541,7 +2613,8 @@ namespace hearth::rhi::webgpu {
 				endPasses();
 				const TextureEntry* src = m_Textures.Get(c->Src);
 				const BufferEntry* dst = m_Buffers.Get(c->Dst);
-				const uint32_t texelRow = c->Width * (src ? BytesPerPixel(src->PixelFormat) : 0);
+				const FormatBlock block = src ? BlockOf(src->PixelFormat) : FormatBlock{};
+				const uint32_t texelRow = (uint32_t)block.RowBytes(c->Width);
 				const uint32_t rowBytes = c->RowPitch ? c->RowPitch : texelRow;
 				const bool volume = src && src->Dimension == TextureDimension::Texture3D;
 				const bool depthOk = volume ? c->Depth >= 1 && c->Depth <= src->Depth : c->Depth == 1;
@@ -2557,8 +2630,8 @@ namespace hearth::rhi::webgpu {
 				WGPUTexelCopyBufferInfo to = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
 				to.buffer = dst->Buffer;
 				to.layout.bytesPerRow = rowBytes;
-				to.layout.rowsPerImage = c->Height;
-				const WGPUExtent3D size{ c->Width, c->Height, c->Depth };
+				to.layout.rowsPerImage = block.Rows(c->Height);
+				const WGPUExtent3D size{ WholeBlocks(c->Width, block.Width), WholeBlocks(c->Height, block.Height), c->Depth };
 				wgpuCommandEncoderCopyTextureToBuffer(r.Encoder, &from, &to, &size);
 			}
 		}
@@ -3055,8 +3128,8 @@ struct Out {
 	{
 		AssertDeviceThread("ReadTextureAsync");
 		const TextureEntry* entry = m_Textures.Get(handle);
-		const uint32_t bpp = entry ? BytesPerPixel(entry->PixelFormat) : 0;
-		if (!entry || !entry->Texture || bpp == 0 || (IsValid(entry->Parent) && entry->Dimension != TextureDimension::Texture2D)
+		const FormatBlock block = entry ? BlockOf(entry->PixelFormat) : FormatBlock{};
+		if (!entry || !entry->Texture || block.Bytes == 0 || (IsValid(entry->Parent) && entry->Dimension != TextureDimension::Texture2D)
 			|| entry->Dimension == TextureDimension::Texture3D)
 		{
 			HEARTH_LOG_ERROR(LogWebGpu, "ReadTextureAsync of an invalid texture, one of an unknown format, a view that is not 2D, or a 3D texture");
@@ -3067,15 +3140,15 @@ struct Out {
 		{
 			TextureReadCallback Done;
 			WGPUBuffer Buffer = nullptr;
-			uint32_t Width = 0, Height = 0, RowBytes = 0, AlignedRow = 0;
+			uint32_t Width = 0, Height = 0, Rows = 0, RowBytes = 0, AlignedRow = 0;
 		};
-		auto* read = new Read{ std::move(done), nullptr, entry->Width, entry->Height, entry->Width * bpp, 0 };
+		auto* read = new Read{ std::move(done), nullptr, entry->Width, entry->Height, block.Rows(entry->Height), (uint32_t)block.RowBytes(entry->Width), 0 };
 		read->AlignedRow = (read->RowBytes + 255) & ~255u;
 
 		WGPUBufferDescriptor bufferDesc = WGPU_BUFFER_DESCRIPTOR_INIT;
 		bufferDesc.label = Label("Hearth texture read");
 		bufferDesc.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
-		bufferDesc.size = (uint64_t)read->AlignedRow * read->Height;
+		bufferDesc.size = (uint64_t)read->AlignedRow * read->Rows;
 		read->Buffer = wgpuDeviceCreateBuffer(m_Device, &bufferDesc);
 
 		WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(m_Device, nullptr);
@@ -3088,8 +3161,8 @@ struct Out {
 		WGPUTexelCopyBufferInfo to = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
 		to.buffer = read->Buffer;
 		to.layout.bytesPerRow = read->AlignedRow;
-		to.layout.rowsPerImage = read->Height;
-		const WGPUExtent3D size{ read->Width, read->Height, 1 };
+		to.layout.rowsPerImage = read->Rows;
+		const WGPUExtent3D size{ WholeBlocks(read->Width, block.Width), WholeBlocks(read->Height, block.Height), 1 };
 		wgpuCommandEncoderCopyTextureToBuffer(encoder, &from, &to, &size);
 		WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
 		wgpuCommandEncoderRelease(encoder);
@@ -3105,12 +3178,12 @@ struct Out {
 			bool ok = status == WGPUMapAsyncStatus_Success;
 			if (ok)
 			{
-				const auto* mapped = static_cast<const uint8_t*>(wgpuBufferGetConstMappedRange(read->Buffer, 0, (size_t)read->AlignedRow * read->Height));
+				const auto* mapped = static_cast<const uint8_t*>(wgpuBufferGetConstMappedRange(read->Buffer, 0, (size_t)read->AlignedRow * read->Rows));
 				ok = mapped != nullptr;
 				if (ok)
 				{
-					pixels.resize((size_t)read->RowBytes * read->Height);
-					for (uint32_t y = 0; y < read->Height; ++y)
+					pixels.resize((size_t)read->RowBytes * read->Rows);
+					for (uint32_t y = 0; y < read->Rows; ++y)
 						std::memcpy(pixels.data() + (size_t)y * read->RowBytes, mapped + (size_t)y * read->AlignedRow, read->RowBytes);
 				}
 				wgpuBufferUnmap(read->Buffer);
@@ -3127,7 +3200,7 @@ struct Out {
 			wgpuBufferRelease(read->Buffer);
 			read->Done(ok, std::move(pixels), read->Width, read->Height);
 		};
-		wgpuBufferMapAsync(read->Buffer, WGPUMapMode_Read, 0, (size_t)read->AlignedRow * read->Height, mapInfo);
+		wgpuBufferMapAsync(read->Buffer, WGPUMapMode_Read, 0, (size_t)read->AlignedRow * read->Rows, mapInfo);
 	}
 
 	void WebGpuDevice::ReadBufferAsync(BufferHandle handle, uint64_t offset, uint64_t size, BufferReadCallback done)

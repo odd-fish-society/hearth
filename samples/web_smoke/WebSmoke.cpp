@@ -33,8 +33,11 @@
 // buffer read, two rows copied at the device's 256-byte pitch into a
 // Readback buffer and read where they lie, a render area's clear of part of a colour and a depth target,
 // a line-fill quad's edges, a uint vertex attribute's every bit, a shader
-// reloaded in place, and (with
-// texture-formats-tier1) an rg16unorm target. The main pass is a timed label:
+// reloaded in place, (with
+// texture-formats-tier1) an rg16unorm target, and each block-compressed
+// format the adapter has (`compressed.<format>`: a chain uploaded and
+// sampled, its levels copied into a smaller texture, one block copied and
+// one written, rows of blocks copied to a buffer). The main pass is a timed label:
 // `hearthSmoke.timedPasses` counts the GPU times the device reported.
 //
 // What it does is reported to the page for a test to check: `hearthSmoke`
@@ -396,6 +399,26 @@ struct Values {
 	return vec4f(textureSampleLevel(cubes, cubesSampler, vec3f(1.0, 0.0, 0.0), 1, 0.0).r, 0.0, 0.0, 1.0);
 }
 )";
+	// A compressed chain's finest level on the left pixel, and on the right
+	// one a level its smaller copy holds.
+	constexpr const char* kCompressedShader = R"(
+@group(0) @binding(0) var whole : texture_2d<f32>;
+@group(0) @binding(1) var wholeSampler : sampler;
+@group(0) @binding(2) var smaller : texture_2d<f32>;
+@group(0) @binding(3) var smallerSampler : sampler;
+
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+	let corner = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+	return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment fn fs(@builtin(position) at : vec4f) -> @location(0) vec4f {
+	if (at.x < 1.0) {
+		return vec4f(textureLoad(whole, vec2i(1, 2), 0).r, 0.0, 0.0, 1.0);
+	}
+	return vec4f(textureLoad(smaller, vec2i(1, 0), 2).r, 0.0, 0.0, 1.0);
+}
+)";
 	// White lines: a line-fill pipeline's quad edges.
 	constexpr const char* kLinesShader = R"(
 @vertex fn vs(@location(0) position : vec2f) -> @builtin(position) vec4f {
@@ -655,6 +678,24 @@ struct Out {
 		rhi::TextureHandle ReloadTarget;
 		rhi::PipelineHandle ReloadPipeline;
 		rhi::TextureHandle Rg16Target;
+		// One block-compressed format the adapter has: a 16x8 chain, the
+		// 8x4 texture its other levels were copied into, a level one of its
+		// blocks is copied and one written into, and what they are read by.
+		struct CompressedCheck
+		{
+			rhi::Format Format = rhi::Format::Undefined;
+			const char* Name = "";
+			std::vector<std::vector<uint8_t>> Levels;
+			rhi::TextureHandle Whole, Smaller, SmallerLast, Target, Drawn;
+			rhi::BufferHandle Rows;
+			rhi::PipelineHandle Pipeline;
+			// What is still to be read, and whether all so far was right.
+			int Reads = 4;
+			bool Good = true;
+			std::string Detail;
+		};
+		std::vector<std::unique_ptr<CompressedCheck>> Compressed;
+		bool CompressedSizeRefused = false;
 		// Two rows of the copy source at the device's copy pitch, read where
 		// they lie; the copy records until the read starts.
 		rhi::BufferHandle PitchedRead;
@@ -725,8 +766,137 @@ struct Out {
 		return device.CreatePipeline(desc, name);
 	}
 
+	// A level of blocks of one value each: `first` and one more for every
+	// block after the first.
+	std::vector<uint8_t> ValueBlocks(rhi::Format format, uint32_t width, uint32_t height, uint32_t first)
+	{
+		const rhi::FormatBlock layout = rhi::BlockOf(format);
+		std::vector<uint8_t> bytes(layout.LevelBytes(width, height));
+		for (size_t at = 0; at < bytes.size(); at += layout.Bytes)
+		{
+			uint8_t* block = &bytes[at];
+			const uint32_t value = first + (uint32_t)(at / layout.Bytes);
+			switch (format)
+			{
+			case rhi::Format::BC4_UNORM: block[0] = block[1] = (uint8_t)value; break;
+			case rhi::Format::BC5_UNORM: block[0] = block[1] = block[8] = block[9] = (uint8_t)value; break;
+			case rhi::Format::BC7_UNORM:
+			case rhi::Format::BC7_SRGB:
+			{
+				// Mode 6: eight 7-bit endpoints from bit 7, then their two
+				// low bits; every index 0.
+				block[0] = 0x40;
+				const auto put = [block](uint32_t bit, uint32_t bits, uint32_t count) {
+					for (uint32_t i = 0; i < count; ++i)
+						block[(bit + i) / 8] |= (uint8_t)(((bits >> i) & 1u) << ((bit + i) % 8));
+				};
+				for (uint32_t endpoint = 0; endpoint < 8; ++endpoint)
+					put(7 + 7 * endpoint, value >> 1, 7);
+				put(63, value & 1u, 1);
+				put(64, value & 1u, 1);
+				break;
+			}
+			default:
+				// ASTC's void extent: one colour, 16 bits a channel.
+				block[0] = 0xFC;
+				block[1] = 0xFD;
+				for (uint32_t i = 2; i < 8; ++i)
+					block[i] = 0xFF;
+				for (uint32_t i = 8; i < 16; ++i)
+					block[i] = (uint8_t)value;
+				break;
+			}
+		}
+		return bytes;
+	}
+
+	constexpr uint32_t CompressedValue(uint32_t mip) { return 40 + 40 * mip; }
+
+	void CreateCompressedChecks(Smoke& smoke)
+	{
+		webgpu::WebGpuDevice& device = *smoke.Device;
+		static const rhi::ResourceSlot slots[] = {
+			{ .Kind = rhi::ResourceKind::Texture, .Name = "whole" },
+			{ .Kind = rhi::ResourceKind::Texture, .Name = "smaller" },
+		};
+		const std::pair<rhi::Format, const char*> formats[] = {
+			{ rhi::Format::BC7_UNORM, "compressed.bc7" }, { rhi::Format::BC7_SRGB, "compressed.bc7srgb" },
+			{ rhi::Format::BC5_UNORM, "compressed.bc5" }, { rhi::Format::BC4_UNORM, "compressed.bc4" },
+			{ rhi::Format::ASTC_4x4_UNORM, "compressed.astc" }, { rhi::Format::ASTC_4x4_SRGB, "compressed.astcsrgb" },
+		};
+		for (const auto& [format, name] : formats)
+		{
+			if (!device.SupportsFormat(format, rhi::TextureUsage::Sampled | rhi::TextureUsage::CopySrc | rhi::TextureUsage::CopyDst))
+				continue;
+			auto check = std::make_unique<Smoke::CompressedCheck>();
+			check->Format = format;
+			check->Name = name;
+			for (uint32_t mip = 0; mip < 5; ++mip)
+				check->Levels.push_back(ValueBlocks(format, std::max(16u >> mip, 1u), std::max(8u >> mip, 1u), CompressedValue(mip)));
+			check->Whole = device.CreateTextureFromBakedMips(16, 8, check->Levels, format, name);
+			rhi::TextureDesc desc;
+			desc.Width = 8;
+			desc.Height = 4;
+			desc.MipLevels = 4;
+			desc.PixelFormat = format;
+			check->Smaller = device.CreateTexture(desc, nullptr, 0, name);
+			device.CopyTextureLevels(check->Whole, 1, check->Smaller, 0, 4);
+			// Refused, and the copied level stays: a source without CopySrc.
+			rhi::TextureDesc closed = desc;
+			closed.Usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::CopyDst;
+			const rhi::TextureHandle uncopied = device.CreateTexture(closed, nullptr, 0, "smoke.noCopySrc");
+			device.CopyTextureLevels(uncopied, 0, check->Smaller, 0, 4);
+			device.DestroyTexture(uncopied);
+			rhi::TextureViewDesc last;
+			last.BaseMip = 2;
+			check->SmallerLast = device.CreateTextureView(check->Smaller, last, name);
+			desc.Width = 16;
+			desc.Height = 8;
+			desc.MipLevels = 1;
+			check->Target = device.CreateTexture(desc, check->Levels[0].data(), check->Levels[0].size(), name);
+			// The last block of the target becomes the second one's.
+			device.SetTextureRegion(check->Target, 0, 0, 12, 4, 4, 4, &check->Levels[0][rhi::BlockOf(format).Bytes], rhi::BlockOf(format).Bytes);
+			rhi::TextureDesc drawn;
+			drawn.Width = 2;
+			drawn.Usage |= rhi::TextureUsage::ColorTarget;
+			check->Drawn = device.CreateTexture(drawn, nullptr, 0, name);
+			rhi::BufferDesc rows;
+			rows.Size = 512;
+			rows.Usage = rhi::BufferUsage::Readback | rhi::BufferUsage::TransferDst;
+			check->Rows = device.CreateBuffer(rows, name);
+			check->Pipeline = FullscreenPipeline(device, kCompressedShader, name, rhi::Format::R8G8B8A8_UNORM, slots);
+			// Not whole blocks: refused by name before WebGPU sees it.
+			desc.Width = 10;
+			if (smoke.Compressed.empty())
+				smoke.CompressedSizeRefused = !rhi::IsValid(device.CreateTexture(desc, nullptr, 0, "smoke.partialBlocks"));
+			smoke.Compressed.push_back(std::move(check));
+		}
+	}
+
+	void RecordCompressedChecks(Smoke& smoke, rhi::CommandList& list)
+	{
+		for (const auto& check : smoke.Compressed)
+		{
+			// The second block of the chain's finest level over the target's third.
+			list.CopyTexture(check->Whole, check->Target, { .SrcX = 4, .DstX = 8, .Width = 4, .Height = 4 });
+			if (!smoke.PitchedReadStarted.load(std::memory_order_acquire))
+				list.CopyTextureToBuffer(check->Whole, check->Rows, 16, 8, 256);
+			rhi::AttachmentDesc colour;
+			colour.Colors[0] = check->Drawn;
+			list.BeginRendering({ &colour, 1 });
+			list.SetViewport(0.0f, 0.0f, 2.0f, 1.0f);
+			list.SetScissor(0, 0, 2, 1);
+			list.BindPipeline(check->Pipeline);
+			const rhi::ResourceBinding bindings[] = { rhi::ResourceBinding::Of(check->Whole), rhi::ResourceBinding::Of(check->Smaller) };
+			list.SetResources(bindings);
+			list.Draw(3);
+			list.EndRendering();
+		}
+	}
+
 	void CreateChecks(Smoke& smoke)
 	{
+		CreateCompressedChecks(smoke);
 		webgpu::WebGpuDevice& device = *smoke.Device;
 		rhi::TextureDesc colour1x1;
 		colour1x1.Usage |= rhi::TextureUsage::ColorTarget;
@@ -861,6 +1031,7 @@ struct Out {
 	void RecordChecks(Smoke& smoke, rhi::CommandList& list)
 	{
 		list.BeginLabel("smoke.checks", true);
+		RecordCompressedChecks(smoke, list);
 		rhi::AttachmentDesc colour;
 		colour.Colors[0] = smoke.ArraysTarget;
 		list.BeginRendering({ &colour, 1 });
@@ -948,6 +1119,47 @@ struct Out {
 		smoke_report_check(name, ok ? 1 : 0, detail.c_str());
 	}
 
+	void ReadCompressedChecks(Smoke& smoke)
+	{
+		webgpu::WebGpuDevice& device = *smoke.Device;
+		if (!smoke.Compressed.empty())
+			Check("compressed.partialBlocksRefused", smoke.CompressedSizeRefused, "10x8");
+		for (const auto& owned : smoke.Compressed)
+		{
+			Smoke::CompressedCheck* check = owned.get();
+			const auto done = [check](const char* what, bool good) {
+				check->Good = check->Good && good;
+				check->Detail += std::string(check->Detail.empty() ? "" : ", ") + what + (good ? " ok" : " WRONG");
+				if (--check->Reads == 0)
+					Check(check->Name, check->Good, check->Detail);
+			};
+			device.ReadTextureAsync(check->Drawn, rhi::TextureState::RenderTarget, [check, done](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+				const auto expected = [check](uint32_t mip) {
+					const float value = (float)CompressedValue(mip) / 255.0f;
+					const bool srgb = check->Format == rhi::Format::BC7_SRGB || check->Format == rhi::Format::ASTC_4x4_SRGB;
+					return (int)std::lround(255.0f * (srgb ? std::pow((value + 0.055f) / 1.055f, 2.4f) : value));
+				};
+				done("sampled", ok && px.size() == 8 && std::abs((int)px[0] - expected(0)) <= 1 && std::abs((int)px[4] - expected(3)) <= 1);
+			});
+			// A 2x1 level is one whole block.
+			device.ReadTextureAsync(check->SmallerLast, rhi::TextureState::ShaderRead, [check, done](bool ok, std::vector<uint8_t> px, uint32_t width, uint32_t height) {
+				done("level copy", ok && width == 2 && height == 1 && px == check->Levels[3]);
+			});
+			device.ReadTextureAsync(check->Target, rhi::TextureState::TransferDst, [check, done](bool ok, std::vector<uint8_t> px, uint32_t, uint32_t) {
+				const uint32_t bytes = rhi::BlockOf(check->Format).Bytes;
+				std::vector<uint8_t> expected = check->Levels[0];
+				std::memcpy(&expected[2 * bytes], &check->Levels[0][bytes], bytes);
+				std::memcpy(&expected[7 * bytes], &check->Levels[0][bytes], bytes);
+				done("blocks", ok && px == expected);
+			});
+			device.ReadBufferAsync(check->Rows, 0, 512, [check, done](bool ok, std::vector<uint8_t> bytes) {
+				const size_t row = rhi::BlockOf(check->Format).RowBytes(16);
+				done("rows", ok && bytes.size() == 512 && std::memcmp(&bytes[0], &check->Levels[0][0], row) == 0
+					&& std::memcmp(&bytes[256], &check->Levels[0][row], row) == 0);
+			});
+		}
+	}
+
 	void ReadChecks(Smoke& smoke)
 	{
 		webgpu::WebGpuDevice& device = *smoke.Device;
@@ -982,6 +1194,7 @@ struct Out {
 			Check("areaClearDepth", good, std::to_string(depth[2]) + "," + std::to_string(depth[1]));
 		});
 		smoke.PitchedReadStarted.store(true, std::memory_order_release);
+		ReadCompressedChecks(smoke);
 		device.ReadBufferAsync(smoke.PitchedRead, 0, (uint64_t)smoke.PitchedPitch * 2, [pitch = smoke.PitchedPitch](bool ok, std::vector<uint8_t> bytes) {
 			bool good = ok && pitch == 256 && bytes.size() == (size_t)pitch * 2;
 			for (uint32_t y = 0; good && y < 2; ++y)

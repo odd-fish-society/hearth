@@ -82,6 +82,12 @@ namespace hearth::rhi {
 			case Format::R32G32_SFLOAT:      return VK_FORMAT_R32G32_SFLOAT;
 			case Format::R32_SFLOAT:         return VK_FORMAT_R32_SFLOAT;
 			case Format::R32_UINT:           return VK_FORMAT_R32_UINT;
+			case Format::BC7_UNORM:          return VK_FORMAT_BC7_UNORM_BLOCK;
+			case Format::BC7_SRGB:           return VK_FORMAT_BC7_SRGB_BLOCK;
+			case Format::BC5_UNORM:          return VK_FORMAT_BC5_UNORM_BLOCK;
+			case Format::BC4_UNORM:          return VK_FORMAT_BC4_UNORM_BLOCK;
+			case Format::ASTC_4x4_UNORM:     return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+			case Format::ASTC_4x4_SRGB:      return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
 			case Format::Undefined:          return VK_FORMAT_UNDEFINED;
 			}
 			return VK_FORMAT_UNDEFINED;
@@ -243,19 +249,6 @@ namespace hearth::rhi {
 			identity.DeviceId = props.deviceID;
 			memcpy(identity.CacheUuid, props.pipelineCacheUUID, sizeof(identity.CacheUuid));
 			return identity;
-		}
-
-		uint32_t TexelBytes(VkFormat format)
-		{
-			switch (format)
-			{
-			case VK_FORMAT_R8_UNORM: return 1;
-			case VK_FORMAT_R16G16B16A16_SFLOAT:
-			case VK_FORMAT_R32G32_SFLOAT: return 8;
-			case VK_FORMAT_R32G32B32_SFLOAT: return 12;
-			case VK_FORMAT_R32G32B32A32_SFLOAT: return 16;
-			default: return 4; // the 8-bit RGBA/BGRA formats, RG16, R32, D32
-			}
 		}
 	} // namespace
 
@@ -644,11 +637,11 @@ namespace hearth::rhi {
 		VkBufferImageCopy region{};
 		if (rowPitch != 0)
 		{
-			const uint32_t texel = known ? TexelBytes(source.Format) : 0;
-			HEARTH_ASSERT(texel != 0 && rowPitch % texel == 0 && rowPitch / texel >= width,
-				"CopyTextureToBuffer: a row pitch is a whole number of texels, at least the copy's width");
-			if (texel != 0)
-				region.bufferRowLength = rowPitch / texel;
+			const FormatBlock block = known ? BlockOf(source.Format) : FormatBlock{};
+			HEARTH_ASSERT(block.Bytes != 0 && rowPitch % block.Bytes == 0 && rowPitch >= block.RowBytes(width),
+				"CopyTextureToBuffer: a row pitch is a whole number of texels (or blocks), at least the copy's width");
+			if (block.Bytes != 0)
+				region.bufferRowLength = rowPitch / block.Bytes * block.Width;
 		}
 		region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
 		region.imageExtent = { width, height, depth };
@@ -2261,6 +2254,8 @@ namespace hearth::rhi {
 	TextureHandle VulkanRhiDevice::CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName)
 	{
 		HEARTH_ASSERT(m_Initialized, "RHI texture created before the device");
+		if (RefuseCompressed(desc.PixelFormat, desc.Usage, debugName))
+			return {};
 
 		TextureHandle handle = m_Textures.Acquire();
 		VulkanImage2D* texture = nullptr;
@@ -2274,14 +2269,19 @@ namespace hearth::rhi {
 		HEARTH_ASSERT(desc.Depth >= 1, "a texture has at least one slice");
 		HEARTH_ASSERT(desc.Depth == 1 || (!desc.Cube && desc.ArrayLayers == 1 && !colourTarget && !depthTarget),
 			"a 3D texture is one sampled volume: no cube, no array, no attachment");
-		if (desc.Cube || desc.ArrayLayers > 1 || desc.Depth > 1 || HasUsage(desc.Usage, TextureUsage::Storage)
+		const bool compressed = IsBlockCompressed(desc.PixelFormat);
+		if (compressed || desc.Cube || desc.ArrayLayers > 1 || desc.Depth > 1 || HasUsage(desc.Usage, TextureUsage::Storage)
 			|| ((colourTarget || depthTarget) && desc.MipLevels > 1))
 		{
-			// The layered path (a volume too): created sampled, written a
-			// subresource at a time.
-			HEARTH_ASSERT(!initialData, "a layered or 3D texture's levels are written with SetTextureSubresource");
+			// The layered path (a volume and a compressed chain too, whose
+			// mips no blit makes): created sampled, written a subresource at
+			// a time.
+			HEARTH_ASSERT(!initialData || (compressed && desc.MipLevels == 1 && desc.Layers() == 1 && desc.Depth == 1),
+				"a layered, compressed or 3D texture's levels are written with SetTextureSubresource");
 			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), desc.MipLevels, desc.Layers(), desc.Cube, desc.Usage,
 				std::max(desc.Depth, 1u));
+			if (initialData && dataSize > 0)
+				texture->UploadSubresource(0, 0, initialData, dataSize);
 		}
 		else if (colourTarget || depthTarget)
 		{
@@ -2296,11 +2296,11 @@ namespace hearth::rhi {
 				"a texture's initial data is width * height texels of its format");
 			texture = new VulkanImage2D(*this, desc.Width, desc.Height, ToVkFormat(desc.PixelFormat), 1, 1, false, desc.Usage);
 			if (initialData && dataSize > 0)
-				texture->UploadSubresource(0, 0, initialData, dataSize, TexelBytes(desc.PixelFormat));
+				texture->UploadSubresource(0, 0, initialData, dataSize);
 			else
 			{
 				const std::vector<uint8_t> zeros((size_t)desc.Width * desc.Height * TexelBytes(desc.PixelFormat), 0);
-				texture->UploadSubresource(0, 0, zeros.data(), zeros.size(), TexelBytes(desc.PixelFormat));
+				texture->UploadSubresource(0, 0, zeros.data(), zeros.size());
 			}
 		}
 		else if (desc.MipLevels == 1)
@@ -2348,11 +2348,29 @@ namespace hearth::rhi {
 		return handle;
 	}
 
+	bool VulkanRhiDevice::RefuseCompressed(Format format, TextureUsage usage, const char* debugName) const
+	{
+		if (!IsBlockCompressed(format) || SupportsFormat(format, usage))
+			return false;
+		HEARTH_LOG_ERROR(::hearth::LogVulkan, "texture '{}': block-compressed format {} cannot be made for usage {:#x} on this GPU - not created",
+			debugName ? debugName : "", (uint32_t)format, (uint32_t)usage);
+		return true;
+	}
+
 	TextureHandle VulkanRhiDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
 		const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount)
 	{
 		HEARTH_ASSERT(m_Initialized, "RHI texture created before the device");
-		HEARTH_ASSERT(format == Format::R8G8B8A8_UNORM || format == Format::R8G8B8A8_SRGB, "baked textures are RGBA8 UNORM or sRGB");
+		HEARTH_ASSERT(format == Format::R8G8B8A8_UNORM || format == Format::R8G8B8A8_SRGB || IsBlockCompressed(format),
+			"baked textures are RGBA8 UNORM or sRGB, or block-compressed");
+		if (RefuseCompressed(format, TextureUsage::Sampled | TextureUsage::CopySrc | TextureUsage::CopyDst, debugName))
+			return {};
+		if (IsBlockCompressed(format) && firstMipCount > 0 && firstMipCount < mipLevels.size())
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "texture '{}': a block-compressed chain uploads whole, not its {} coarsest levels - not created",
+				debugName ? debugName : "", firstMipCount);
+			return {};
+		}
 		TextureHandle handle = m_Textures.Acquire();
 		std::unique_ptr<VulkanTextureEntry> entry = std::make_unique<VulkanTextureEntry>();
 		entry->Owned.reset(new VulkanImage2D(*this, width, height, mipLevels, firstMipCount, ToVkFormat(format)));
@@ -2448,37 +2466,13 @@ namespace hearth::rhi {
 		QueueRetire(std::move(slot));
 	}
 
-	namespace
-	{
-		// The bytes of one texel of the formats a texture upload takes (0:
-		// not one of them).
-		uint32_t UploadTexelBytes(VkFormat format)
-		{
-			switch (format)
-			{
-			case VK_FORMAT_R8_UNORM: return 1;
-			case VK_FORMAT_R8G8B8A8_UNORM:
-			case VK_FORMAT_R8G8B8A8_SRGB:
-			case VK_FORMAT_B8G8R8A8_UNORM:
-			case VK_FORMAT_B8G8R8A8_SRGB:
-			case VK_FORMAT_R16G16_UNORM:
-			case VK_FORMAT_R16G16_SFLOAT:
-			case VK_FORMAT_R32_SFLOAT: return 4;
-			case VK_FORMAT_R16G16B16A16_SFLOAT:
-			case VK_FORMAT_R32G32_SFLOAT: return 8;
-			case VK_FORMAT_R32G32B32A32_SFLOAT: return 16;
-			default: return 0;
-			}
-		}
-	}
-
 	void VulkanRhiDevice::SetTextureSubresource(TextureHandle handle, uint32_t mip, uint32_t layer, const void* data, uint64_t size)
 	{
 		VulkanTextureEntry* entry = m_Textures.Get(handle);
 		HEARTH_ASSERT(entry && entry->Owned, "SetTextureSubresource on a texture the device does not own (or a view)");
 		if (!entry || !entry->Owned)
 			return;
-		entry->Owned->UploadSubresource(mip, layer, data, size, UploadTexelBytes(entry->Owned->GetFormat()));
+		entry->Owned->UploadSubresource(mip, layer, data, size);
 	}
 
 	void VulkanRhiDevice::SetTextureRegion(TextureHandle handle, uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
@@ -2488,7 +2482,7 @@ namespace hearth::rhi {
 		HEARTH_ASSERT(entry && entry->Owned, "SetTextureRegion on a texture the device does not own (or a view)");
 		if (!entry || !entry->Owned)
 			return;
-		entry->Owned->UploadRegion(mip, layer, x, y, width, height, data, size, UploadTexelBytes(entry->Owned->GetFormat()));
+		entry->Owned->UploadRegion(mip, layer, x, y, width, height, data, size);
 	}
 
 	TextureHandle VulkanRhiDevice::CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName)
@@ -2573,6 +2567,41 @@ namespace hearth::rhi {
 		HEARTH_ASSERT(entry && entry->Owned, "UploadTextureMip on a texture the device does not own (or a view)");
 		if (entry && entry->Owned)
 			entry->Owned->UploadMipLevel(mip, pixels);
+	}
+
+	void VulkanRhiDevice::CopyTextureLevels(TextureHandle src, uint32_t srcMip, TextureHandle dst, uint32_t dstMip, uint32_t mipCount)
+	{
+		const VulkanTextureEntry* from = m_Textures.Get(src);
+		VulkanTextureEntry* to = m_Textures.Get(dst);
+		const char* refusal = nullptr;
+		if (!from || !to || !from->Owned || !to->Owned || from == to)
+			refusal = "two different textures the device made";
+		else
+		{
+			const VulkanImage2D& source = *from->Owned;
+			const VulkanImage2D& target = *to->Owned;
+			if (source.GetFormat() != target.GetFormat() || source.IsDepth() || source.GetLayers() != target.GetLayers())
+				refusal = "colour textures of one format and one number of layers";
+			else if (source.GetVolumeDepth() > 1 || target.GetVolumeDepth() > 1)
+				refusal = "no 3D texture";
+			else if (!source.IsCopySource())
+				refusal = "a source made with CopySrc";
+			else if (mipCount == 0 || srcMip + mipCount > source.GetMipLevels() || dstMip + mipCount > target.GetMipLevels())
+				refusal = "levels both have";
+			else if (source.GetCurrentLayout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || target.GetCurrentLayout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+				refusal = "sampled textures";
+			else
+				for (uint32_t i = 0; i < mipCount && !refusal; ++i)
+					if (std::max(source.GetWidth() >> (srcMip + i), 1u) != std::max(target.GetWidth() >> (dstMip + i), 1u)
+						|| std::max(source.GetHeight() >> (srcMip + i), 1u) != std::max(target.GetHeight() >> (dstMip + i), 1u))
+						refusal = "levels of the same size";
+		}
+		if (refusal)
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "CopyTextureLevels refused ({} levels, {} to {}): it takes {}", mipCount, srcMip, dstMip, refusal);
+			return;
+		}
+		to->Owned->CopyLevelsFrom(*from->Owned, srcMip, dstMip, mipCount);
 	}
 
 	void VulkanRhiDevice::SetTextureSampler(TextureHandle texture, SamplerHandle sampler, TextureState sampledIn)
@@ -2859,8 +2888,8 @@ namespace hearth::rhi {
 			return;
 		}
 		PendingRead read;
-		const uint64_t size = (uint64_t)source.Width * source.Height * TexelBytes(source.Format);
-		if (!BeginRead(size, read))
+		const uint64_t size = BlockOf(source.Format).LevelBytes(source.Width, source.Height);
+		if (size == 0 || !BeginRead(size, read))
 		{
 			RefuseRead(std::move(done));
 			return;
@@ -3047,6 +3076,14 @@ namespace hearth::rhi {
 		const VkFormat vkFormat = ToVkFormat(format);
 		if (vkFormat == VK_FORMAT_UNDEFINED || format == Format::R32_UINT) // a vertex format, as on WebGPU
 			return false;
+		// A compressed family is sampled only with its device feature on,
+		// whatever the format's own properties say.
+		if (IsBlockCompressed(format))
+		{
+			const bool astc = format == Format::ASTC_4x4_UNORM || format == Format::ASTC_4x4_SRGB;
+			if (!(astc ? m_Vulkan.IsTextureCompressionAstcSupported() : m_Vulkan.IsTextureCompressionBcSupported()))
+				return false;
+		}
 		VkFormatProperties properties;
 		vkGetPhysicalDeviceFormatProperties(const_cast<VulkanDevice&>(m_Vulkan).GetPhysicalDevice(), vkFormat, &properties);
 		const VkFormatFeatureFlags features = properties.optimalTilingFeatures;

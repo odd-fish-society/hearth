@@ -633,6 +633,11 @@ namespace hearth::rhi {
 		m_ImageCubeArraySupported = supportedFeatures.imageCubeArray == VK_TRUE;
 		// Per-pass pipeline statistics (the frame debugger's counters).
 		m_PipelineStatisticsQuerySupported = supportedFeatures.pipelineStatisticsQuery == VK_TRUE;
+		// Block-compressed textures (a device has one family or both).
+		m_TextureCompressionBcSupported = supportedFeatures.textureCompressionBC == VK_TRUE;
+		m_TextureCompressionAstcSupported = supportedFeatures.textureCompressionASTC_LDR == VK_TRUE;
+		HEARTH_LOG_INFO(::hearth::LogVulkan, "Compressed textures: BC {}, ASTC {}", m_TextureCompressionBcSupported ? "yes" : "no",
+			m_TextureCompressionAstcSupported ? "yes" : "no");
 
 		// Ray queries (acceleration structures traced from any shader stage),
 		// where the device has the three extensions and their features:
@@ -692,6 +697,8 @@ namespace hearth::rhi {
 		features2.features.fillModeNonSolid = m_FillModeNonSolidSupported ? VK_TRUE : VK_FALSE;
 		features2.features.imageCubeArray = m_ImageCubeArraySupported ? VK_TRUE : VK_FALSE;
 		features2.features.pipelineStatisticsQuery = m_PipelineStatisticsQuerySupported ? VK_TRUE : VK_FALSE;
+		features2.features.textureCompressionBC = m_TextureCompressionBcSupported ? VK_TRUE : VK_FALSE;
+		features2.features.textureCompressionASTC_LDR = m_TextureCompressionAstcSupported ? VK_TRUE : VK_FALSE;
 
 		// The Offscreen mode omits the swapchain extension (no
 		// surface).

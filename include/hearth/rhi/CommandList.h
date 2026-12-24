@@ -57,7 +57,8 @@ namespace hearth::rhi {
 	// Width x Height rectangle (0: the source mip's whole size) from
 	// (SrcX, SrcY) of the source to (DstX, DstY) of the destination. Both
 	// textures share a format; the source is in TransferSrc, the
-	// destination in TransferDst.
+	// destination in TransferDst. A block-compressed format's rectangle is
+	// whole blocks, or ends at both levels' edges.
 	struct TextureCopy
 	{
 		uint32_t SrcMip = 0, SrcLayer = 0;
@@ -186,7 +187,8 @@ namespace hearth::rhi {
 		virtual void CopyBufferToTexture(BufferHandle src, TextureHandle dst,
 			uint32_t width, uint32_t height) = 0;
 		// `rowPitch` is the buffer's bytes per row: 0 packs the rows tightly,
-		// which WebGPU accepts only for 256-byte rows (CopyRowPitch). A 3D
+		// which WebGPU accepts only for 256-byte rows (CopyRowPitch); a
+		// block-compressed texture's row is a row of blocks. A 3D
 		// texture copies `depth` slices from its first, each one height rows
 		// after the last; any other texture copies one (depth 1).
 		virtual void CopyTextureToBuffer(TextureHandle src, BufferHandle dst,
