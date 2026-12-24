@@ -2076,33 +2076,6 @@ device.DestroyBuffer(volumeCopy);
 		device.DestroySampler(repeat);
 	}
 
-	TEST_CASE("rhi gpu: a streamed texture starts from its coarse levels, and a finer level uploads later")
-	{
-		Gpu gpu;
-		VulkanRhiDevice& device = gpu.Rhi;
-		// 4x4, three levels; only the 1x1 level is resident.
-		std::vector<std::vector<uint8_t>> levels(3);
-		levels[2] = { 200, 100, 50, 255 };
-		const TextureHandle texture = device.CreateTextureFromBakedMips(4, 4, levels, "streamed", 1);
-		uint32_t width = 0, height = 0;
-		std::vector<uint8_t> pixels = ReadBack(device, texture, TextureState::ShaderRead, width, height);
-		REQUIRE(pixels.size() == 64u);
-		CHECK(width == 4u);
-		uint32_t wrong = 0;
-		for (size_t i = 0; i < pixels.size(); i += 4)
-			wrong += pixels[i] != 200 || pixels[i + 1] != 100 || pixels[i + 2] != 50 || pixels[i + 3] != 255;
-		CHECK(wrong == 0u);
-
-		device.UploadTextureMip(texture, 0, std::vector<uint8_t>(64, 7));
-		pixels = ReadBack(device, texture, TextureState::ShaderRead, width, height);
-		REQUIRE(pixels.size() == 64u);
-		wrong = 0;
-		for (uint8_t value : pixels)
-			wrong += value != 7;
-		CHECK(wrong == 0u);
-		device.DestroyTexture(texture);
-	}
-
 	// ---- Block-compressed textures ----------------------------------------------
 
 	// A block's bits, from the lowest of its first byte.
@@ -2387,9 +2360,6 @@ device.DestroyBuffer(volumeCopy);
 					CHECK(ReadBack(device, texture, TextureState::ShaderRead, width, height) == levels[0]);
 					CHECK(width == size.Width);
 					CHECK(height == size.Height);
-					// A coarse prefix cannot be scaled up into blocks.
-					if (levels.size() > 1)
-						CHECK_FALSE(IsValid(device.CreateTextureFromBakedMips(size.Width, size.Height, levels, format, "prefix", 1)));
 					device.DestroyTexture(texture);
 				}
 			}
@@ -2487,6 +2457,82 @@ device.DestroyBuffer(volumeCopy);
 					device.DestroyTexture(smaller);
 					device.DestroyTexture(whole);
 				}
+			}
+		}
+		const std::vector<std::string> errors = ValidationErrors(sink);
+		for (const std::string& message : errors)
+			MESSAGE(message);
+		CHECK(errors.empty());
+	}
+
+	// How a texture gets finer while it is drawn: a small image of its coarse
+	// levels first, then the whole one filled out of sight and put behind the
+	// same handle.
+	TEST_CASE("rhi gpu: another image goes behind a texture, whose handle and bindless entry stay")
+	{
+		ValidationSink sink;
+		Gpu gpu(&sink);
+		VulkanRhiDevice& device = gpu.Rhi;
+		{
+			TexelReader reader(gpu);
+			for (const Format format : { Format::BC7_SRGB, Format::BC5_UNORM, Format::ASTC_4x4_UNORM, Format::R8G8B8A8_UNORM })
+			{
+				if (!device.SupportsFormat(format, kUploaded))
+					continue;
+				INFO("format " << (uint32_t)format);
+				const std::vector<std::vector<uint8_t>> levels = RandomChain(format, 17, 9, 11);
+				REQUIRE(levels.size() == 5u);
+				const TextureHandle texture = device.CreateTextureFromBakedMips(8, 4, { levels.begin() + 1, levels.end() }, format, "coarse");
+				const uint32_t index = device.GetBindlessIndex(texture);
+				CHECK(reader.WorstError(texture, format, 0, 8, 4, levels[1]) <= kDecodeTolerance);
+
+				// The finest level arrives in two pieces, in two batches.
+				const TextureHandle whole = device.CreateUnwrittenTexture(17, 9, 5, format, "whole");
+				REQUIRE(IsValid(whole));
+				device.CopyTextureLevels(texture, 0, whole, 1, 4);
+				const uint64_t row = BlockOf(format).RowBytes(17);
+				const uint64_t firstRows = BlockOf(format).Rows(4) * row;
+				device.SetTextureRegion(whole, 0, 0, 0, 0, 17, 4, levels[0].data(), firstRows);
+				device.BeginUploadBatch();
+				device.SetTextureRegion(whole, 0, 0, 0, 4, 17, 5, levels[0].data() + firstRows, levels[0].size() - firstRows);
+				device.EndUploadBatch();
+				CHECK(reader.WorstError(texture, format, 0, 8, 4, levels[1]) <= kDecodeTolerance);
+				REQUIRE(device.ReplaceTexture(texture, whole));
+				CHECK(device.GetBindlessIndex(texture) == index);
+				// Every level, the ones past the coarse image's count too.
+				CHECK(reader.WorstError(texture, format, 0, 17, 9, levels[0]) <= kDecodeTolerance);
+				CHECK(reader.WorstError(texture, format, 1, 8, 4, levels[1]) <= kDecodeTolerance);
+				CHECK(reader.WorstError(texture, format, 4, 1, 1, levels[4]) <= kDecodeTolerance);
+
+				// Another size and another format behind it, as a recook makes.
+				const TextureHandle other = device.CreateTextureFromBakedMips(1, 1, { { 200, 100, 50, 255 } }, Format::R8G8B8A8_UNORM, "other");
+				REQUIRE(device.ReplaceTexture(texture, other));
+				CHECK(device.GetBindlessIndex(texture) == index);
+				uint32_t width = 0, height = 0;
+				CHECK(ReadBack(device, texture, TextureState::ShaderRead, width, height) == std::vector<uint8_t>{ 200, 100, 50, 255 });
+				CHECK(width == 1u);
+
+				// Refused, and nothing changes: itself, one with a view, a
+				// target for storage, an array.
+				CHECK(!device.ReplaceTexture(texture, texture));
+				const TextureHandle viewed = device.CreateTextureFromBakedMips(1, 1, { { 1, 2, 3, 4 } }, "viewed");
+				const TextureHandle view = device.CreateTextureView(viewed, {}, "view");
+				CHECK(!device.ReplaceTexture(texture, viewed));
+				CHECK(!device.ReplaceTexture(viewed, texture));
+				device.DestroyTexture(view);
+				device.DestroyTexture(viewed);
+				TextureDesc desc;
+				desc.ArrayLayers = 2;
+				const TextureHandle array = device.CreateTexture(desc, nullptr, 0, "array");
+				CHECK(!device.ReplaceTexture(texture, array));
+				device.DestroyTexture(array);
+				desc.ArrayLayers = 1;
+				desc.Usage = TextureUsage::Sampled | TextureUsage::Storage;
+				const TextureHandle storage = device.CreateTexture(desc, nullptr, 0, "storage");
+				CHECK(!device.ReplaceTexture(texture, storage));
+				device.DestroyTexture(storage);
+				CHECK(ReadBack(device, texture, TextureState::ShaderRead, width, height) == std::vector<uint8_t>{ 200, 100, 50, 255 });
+				device.DestroyTexture(texture);
 			}
 		}
 		const std::vector<std::string> errors = ValidationErrors(sink);

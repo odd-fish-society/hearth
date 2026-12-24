@@ -2358,24 +2358,32 @@ namespace hearth::rhi {
 	}
 
 	TextureHandle VulkanRhiDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-		const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount)
+		const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName)
 	{
 		HEARTH_ASSERT(m_Initialized, "RHI texture created before the device");
 		HEARTH_ASSERT(format == Format::R8G8B8A8_UNORM || format == Format::R8G8B8A8_SRGB || IsBlockCompressed(format),
 			"baked textures are RGBA8 UNORM or sRGB, or block-compressed");
 		if (RefuseCompressed(format, TextureUsage::Sampled | TextureUsage::CopySrc | TextureUsage::CopyDst, debugName))
 			return {};
-		if (IsBlockCompressed(format) && firstMipCount > 0 && firstMipCount < mipLevels.size())
-		{
-			HEARTH_LOG_ERROR(::hearth::LogVulkan, "texture '{}': a block-compressed chain uploads whole, not its {} coarsest levels - not created",
-				debugName ? debugName : "", firstMipCount);
-			return {};
-		}
 		TextureHandle handle = m_Textures.Acquire();
 		std::unique_ptr<VulkanTextureEntry> entry = std::make_unique<VulkanTextureEntry>();
-		entry->Owned.reset(new VulkanImage2D(*this, width, height, mipLevels, firstMipCount, ToVkFormat(format)));
+		entry->Owned.reset(new VulkanImage2D(*this, width, height, mipLevels, ToVkFormat(format)));
 		m_Textures.Publish(handle, std::move(entry));
 		(void)debugName;
+		return handle;
+	}
+
+	TextureHandle VulkanRhiDevice::CreateUnwrittenTexture(uint32_t width, uint32_t height, uint32_t mipCount, Format format, const char* debugName)
+	{
+		HEARTH_ASSERT(m_Initialized, "RHI texture created before the device");
+		HEARTH_ASSERT(format == Format::R8G8B8A8_UNORM || format == Format::R8G8B8A8_SRGB || IsBlockCompressed(format),
+			"an unwritten texture is RGBA8 UNORM or sRGB, or block-compressed");
+		if (RefuseCompressed(format, TextureUsage::Sampled | TextureUsage::CopySrc | TextureUsage::CopyDst, debugName))
+			return {};
+		TextureHandle handle = m_Textures.Acquire();
+		std::unique_ptr<VulkanTextureEntry> entry = std::make_unique<VulkanTextureEntry>();
+		entry->Owned.reset(new VulkanImage2D(*this, width, height, mipCount, ToVkFormat(format)));
+		m_Textures.Publish(handle, std::move(entry));
 		return handle;
 	}
 
@@ -2552,21 +2560,52 @@ namespace hearth::rhi {
 		}
 	}
 
-	void VulkanRhiDevice::UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels)
+	bool VulkanRhiDevice::ReplaceTexture(TextureHandle handle, TextureHandle with)
 	{
-		if (VulkanTextureEntry* entry = m_Textures.Get(handle))
+		HEARTH_ASSERT(m_Vulkan.IsGameThread(), "ReplaceTexture belongs to the loop thread");
+		VulkanTextureEntry* to = m_Textures.Get(handle);
+		VulkanTextureEntry* from = m_Textures.Get(with);
+		const char* refusal = nullptr;
+		if (!to || !from || !to->Owned || !from->Owned || to == from)
+			refusal = "two different textures the device made";
+		else
 		{
-			if (entry->Owned)
-				entry->Owned->UpdateBakedMips(entry->Owned->GetWidth(), entry->Owned->GetHeight(), mipLevels);
+			VulkanImage2D& target = *to->Owned;
+			VulkanImage2D& source = *from->Owned;
+			if (target.IsDepth() || source.IsDepth() || target.IsSrgb() || source.IsSrgb()
+				|| target.GetStorageView() != VK_NULL_HANDLE || source.GetStorageView() != VK_NULL_HANDLE)
+				refusal = "colour textures not for storage";
+			else if (target.ViewCount() != 0 || source.ViewCount() != 0)
+				refusal = "textures without views";
+			else if (target.GetViewDimension() != source.GetViewDimension())
+				refusal = "textures of one dimension";
+			else if (target.GetCurrentLayout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || source.GetCurrentLayout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+				refusal = "sampled textures";
 		}
-	}
-
-	void VulkanRhiDevice::UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels)
-	{
-		VulkanTextureEntry* entry = m_Textures.Get(handle);
-		HEARTH_ASSERT(entry && entry->Owned, "UploadTextureMip on a texture the device does not own (or a view)");
-		if (entry && entry->Owned)
-			entry->Owned->UploadMipLevel(mip, pixels);
+		if (refusal)
+		{
+			HEARTH_LOG_ERROR(::hearth::LogVulkan, "ReplaceTexture refused: it takes {}", refusal);
+			return false;
+		}
+		{
+			// The record threads read an entry's image under the shared lock.
+			std::unique_lock lock(m_Textures.Mutex);
+			to->Owned->SwapImage(*from->Owned);
+		}
+		// A frame in flight keeps the old view: its slot's set takes the write
+		// when the slot next records, and the old image is retired below.
+		const uint32_t index = to->Owned->GetBindlessIndex();
+		VkSampler sampler = VK_NULL_HANDLE;
+		VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		{
+			// (The entry's own sampler may be a fixed one the image does not know.)
+			std::lock_guard lock(m_DescriptorLogMutex);
+			sampler = m_CurrentTextureDescriptors[index].Sampler;
+			layout = m_CurrentTextureDescriptors[index].ImageLayout;
+		}
+		WriteTextureDescriptor(index, to->Owned->GetImageView(), sampler, layout);
+		DestroyTexture(with);
+		return true;
 	}
 
 	void VulkanRhiDevice::CopyTextureLevels(TextureHandle src, uint32_t srcMip, TextureHandle dst, uint32_t dstMip, uint32_t mipCount)

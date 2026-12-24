@@ -190,10 +190,11 @@ graph.Execute(device, list);
   `Device::SetTextureSampler` replaces the sampler a texture or a view
   carries - the one a resource binding without a sampler uses (on WebGPU a
   comparison sampler lets a shadow slot bind the texture alone).
-- **Streamed textures.** `CreateTextureFromBakedMips` with a
-  `firstMipCount` uploads only the coarsest levels and starts the finer
-  ones as the finest of them scaled up; `UploadTextureMip` brings each
-  finer level when it arrives.
+- **Streamed textures.** Show a small texture of the coarsest levels, fill
+  the whole one out of sight (`CreateUnwrittenTexture`, `CopyTextureLevels`
+  for the levels it has, `SetTextureRegion` over several frames for the
+  rest), and put it behind the first with `ReplaceTexture`: the handle and
+  the bindless entry stay, so nothing that names the texture changes.
 - **Copies and readbacks on both devices.** `CommandList::CopyTexture`
   copies a region of a texture's layers (WebGPU draws a depth copy of less
   than a whole subresource); `Device::ReadTextureAsync` and

@@ -69,11 +69,12 @@ namespace hearth::rhi {
 		// Baked mip chain upload - every level
 		// already has correct pixel data; this only issues one
 		// buffer-to-image copy per level, no vkCmdBlitImage chain at all.
-		// A firstMipCount of 0 (or >= the chain length) uploads the whole
-		// chain; otherwise the coarse prefix uploads and every finer level
-		// is filled by upscaling the finest resident level.
-		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels, uint32_t firstMipCount = 0,
+		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels,
 			VkFormat format = VK_FORMAT_R8G8B8A8_UNORM);
+		// The same image with `mipCount` levels, sampled and holding nothing:
+		// its levels are written (UploadRegion, CopyLevelsFrom) before
+		// anything samples them.
+		VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, uint32_t mipCount, VkFormat format);
 		~VulkanImage2D();
 		VulkanImage2D(const VulkanImage2D&) = delete;
 		VulkanImage2D& operator=(const VulkanImage2D&) = delete;
@@ -93,13 +94,11 @@ namespace hearth::rhi {
 		// block-compressed image takes its first level alone.
 		void SetData(const void* data, uint32_t size);
 
-		void UpdateBakedMips(uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels);
+		// Exchanges the two objects' images and what describes them (size,
+		// levels, format, layout); each keeps its bindless entries and its
+		// sampler. The caller rewrites the entries (Device::ReplaceTexture).
+		void SwapImage(VulkanImage2D& other);
 
-		// Single-level in-place upload (the streaming follow-up batch).
-		// Whole-image SHADER_READ -> TRANSFER_DST, one copy, whole image
-		// back - the whole-image layout tracker stays true at every frame
-		// boundary.
-		void UploadMipLevel(uint32_t level, const std::vector<uint8_t>& pixels);
 		// One mip of one layer, in tight rows of the image's format (a 3D
 		// image's level: every slice, in order): that subresource
 		// SHADER_READ -> TRANSFER_DST, the copy, and back. The image must be
@@ -163,9 +162,8 @@ namespace hearth::rhi {
 		void CreateSampler();
 		void AcquireBindlessSlot();
 		void UploadAndGenerateMips(const void* pixels);
-		// The streaming first promotion - copy the coarse prefix and blit
-		// the finest resident level up into every finer level.
-		void UploadPrefixAndFillMips(const std::vector<std::vector<uint8_t>>& mipLevels, uint32_t firstMipCount);
+		// The whole baked chain, one copy a level.
+		void UploadBakedMips(const std::vector<std::vector<uint8_t>>& mipLevels);
 		// A staged copy into one subresource's box, between the sampled
 		// layout and the transfer layout.
 		void Upload(uint32_t mip, uint32_t layer, VkOffset3D offset, VkExtent3D extent, const void* data, uint64_t size);

@@ -336,7 +336,9 @@ namespace hearth::rhi {
 		TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) override;
 		using Device::CreateTextureFromBakedMips;
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount = 0) override;
+			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName) override;
+		/// Makes a baked chain's texture whose levels hold nothing yet (Device::CreateUnwrittenTexture).
+		TextureHandle CreateUnwrittenTexture(uint32_t width, uint32_t height, uint32_t mipCount, Format format, const char* debugName) override;
 		TextureHandle CreateTextureFromNativeImage(void* nativeImage, uint32_t width, uint32_t height, Format format) override;
 		TextureHandle AdoptExternalImage(void* nativeImage) override;
 		// An image and a view of it that their owner keeps (a swapchain's
@@ -354,8 +356,8 @@ namespace hearth::rhi {
 		void SetTextureRegion(TextureHandle handle, uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
 			const void* data, uint64_t size) override;
 		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
-		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
-		void UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels) override;
+		/// Puts another texture's image behind this one's handle, bindless entry and sampler (Device::ReplaceTexture).
+		bool ReplaceTexture(TextureHandle texture, TextureHandle with) override;
 		/// Copies whole levels between two sampled textures, ordered with the uploads (Device::CopyTextureLevels).
 		void CopyTextureLevels(TextureHandle src, uint32_t srcMip, TextureHandle dst, uint32_t dstMip, uint32_t mipCount) override;
 		void SetTextureSampler(TextureHandle texture, SamplerHandle sampler, TextureState sampledIn = TextureState::ShaderRead) override;

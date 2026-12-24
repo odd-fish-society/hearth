@@ -111,14 +111,14 @@ namespace hearth::rhi::webgpu {
 
 		TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) override;
 		using Device::CreateTextureFromBakedMips;
-		// A streamed prefix's finer levels start as the finest resident one
-		// repeated texel by texel (the Vulkan device filters it up), until
-		// UploadTextureMip replaces them. `format` is RGBA8 UNORM or sRGB
-		// (BGRA8 likewise), or a block-compressed one, whose size is whole
-		// blocks and whose chain comes whole: one level per entry, as many as given (a full
-		// chain is floor(log2(max(width, height))) + 1 levels).
+		// `format` is RGBA8 UNORM or sRGB (BGRA8 likewise), or a
+		// block-compressed one, whose size is whole blocks: one level per
+		// entry, as many as given (a full chain is
+		// floor(log2(max(width, height))) + 1 levels).
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount = 0) override;
+			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName) override;
+		/// Makes a baked chain's texture whose levels are zero until written (Device::CreateUnwrittenTexture).
+		TextureHandle CreateUnwrittenTexture(uint32_t width, uint32_t height, uint32_t mipCount, Format format, const char* debugName) override;
 		// `nativeImage` is a WGPUTexture the caller owns.
 		TextureHandle CreateTextureFromNativeImage(void* nativeImage, uint32_t width, uint32_t height, Format format) override;
 		// `nativeImage` is a WGPUTexture the caller owns; the handle has a
@@ -132,8 +132,8 @@ namespace hearth::rhi::webgpu {
 		void SetTextureRegion(TextureHandle handle, uint32_t mip, uint32_t layer, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
 			const void* data, uint64_t size) override;
 		TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) override;
-		void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) override;
-		void UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels) override;
+		/// Puts another texture's image behind this one's handle, bindless entry and sampler (Device::ReplaceTexture).
+		bool ReplaceTexture(TextureHandle texture, TextureHandle with) override;
 		/// Copies whole levels between two sampled textures, ordered with the uploads (Device::CopyTextureLevels).
 		void CopyTextureLevels(TextureHandle src, uint32_t srcMip, TextureHandle dst, uint32_t dstMip, uint32_t mipCount) override;
 		// The state is Vulkan's (a descriptor's layout); WebGPU tracks none.

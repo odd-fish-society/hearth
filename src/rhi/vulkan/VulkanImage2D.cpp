@@ -72,24 +72,24 @@ namespace hearth::rhi {
 		UploadAndGenerateMips(rgba8.data());
 	}
 
-	VulkanImage2D::VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels, uint32_t firstMipCount,
+	VulkanImage2D::VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels,
 		VkFormat format)
 		: m_RhiDevice(&rhiDevice), m_Format(format)
 	{
 		HEARTH_ZONE_FUNCTION();
 
 		HEARTH_ASSERT(!mipLevels.empty(), "VulkanImage2D: a baked mip chain needs at least one level (the full resolution image)!");
-		HEARTH_ASSERT(firstMipCount == 0 || firstMipCount <= mipLevels.size(), "VulkanImage2D: firstMipCount exceeds the baked mip chain!");
-
-		// The image is ALWAYS created with the full cooked mip count (so
-		// the object never changes shape during streaming); only how many
-		// levels hold real pixels differs.
 		CreateImage(width, height, (uint32_t)mipLevels.size());
+		UploadBakedMips(mipLevels);
+	}
 
-		if (firstMipCount == 0 || firstMipCount >= mipLevels.size())
-			UpdateBakedMips(width, height, mipLevels);
-		else
-			UploadPrefixAndFillMips(mipLevels, firstMipCount);
+	VulkanImage2D::VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, uint32_t mipCount, VkFormat format)
+		: m_RhiDevice(&rhiDevice), m_Format(format)
+	{
+		HEARTH_ZONE_FUNCTION();
+		HEARTH_ASSERT(mipCount >= 1 && mipCount <= CalculateMipCount(width, height), "an unwritten texture has one level to a full chain of them");
+		CreateImage(width, height, mipCount);
+		TransitionAll(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kSampledStages, VK_ACCESS_2_SHADER_READ_BIT);
 	}
 
 	VulkanImage2D::VulkanImage2D(VulkanRhiDevice& rhiDevice, uint32_t width, uint32_t height, VkFormat format, bool depthTarget)
@@ -183,7 +183,7 @@ namespace hearth::rhi {
 		samplerCreateInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 		samplerCreateInfo.compareOp = VK_COMPARE_OP_ALWAYS;
 		samplerCreateInfo.minLod = 0.0f;
-		samplerCreateInfo.maxLod = (float)m_MipLevels;
+		samplerCreateInfo.maxLod = VK_LOD_CLAMP_NONE;
 		m_Sampler = m_RhiDevice->AcquireSampler(samplerCreateInfo, "Image Sampler");
 		AcquireBindlessSlot();
 
@@ -604,7 +604,9 @@ namespace hearth::rhi {
 		samplerCreateInfo.compareEnable = VK_FALSE;
 		samplerCreateInfo.compareOp = VK_COMPARE_OP_ALWAYS;
 		samplerCreateInfo.minLod = 0.0f;
-		samplerCreateInfo.maxLod = (float)m_MipLevels;
+		// The view bounds the levels: the sampler stays right when the
+		// texture's image is replaced by one with more of them.
+		samplerCreateInfo.maxLod = VK_LOD_CLAMP_NONE;
 		samplerCreateInfo.mipLodBias = 0.0f;
 
 		m_Sampler = m_RhiDevice->AcquireSampler(samplerCreateInfo, "Image Sampler");
@@ -755,16 +757,27 @@ namespace hearth::rhi {
 		m_CurrentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 	}
 
-	void VulkanImage2D::UpdateBakedMips(uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& mipLevels)
+	void VulkanImage2D::SwapImage(VulkanImage2D& other)
+	{
+		std::swap(m_Image, other.m_Image);
+		std::swap(m_Allocation, other.m_Allocation);
+		std::swap(m_ImageView, other.m_ImageView);
+		std::swap(m_Width, other.m_Width);
+		std::swap(m_Height, other.m_Height);
+		std::swap(m_VolumeDepth, other.m_VolumeDepth);
+		std::swap(m_MipLevels, other.m_MipLevels);
+		std::swap(m_Layers, other.m_Layers);
+		std::swap(m_Cube, other.m_Cube);
+		std::swap(m_CopySource, other.m_CopySource);
+		std::swap(m_ViewDimension, other.m_ViewDimension);
+		std::swap(m_Format, other.m_Format);
+		std::swap(m_CurrentLayout, other.m_CurrentLayout);
+	}
+
+	void VulkanImage2D::UploadBakedMips(const std::vector<std::vector<uint8_t>>& mipLevels)
 	{
 		VulkanDevice& device = *m_RhiDevice->GetVulkan();
 
-		// Same-source re-upload only: the
-		// image/view/sampler stay valid, so dims and mip count must match
-		// what CreateImage allocated (a re-cook of the same source always
-		// produces the same dims; a different source is a different texture
-		// object).
-		HEARTH_ASSERT(width == m_Width && height == m_Height, "VulkanImage2D: UpdateBakedMips dims don't match the allocated image - a re-cook of the same source always keeps its dimensions!");
 		HEARTH_ASSERT(mipLevels.size() == m_MipLevels, "VulkanImage2D: baked mip level count doesn't match what CreateImage was told to allocate!");
 
 		// Each level must carry exactly its size in the image's format, or
@@ -801,17 +814,10 @@ namespace hearth::rhi {
 
 		VkCommandBuffer cmd = device.BeginSingleTimeCommands();
 
-		// Pre-barrier: fresh-construction uploads start from UNDEFINED; a
-		// hot-reload re-upload starts from whatever the image currently is
-		// (SHADER_READ_ONLY_OPTIMAL) and must keep the prior sampling reads
-		// ordered before the transfer write - the same firstUpload branch
-		// UploadAndGenerateMips already uses.
-		const bool firstUpload = (m_CurrentLayout == VK_IMAGE_LAYOUT_UNDEFINED);
-
 		VkImageMemoryBarrier2 toDst{};
 		toDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-		toDst.srcStageMask = firstUpload ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-		toDst.srcAccessMask = firstUpload ? VK_ACCESS_2_NONE : VK_ACCESS_2_SHADER_READ_BIT;
+		toDst.srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+		toDst.srcAccessMask = VK_ACCESS_2_NONE;
 		toDst.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 		toDst.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
 		toDst.oldLayout = m_CurrentLayout;
@@ -866,288 +872,6 @@ namespace hearth::rhi {
 		// Inside an upload batch the recorded copies still reference this
 		// staging - hand it to the batch (it dies once the GPU passes the
 		// batch's submission). Outside a batch, destroy it now.
-		if (!device.BatchRetireStaging(staging.GetHandle(), staging.GetAllocation()))
-			staging.Shutdown();
-
-		m_CurrentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-	}
-
-	void VulkanImage2D::UploadPrefixAndFillMips(const std::vector<std::vector<uint8_t>>& mipLevels, uint32_t firstMipCount)
-	{
-		HEARTH_ZONE_FUNCTION();
-
-		VulkanDevice& device = *m_RhiDevice->GetVulkan();
-
-		const uint32_t totalLevels = (uint32_t)mipLevels.size();
-		// The finest level holding REAL pixels (the rest of the coarse
-		// prefix is even smaller real data); every level BELOW this index
-		// is filled by upscaling it (the fill-up - every level holds valid
-		// data at every sample, so no LOD clamp is needed).
-		const uint32_t finestResident = totalLevels - firstMipCount;
-
-		// Staging sized for the prefix only (the fill-up needs no bytes -
-		// it blits from the image itself).
-		VkDeviceSize totalSize = 0;
-		std::vector<VkDeviceSize> levelOffsets(firstMipCount);
-		for (uint32_t i = 0; i < firstMipCount; i++)
-		{
-			levelOffsets[i] = totalSize;
-			totalSize += mipLevels[finestResident + i].size();
-		}
-
-		VulkanBuffer staging;
-		staging.Init(device, totalSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanBuffer::Memory::HostWrite, "Streaming Prefix Upload Staging Buffer");
-		for (uint32_t i = 0; i < firstMipCount; i++)
-			staging.SetData(mipLevels[finestResident + i].data(), mipLevels[finestResident + i].size(), levelOffsets[i]);
-
-		VkCommandBuffer cmd = device.BeginSingleTimeCommands();
-
-		// Fresh image: whole chain UNDEFINED -> TRANSFER_DST. The prefix
-		// levels get their copies below; the finer levels are the fill-up
-		// blits' TRANSFER_DST destinations.
-		{
-			VkImageMemoryBarrier2 toDst{};
-			toDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-			toDst.srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-			toDst.srcAccessMask = VK_ACCESS_2_NONE;
-			toDst.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-			toDst.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			toDst.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-			toDst.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			toDst.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			toDst.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			toDst.image = m_Image;
-			toDst.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, totalLevels, 0, 1 };
-
-			VkDependencyInfo toDstDep{};
-			toDstDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-			toDstDep.imageMemoryBarrierCount = 1;
-			toDstDep.pImageMemoryBarriers = &toDst;
-			vkCmdPipelineBarrier2(cmd, &toDstDep);
-		}
-
-		// Copy the coarse prefix (levels [finestResident, totalLevels)).
-		uint32_t levelWidth = m_Width;
-		uint32_t levelHeight = m_Height;
-		for (uint32_t i = 0; i < finestResident; i++)
-		{
-			levelWidth = levelWidth > 1 ? levelWidth / 2 : 1;
-			levelHeight = levelHeight > 1 ? levelHeight / 2 : 1;
-		}
-		for (uint32_t i = 0; i < firstMipCount; i++)
-		{
-			VkBufferImageCopy copyRegion{};
-			copyRegion.bufferOffset = levelOffsets[i];
-			copyRegion.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, finestResident + i, 0, 1 };
-			copyRegion.imageExtent = { levelWidth, levelHeight, 1 };
-			vkCmdCopyBufferToImage(cmd, staging.GetHandle(), m_Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
-
-			levelWidth = levelWidth > 1 ? levelWidth / 2 : 1;
-			levelHeight = levelHeight > 1 ? levelHeight / 2 : 1;
-		}
-
-		// The finest resident level becomes the fill-up blit source.
-		{
-			VkImageMemoryBarrier2 srcReady{};
-			srcReady.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-			srcReady.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-			srcReady.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			srcReady.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-			srcReady.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-			srcReady.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			srcReady.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			srcReady.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			srcReady.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			srcReady.image = m_Image;
-			srcReady.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, finestResident, 1, 0, 1 };
-
-			VkDependencyInfo srcReadyDep{};
-			srcReadyDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-			srcReadyDep.imageMemoryBarrierCount = 1;
-			srcReadyDep.pImageMemoryBarriers = &srcReady;
-			vkCmdPipelineBarrier2(cmd, &srcReadyDep);
-		}
-
-		// Blit the finest resident level UP into every finer level (linear
-		// filter - the fine levels hold upscaled coarse data, exactly the
-		// "blurry" a mip-first stream wants). Level 0 is the largest.
-		uint32_t srcWidth = m_Width;
-		uint32_t srcHeight = m_Height;
-		for (uint32_t i = 0; i < finestResident; i++)
-		{
-			srcWidth = srcWidth > 1 ? srcWidth / 2 : 1;
-			srcHeight = srcHeight > 1 ? srcHeight / 2 : 1;
-		}
-		uint32_t dstWidth = m_Width;
-		uint32_t dstHeight = m_Height;
-		for (uint32_t level = 0; level < finestResident; level++)
-		{
-			VkImageBlit blit{};
-			blit.srcOffsets[0] = { 0, 0, 0 };
-			blit.srcOffsets[1] = { (int32_t)srcWidth, (int32_t)srcHeight, 1 };
-			blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, finestResident, 0, 1 };
-			blit.dstOffsets[0] = { 0, 0, 0 };
-			blit.dstOffsets[1] = { (int32_t)dstWidth, (int32_t)dstHeight, 1 };
-			blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1 };
-
-			vkCmdBlitImage(cmd, m_Image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
-
-			dstWidth = dstWidth > 1 ? dstWidth / 2 : 1;
-			dstHeight = dstHeight > 1 ? dstHeight / 2 : 1;
-		}
-
-		// Final transitions back to SHADER_READ - three per-level groups
-		// because the levels sit in two different old layouts (the same
-		// multi-barrier tail UploadAndGenerateMips uses). The whole image
-		// ends in SHADER_READ_ONLY_OPTIMAL, so the whole-image layout
-		// tracker is correct at the frame boundary.
-		std::vector<VkImageMemoryBarrier2> finalBarriers;
-
-		// (a) the finer filled levels [0, finestResident): blit-written.
-		if (finestResident > 0)
-		{
-			VkImageMemoryBarrier2 barrier{};
-			barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-			barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-			barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-			barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
-			barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.image = m_Image;
-			barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, finestResident, 0, 1 };
-			finalBarriers.push_back(barrier);
-		}
-
-		// (b) the coarser prefix levels (finestResident, totalLevels): copy-written.
-		if (firstMipCount > 1)
-		{
-			VkImageMemoryBarrier2 barrier{};
-			barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-			barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-			barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-			barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
-			barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.image = m_Image;
-			barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, finestResident + 1, firstMipCount - 1, 0, 1 };
-			finalBarriers.push_back(barrier);
-		}
-
-		// (c) the blit source itself: read from, never written into.
-		{
-			VkImageMemoryBarrier2 barrier{};
-			barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-			barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-			barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-			barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-			barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
-			barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.image = m_Image;
-			barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, finestResident, 1, 0, 1 };
-			finalBarriers.push_back(barrier);
-		}
-
-		VkDependencyInfo finalDep{};
-		finalDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-		finalDep.imageMemoryBarrierCount = (uint32_t)finalBarriers.size();
-		finalDep.pImageMemoryBarriers = finalBarriers.data();
-		vkCmdPipelineBarrier2(cmd, &finalDep);
-
-		device.EndSingleTimeCommands(cmd);
-
-		if (!device.BatchRetireStaging(staging.GetHandle(), staging.GetAllocation()))
-			staging.Shutdown();
-
-		m_CurrentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-	}
-
-	void VulkanImage2D::UploadMipLevel(uint32_t level, const std::vector<uint8_t>& pixels)
-	{
-		VulkanDevice& device = *m_RhiDevice->GetVulkan();
-
-		HEARTH_ASSERT(level < m_MipLevels, "VulkanImage2D: UploadMipLevel level out of range!");
-
-		uint32_t levelWidth = m_Width;
-		uint32_t levelHeight = m_Height;
-		for (uint32_t i = 0; i < level; i++)
-		{
-			levelWidth = levelWidth > 1 ? levelWidth / 2 : 1;
-			levelHeight = levelHeight > 1 ? levelHeight / 2 : 1;
-		}
-		HEARTH_ASSERT(pixels.size() == BlockOf(m_Format).LevelBytes(levelWidth, levelHeight), "VulkanImage2D: UploadMipLevel byte size doesn't match its level dimensions!");
-
-		VulkanBuffer staging;
-		staging.Init(device, pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VulkanBuffer::Memory::HostWrite, "Streaming Mip Upload Staging Buffer");
-		staging.SetData(pixels.data(), pixels.size());
-
-		VkCommandBuffer cmd = device.BeginSingleTimeCommands();
-
-		// Whole-image transitions per batch (the RHI's layout tracker is
-		// whole-image) - SHADER_READ -> TRANSFER_DST, one copy into the
-		// level, whole image back to SHADER_READ. The queue-ordered
-		// transition waits for the previous frame's sampling to finish
-		// before the copy overwrites the level (one graphics queue, both
-		// windows submit to it).
-		const bool firstUpload = (m_CurrentLayout == VK_IMAGE_LAYOUT_UNDEFINED);
-
-		{
-			VkImageMemoryBarrier2 toDst{};
-			toDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-			toDst.srcStageMask = firstUpload ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-			toDst.srcAccessMask = firstUpload ? VK_ACCESS_2_NONE : VK_ACCESS_2_SHADER_READ_BIT;
-			toDst.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-			toDst.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			toDst.oldLayout = m_CurrentLayout;
-			toDst.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			toDst.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			toDst.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			toDst.image = m_Image;
-			toDst.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, m_MipLevels, 0, 1 };
-
-			VkDependencyInfo toDstDep{};
-			toDstDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-			toDstDep.imageMemoryBarrierCount = 1;
-			toDstDep.pImageMemoryBarriers = &toDst;
-			vkCmdPipelineBarrier2(cmd, &toDstDep);
-		}
-
-		VkBufferImageCopy copyRegion{};
-		copyRegion.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1 };
-		copyRegion.imageExtent = { levelWidth, levelHeight, 1 };
-		vkCmdCopyBufferToImage(cmd, staging.GetHandle(), m_Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
-
-		{
-			VkImageMemoryBarrier2 toShaderRead{};
-			toShaderRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-			toShaderRead.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-			toShaderRead.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			toShaderRead.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-			toShaderRead.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
-			toShaderRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			toShaderRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			toShaderRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			toShaderRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			toShaderRead.image = m_Image;
-			toShaderRead.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, m_MipLevels, 0, 1 };
-
-			VkDependencyInfo toShaderReadDep{};
-			toShaderReadDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-			toShaderReadDep.imageMemoryBarrierCount = 1;
-			toShaderReadDep.pImageMemoryBarriers = &toShaderRead;
-			vkCmdPipelineBarrier2(cmd, &toShaderReadDep);
-		}
-
-		device.EndSingleTimeCommands(cmd);
-
 		if (!device.BatchRetireStaging(staging.GetHandle(), staging.GetAllocation()))
 			staging.Shutdown();
 

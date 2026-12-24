@@ -869,52 +869,32 @@ namespace hearth::rhi::webgpu {
 	}
 
 	TextureHandle WebGpuDevice::CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-		const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount)
+		const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName)
 	{
-		if (firstMipCount > 0 && firstMipCount < mipLevels.size())
-		{
-			if (IsBlockCompressed(format))
-			{
-				HEARTH_LOG_ERROR(LogWebGpu, "texture '{}': a block-compressed chain uploads whole, not its {} coarsest levels - not created",
-					debugName ? debugName : "", firstMipCount);
-				return {};
-			}
-			// The resident prefix, and each finer level the finest resident
-			// one repeated (every texel of a level is a 2x2 block of the next
-			// finer one), so every level holds valid texels.
-			const uint32_t texelBytes = TexelBytes(format);
-			std::vector<std::vector<uint8_t>> filled = mipLevels;
-			for (size_t level = mipLevels.size() - firstMipCount; level-- > 0;)
-			{
-				const uint32_t w = std::max(width >> level, 1u), h = std::max(height >> level, 1u);
-				const uint32_t cw = std::max(width >> (level + 1), 1u), ch = std::max(height >> (level + 1), 1u);
-				const std::vector<uint8_t>& coarse = filled[level + 1];
-				std::vector<uint8_t>& fine = filled[level];
-				fine.assign((size_t)w * h * texelBytes, 0);
-				for (uint32_t y = 0; y < h; ++y)
-					for (uint32_t x = 0; x < w; ++x)
-						std::memcpy(&fine[((size_t)y * w + x) * texelBytes],
-							&coarse[((size_t)std::min(y / 2, ch - 1) * cw + std::min(x / 2, cw - 1)) * texelBytes], texelBytes);
-			}
-			return CreateTextureFromBakedMips(width, height, filled, format, debugName, 0);
-		}
-		AssertDeviceThread("CreateTextureFromBakedMips");
+		const TextureHandle handle = CreateUnwrittenTexture(width, height, (uint32_t)std::max<size_t>(mipLevels.size(), 1), format, debugName);
+		if (const TextureEntry* entry = m_Textures.Get(handle))
+			WriteTextureLevels(entry->Texture, entry->PixelFormat, width, height, mipLevels);
+		return handle;
+	}
+
+	TextureHandle WebGpuDevice::CreateUnwrittenTexture(uint32_t width, uint32_t height, uint32_t mipCount, Format format, const char* debugName)
+	{
+		AssertDeviceThread("CreateUnwrittenTexture");
 		const uint32_t fullChain = (uint32_t)std::bit_width(std::max(width, height));
-		if (mipLevels.size() > fullChain)
+		if (mipCount == 0 || mipCount > fullChain)
 		{
 			HEARTH_LOG_ERROR(LogWebGpu, "texture '{}': {} levels for a {}x{} texture (a full chain is {}) - not created",
-				debugName ? debugName : "", mipLevels.size(), width, height, fullChain);
+				debugName ? debugName : "", mipCount, width, height, fullChain);
 			return {};
 		}
 		TextureDesc desc;
 		desc.PixelFormat = format;
 		desc.Width = width;
 		desc.Height = height;
-		desc.MipLevels = (uint32_t)std::max<size_t>(mipLevels.size(), 1);
+		desc.MipLevels = mipCount;
 		const TextureHandle handle = CreateTexture(desc, nullptr, 0, debugName);
 		if (TextureEntry* entry = m_Textures.Get(handle))
 		{
-			WriteTextureLevels(entry->Texture, entry->PixelFormat, width, height, mipLevels);
 			// A material texture: trilinear, anisotropic and repeating.
 			entry->DefaultLinear = true;
 			entry->DefaultSampler = DefaultSampler(true, true, true);
@@ -1117,25 +1097,37 @@ namespace hearth::rhi::webgpu {
 		WriteTextureLevels(entry->Texture, entry->PixelFormat, entry->Width, entry->Height, levels);
 	}
 
-	void WebGpuDevice::UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels)
+	bool WebGpuDevice::ReplaceTexture(TextureHandle handle, TextureHandle with)
 	{
-		AssertDeviceThread("UpdateTextureBakedMips");
-		TextureEntry* entry = m_Textures.Get(handle);
-		if (!entry || !entry->Texture)
+		AssertDeviceThread("ReplaceTexture");
+		TextureEntry* to = m_Textures.Get(handle);
+		TextureEntry* from = m_Textures.Get(with);
+		const char* refusal = nullptr;
+		if (!to || !from || !to->Owned || !from->Owned || to->Retiring || from->Retiring || to == from)
+			refusal = "two different textures the device made";
+		else if (IsDepthFormat(to->PixelFormat) || IsDepthFormat(from->PixelFormat) || to->StorageView || from->StorageView)
+			refusal = "colour textures not for storage";
+		else if (to->ViewCount != 0 || from->ViewCount != 0)
+			refusal = "textures without views";
+		else if (to->Dimension != from->Dimension)
+			refusal = "textures of one dimension";
+		if (refusal)
 		{
-			HEARTH_LOG_ERROR(LogWebGpu, "UpdateTextureBakedMips on an invalid texture");
-			return;
+			HEARTH_LOG_ERROR(LogWebGpu, "ReplaceTexture refused: it takes {}", refusal);
+			return false;
 		}
-		if (mipLevels.size() > entry->MipLevels)
-			HEARTH_LOG_ERROR(LogWebGpu, "{} levels for a texture of {}: the extra levels are dropped", mipLevels.size(), entry->MipLevels);
-		const std::vector<std::vector<uint8_t>> levels(mipLevels.begin(), mipLevels.begin() + std::min<size_t>(mipLevels.size(), entry->MipLevels));
-		WriteTextureLevels(entry->Texture, entry->PixelFormat, entry->Width, entry->Height, levels);
-	}
-
-	void WebGpuDevice::UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels)
-	{
-		AssertDeviceThread("UploadTextureMip");
-		SetTextureSubresource(handle, mip, 0, pixels.data(), pixels.size());
+		// The groups made of the old view are not looked up again.
+		ForgetResourceGroups(to->View);
+		std::swap(to->Texture, from->Texture);
+		std::swap(to->View, from->View);
+		std::swap(to->Width, from->Width);
+		std::swap(to->Height, from->Height);
+		std::swap(to->Depth, from->Depth);
+		std::swap(to->Layers, from->Layers);
+		std::swap(to->MipLevels, from->MipLevels);
+		std::swap(to->PixelFormat, from->PixelFormat);
+		DestroyTexture(with);
+		return true;
 	}
 
 	void WebGpuDevice::CopyTextureLevels(TextureHandle src, uint32_t srcMip, TextureHandle dst, uint32_t dstMip, uint32_t mipCount)

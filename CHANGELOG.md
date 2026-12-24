@@ -9,9 +9,12 @@ the API; every entry says what callers need to change.
 Block-compressed textures, level copies between textures, storage textures,
 and 3D texture copies to buffers. A caller needs no change; a host that
 lists the formats, resource kinds or texture states by number sees the new
-values at the end. A class implementing `rhi::CommandList` adds the `depth`
-parameter to its `CopyTextureToBuffer`, and one implementing `rhi::Device`
-adds `CopyTextureLevels`. `VulkanImage2D::UploadSubresource` and
+values at the end. A streamed texture is made another way: `firstMipCount`,
+`UploadTextureMip` and `UpdateTextureBakedMips` are gone, and
+`CreateUnwrittenTexture` and `ReplaceTexture` do their work for every
+format. A class implementing `rhi::CommandList` adds the `depth` parameter to
+its `CopyTextureToBuffer`, and one implementing `rhi::Device` adds
+`CopyTextureLevels` and those two. `VulkanImage2D::UploadSubresource` and
 `UploadRegion` take no texel size any more: it is the image's format's.
 
 - `rhi::Format` gains `BC7_UNORM`, `BC7_SRGB`, `BC5_UNORM`, `BC4_UNORM`,
@@ -26,13 +29,23 @@ adds `CopyTextureLevels`. `VulkanImage2D::UploadSubresource` and
   row's and a level's bytes and whether a rectangle is whole blocks. Every
   upload, copy and read of a compressed texture is in tight rows of blocks,
   a level's last row and column whole blocks whatever its size.
-- `CreateTextureFromBakedMips` takes the compressed formats, whole chains
-  only: no `firstMipCount`, since a blit cannot scale blocks up. On WebGPU a
+- `CreateTextureFromBakedMips` takes the compressed formats. On WebGPU a
   compressed texture's own size is whole blocks (WebGPU's rule).
 - `Device::CopyTextureLevels` copies whole levels of one texture into
   another of the same format on the GPU, with the uploads and before any
   work submitted after it: what a texture made again with more or fewer
   levels keeps.
+- `Device::ReplaceTexture` puts one texture's image behind another's handle:
+  the handle, its bindless entry and its sampler stay, and the old image is
+  retired. The size, the levels and the format may differ.
+- `Device::CreateUnwrittenTexture` makes a baked chain's texture with levels
+  that hold nothing yet, for filling over several frames.
+- `Device::CreateTextureFromBakedMips` loses `firstMipCount`, and
+  `UploadTextureMip` and `UpdateTextureBakedMips` are gone. They showed the
+  coarse levels scaled up inside the full-size image, which no
+  block-compressed texture can do and which held the full memory from the
+  start. Make a texture of the coarse levels, fill the whole one, and
+  replace the first with it.
 
 - `CommandList::CopyTextureToBuffer` takes `depth`: a 3D texture copies that
   many slices from its first, each `height` rows after the last (Vulkan and

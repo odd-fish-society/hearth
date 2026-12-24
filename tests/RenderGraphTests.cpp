@@ -35,7 +35,7 @@ namespace hearth::rg_tests {
 			return handle;
 		}
 		using rhi::Device::CreateTextureFromBakedMips;
-		rhi::TextureHandle CreateTextureFromBakedMips(uint32_t, uint32_t, const std::vector<std::vector<uint8_t>>&, rhi::Format, const char*, uint32_t) override
+		rhi::TextureHandle CreateTextureFromBakedMips(uint32_t, uint32_t, const std::vector<std::vector<uint8_t>>&, rhi::Format, const char*) override
 		{
 			TextureCreates++;
 			rhi::TextureHandle handle;
@@ -60,8 +60,8 @@ namespace hearth::rg_tests {
 		void SetTextureSubresource(rhi::TextureHandle, uint32_t, uint32_t, const void*, uint64_t) override {}
 		void SetTextureRegion(rhi::TextureHandle, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, const void*, uint64_t) override {}
 		rhi::TextureHandle CreateTextureView(rhi::TextureHandle, const rhi::TextureViewDesc&, const char*) override { return {}; }
-		void UpdateTextureBakedMips(rhi::TextureHandle, const std::vector<std::vector<uint8_t>>&) override {}
-		void UploadTextureMip(rhi::TextureHandle, uint32_t, const std::vector<uint8_t>&) override {}
+		rhi::TextureHandle CreateUnwrittenTexture(uint32_t, uint32_t, uint32_t, rhi::Format, const char*) override { return {}; }
+		bool ReplaceTexture(rhi::TextureHandle, rhi::TextureHandle) override { return false; }
 		void CopyTextureLevels(rhi::TextureHandle, uint32_t, rhi::TextureHandle, uint32_t, uint32_t) override {}
 		void SetTextureSampler(rhi::TextureHandle, rhi::SamplerHandle, rhi::TextureState) override {}
 		uint32_t GetBindlessIndex(rhi::TextureHandle) override { return 0; }

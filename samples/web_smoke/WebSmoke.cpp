@@ -696,6 +696,7 @@ struct Out {
 		};
 		std::vector<std::unique_ptr<CompressedCheck>> Compressed;
 		bool CompressedSizeRefused = false;
+		bool CompressedReplaced = true;
 		// Two rows of the copy source at the device's copy pitch, read where
 		// they lie; the copy records until the read starts.
 		rhi::BufferHandle PitchedRead;
@@ -833,7 +834,13 @@ struct Out {
 			check->Name = name;
 			for (uint32_t mip = 0; mip < 5; ++mip)
 				check->Levels.push_back(ValueBlocks(format, std::max(16u >> mip, 1u), std::max(8u >> mip, 1u), CompressedValue(mip)));
-			check->Whole = device.CreateTextureFromBakedMips(16, 8, check->Levels, format, name);
+			// Made as a streamed texture is: its coarse levels, then the
+			// whole chain put behind them.
+			check->Whole = device.CreateTextureFromBakedMips(8, 4, { check->Levels.begin() + 1, check->Levels.end() }, format, name);
+			const rhi::TextureHandle whole = device.CreateUnwrittenTexture(16, 8, 5, format, name);
+			device.CopyTextureLevels(check->Whole, 0, whole, 1, 4);
+			device.SetTextureRegion(whole, 0, 0, 0, 0, 16, 8, check->Levels[0].data(), check->Levels[0].size());
+			smoke.CompressedReplaced = device.ReplaceTexture(check->Whole, whole) && !device.ReplaceTexture(check->Whole, check->Whole) && smoke.CompressedReplaced;
 			rhi::TextureDesc desc;
 			desc.Width = 8;
 			desc.Height = 4;
@@ -1123,7 +1130,10 @@ struct Out {
 	{
 		webgpu::WebGpuDevice& device = *smoke.Device;
 		if (!smoke.Compressed.empty())
+		{
 			Check("compressed.partialBlocksRefused", smoke.CompressedSizeRefused, "10x8");
+			Check("compressed.replaced", smoke.CompressedReplaced, "the whole chain behind its coarse levels");
+		}
 		for (const auto& owned : smoke.Compressed)
 		{
 			Smoke::CompressedCheck* check = owned.get();

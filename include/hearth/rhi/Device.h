@@ -259,24 +259,25 @@ namespace hearth::rhi {
 		virtual TextureHandle CreateTexture(const TextureDesc& desc, const void* initialData, uint64_t dataSize, const char* debugName) = 0;
 		// The baked-mip path: every level already carries final pixels (the
 		// cooker baked them); one buffer->image copy per level, no blits.
-		// With `firstMipCount` (above 0 and below the chain's length) only
-		// the `firstMipCount` coarsest levels upload, and every finer level
-		// starts as the finest of them scaled up - a streamed texture's
-		// stand-in until UploadTextureMip brings each finer level. `format` is
-		// RGBA8 UNORM or sRGB (an sRGB one is decoded by the sampler), or a
-		// block-compressed one the device has (SupportsFormat; else logged
-		// and an invalid handle). A block-compressed texture takes no
-		// `firstMipCount`, its levels cannot be scaled up: make it with
-		// CreateTexture and write each level as it arrives. On WebGPU its
-		// width and height are whole blocks.
+		// `format` is RGBA8 UNORM or sRGB (an sRGB one is decoded by the
+		// sampler), or a block-compressed one the device has (SupportsFormat;
+		// else logged and an invalid handle). On WebGPU a compressed
+		// texture's width and height are whole blocks. The texture's own
+		// sampler is trilinear, anisotropic and repeating.
 		virtual TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName, uint32_t firstMipCount = 0) = 0;
+			const std::vector<std::vector<uint8_t>>& mipLevels, Format format, const char* debugName) = 0;
 		// The same in RGBA8 UNORM.
 		TextureHandle CreateTextureFromBakedMips(uint32_t width, uint32_t height,
-			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName, uint32_t firstMipCount = 0)
+			const std::vector<std::vector<uint8_t>>& mipLevels, const char* debugName)
 		{
-			return CreateTextureFromBakedMips(width, height, mipLevels, Format::R8G8B8A8_UNORM, debugName, firstMipCount);
+			return CreateTextureFromBakedMips(width, height, mipLevels, Format::R8G8B8A8_UNORM, debugName);
 		}
+		// The texture CreateTextureFromBakedMips makes, with `mipCount` levels
+		// (at most the full chain) that hold nothing yet. Write every one
+		// (SetTextureRegion, SetTextureSubresource, CopyTextureLevels) before
+		// anything samples it: over several frames for a large one, then put
+		// it behind the texture everything uses with ReplaceTexture.
+		virtual TextureHandle CreateUnwrittenTexture(uint32_t width, uint32_t height, uint32_t mipCount, Format format, const char* debugName) = 0;
 		// Wraps an image the CALLER owns (a framebuffer's colour
 		// attachment) as a samplable texture - the RHI owns only the view +
 		// bindless slot; DestroyTexture releases just those.
@@ -313,10 +314,14 @@ namespace hearth::rhi {
 		// subresources back through the same view. Destroy every view before
 		// its texture.
 		virtual TextureHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc, const char* debugName) = 0;
-		virtual void UpdateTextureBakedMips(TextureHandle handle, const std::vector<std::vector<uint8_t>>& mipLevels) = 0;
-		// One level of a baked texture's mip chain, in place (a streamed
-		// level arriving): `pixels` is the level in the texture's format.
-		virtual void UploadTextureMip(TextureHandle handle, uint32_t mip, const std::vector<uint8_t>& pixels) = 0;
+		// Puts `with`'s image behind `texture`: the handle, its bindless entry
+		// and its sampler stay, and everything that names them shows the new
+		// image from the next work recorded. The sizes, levels and formats may
+		// differ, the dimension may not. `with` is no texture after it, and
+		// the image `texture` had is retired like a destroyed texture's. Both
+		// are colour textures the device made, sampled now, without views and
+		// not for storage; false (logged), with nothing changed, otherwise.
+		virtual bool ReplaceTexture(TextureHandle texture, TextureHandle with) = 0;
 		// Copies `mipCount` whole levels on the GPU, every layer: level
 		// `srcMip` + i of `src` becomes level `dstMip` + i of `dst`. For a
 		// texture made again with more or fewer levels, which keeps the ones

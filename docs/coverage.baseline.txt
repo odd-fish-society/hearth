@@ -519,7 +519,6 @@ method:hearth::rhi::Device.GetLimits
 method:hearth::rhi::Device.GetQueue
 method:hearth::rhi::Device.ReloadShader
 method:hearth::rhi::Device.SetTextureData
-method:hearth::rhi::Device.UpdateTextureBakedMips
 method:hearth::rhi::Device.UploadBufferViaStaging
 method:hearth::rhi::Device.~Device
 method:hearth::rhi::FrameClient.Parked
@@ -634,7 +633,6 @@ method:hearth::rhi::VulkanImage2D.GetWidth
 method:hearth::rhi::VulkanImage2D.IsCube
 method:hearth::rhi::VulkanImage2D.IsDepth
 method:hearth::rhi::VulkanImage2D.IsSrgb
-method:hearth::rhi::VulkanImage2D.UpdateBakedMips
 method:hearth::rhi::VulkanImage2D.~VulkanImage2D
 method:hearth::rhi::VulkanPipeline.GetBindPoint
 method:hearth::rhi::VulkanPipeline.GetHandle
@@ -702,9 +700,7 @@ method:hearth::rhi::VulkanRhiDevice.SetTextureSubresource
 method:hearth::rhi::VulkanRhiDevice.ShutdownDevice
 method:hearth::rhi::VulkanRhiDevice.Submit
 method:hearth::rhi::VulkanRhiDevice.SupportsFormat
-method:hearth::rhi::VulkanRhiDevice.UpdateTextureBakedMips
 method:hearth::rhi::VulkanRhiDevice.UploadBufferViaStaging
-method:hearth::rhi::VulkanRhiDevice.UploadTextureMip
 method:hearth::rhi::VulkanRhiDevice.VulkanRhiDevice
 method:hearth::rhi::VulkanRhiDevice.WaitIdle
 method:hearth::rhi::VulkanRhiDevice.~VulkanRhiDevice
@@ -817,9 +813,7 @@ method:hearth::rhi::webgpu::WebGpuDevice.ReadBufferAsync
 method:hearth::rhi::webgpu::WebGpuDevice.ResourceSetEntry
 method:hearth::rhi::webgpu::WebGpuDevice.SetTextureData
 method:hearth::rhi::webgpu::WebGpuDevice.Submit
-method:hearth::rhi::webgpu::WebGpuDevice.UpdateTextureBakedMips
 method:hearth::rhi::webgpu::WebGpuDevice.UploadBufferViaStaging
-method:hearth::rhi::webgpu::WebGpuDevice.UploadTextureMip
 method:hearth::rhi::webgpu::WebGpuDevice.WaitIdle
 method:hearth::rhi::webgpu::WebGpuDevice.~WebGpuDevice
 method:hearth::rhi::webgpu::WebGpuPresenter.DepthFormat
