@@ -368,6 +368,8 @@ namespace hearth::rhi {
 		bool IsDeviceThread() const override { return m_Vulkan.IsGameThread(); }
 		uint64_t GetCompletedSubmitValue() override { return m_Vulkan.GetCompletedTimelineValue(); }
 		bool SupportsFormat(Format format, TextureUsage usage) const override;
+		/// The largest device-local heap's use and budget (Device::GetVideoMemory).
+		VideoMemory GetVideoMemory() const override;
 
 		/// Whether the device enabled pipeline-statistics queries (Device::SupportsPipelineStatistics).
 		bool SupportsPipelineStatistics() const override { return m_Vulkan.IsPipelineStatisticsSupported(); }

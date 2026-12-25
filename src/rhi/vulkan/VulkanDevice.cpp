@@ -655,6 +655,8 @@ namespace hearth::rhi {
 			const auto has = [&](const char* name) {
 				return std::any_of(available.begin(), available.end(), [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
 			};
+			// (Only asked of the physical device, which needs it there, not on.)
+			m_MemoryBudgetSupported = has(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 			if (has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && has(VK_KHR_RAY_QUERY_EXTENSION_NAME) && has(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME))
 			{
 				VkPhysicalDeviceVulkan12Features supported12{};

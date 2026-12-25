@@ -221,6 +221,17 @@ namespace hearth::rhi {
 		}
 	};
 
+	/// The GPU's own memory as the system sees it now (Device::GetVideoMemory).
+	struct VideoMemory
+	{
+		/// What this program has in use, in bytes. Memory it holds and has
+		/// nothing in is not counted.
+		uint64_t Used = 0;
+		/// What it may use before the system slows it down or moves things
+		/// out: the heap less what other programs take. 0: not known.
+		uint64_t Budget = 0;
+	};
+
 	// What one draw or dispatch may bind, per shader stage, and how big a
 	// push block may be - queried, never assumed: the WebGPU device asks the
 	// adapter for its maximums.

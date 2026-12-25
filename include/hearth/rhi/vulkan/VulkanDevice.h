@@ -172,6 +172,8 @@ namespace hearth::rhi {
 		// (VulkanImage2D's sampler) need to check this rather than assume it's
 		// on, requesting VK_TRUE without the feature enabled is a validation error.
 		bool IsSamplerAnisotropySupported() const { return m_SamplerAnisotropySupported; }
+		/// Whether the driver says how much memory a program may use (VK_EXT_memory_budget).
+		bool IsMemoryBudgetSupported() const { return m_MemoryBudgetSupported; }
 
 		// Non-solid polygon modes (VK_POLYGON_MODE_LINE - a wireframe
 		// pipeline) are an optional device feature too. Checked once
@@ -342,6 +344,7 @@ namespace hearth::rhi {
 
 		bool m_ValidationEnabled = false;
 		bool m_SamplerAnisotropySupported = false;
+		bool m_MemoryBudgetSupported = false;
 		bool m_FillModeNonSolidSupported = false;
 		bool m_ImageCubeArraySupported = false;
 		bool m_PipelineStatisticsQuerySupported = false; // the device feature, enabled when present

@@ -47,6 +47,10 @@ its `CopyTextureToBuffer`, and one implementing `rhi::Device` adds
   start. Make a texture of the coarse levels, fill the whole one, and
   replace the first with it.
 
+- `Device::GetVideoMemory` says how much of the GPU's own memory the program
+  uses and may use now, other programs' share taken off (`VideoMemory`;
+  Vulkan with `VK_EXT_memory_budget`, zeros elsewhere).
+
 - `CommandList::CopyTextureToBuffer` takes `depth`: a 3D texture copies that
   many slices from its first, each `height` rows after the last (Vulkan and
   WebGPU). It defaults to 1, and any other texture copies one slice as

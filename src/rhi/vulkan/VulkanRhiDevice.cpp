@@ -3110,6 +3110,34 @@ namespace hearth::rhi {
 		return limits;
 	}
 
+	VideoMemory VulkanRhiDevice::GetVideoMemory() const
+	{
+		if (!m_Vulkan.IsMemoryBudgetSupported())
+			return {};
+		VkPhysicalDeviceMemoryBudgetPropertiesEXT budgets{};
+		budgets.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+		VkPhysicalDeviceMemoryProperties2 properties{};
+		properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+		properties.pNext = &budgets;
+		vkGetPhysicalDeviceMemoryProperties2(const_cast<VulkanDevice&>(m_Vulkan).GetPhysicalDevice(), &properties);
+		// The largest: a discrete GPU may have a small one the CPU writes too.
+		const VkPhysicalDeviceMemoryProperties& memory = properties.memoryProperties;
+		VmaBudget blocks[VK_MAX_MEMORY_HEAPS]{};
+		vmaGetHeapBudgets(m_Vulkan.GetAllocator(), blocks);
+		VideoMemory video;
+		VkDeviceSize largest = 0;
+		for (uint32_t heap = 0; heap < memory.memoryHeapCount; heap++)
+			if ((memory.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 && memory.memoryHeaps[heap].size > largest)
+			{
+				largest = memory.memoryHeaps[heap].size;
+				// The allocator keeps blocks it has emptied, which the driver
+				// still counts: the next thing made goes there.
+				const VkDeviceSize empty = blocks[heap].statistics.blockBytes - blocks[heap].statistics.allocationBytes;
+				video = { budgets.heapUsage[heap] - std::min(budgets.heapUsage[heap], empty), budgets.heapBudget[heap] };
+			}
+		return video;
+	}
+
 	bool VulkanRhiDevice::SupportsFormat(Format format, TextureUsage usage) const
 	{
 		const VkFormat vkFormat = ToVkFormat(format);

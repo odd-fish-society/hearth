@@ -1915,6 +1915,41 @@ device.DestroyBuffer(volumeCopy);
 				device.DestroyBuffer(out);
 	}
 
+	TEST_CASE("rhi gpu: the device says how much of its memory is in use, and a texture counts")
+	{
+		Gpu gpu;
+		VulkanRhiDevice& device = gpu.Rhi;
+		const VideoMemory before = device.GetVideoMemory();
+		if (before.Budget == 0) // a driver that does not say
+		{
+			CHECK(before.Used == 0);
+			return;
+		}
+		// Written, so that a driver that waits for the first use counts it.
+		const std::vector<uint8_t> texels(4096 * 4096 * 4, 0x55);
+		TextureDesc desc;
+		desc.Width = desc.Height = 4096;
+		const TextureHandle texture = device.CreateTexture(desc, texels.data(), texels.size(), "64 MB");
+		CHECK(device.GetVideoMemory().Used >= before.Used + texels.size() / 2);
+		device.DestroyTexture(texture);
+
+		// Small ones share the allocator's blocks. Gone, they no longer count,
+		// though it keeps the blocks.
+		desc.Width = desc.Height = 512;
+		std::vector<TextureHandle> small;
+		for (int i = 0; i < 48; i++)
+			small.push_back(device.CreateTexture(desc, texels.data(), 512 * 512 * 4, "1 MB"));
+		const uint64_t full = device.GetVideoMemory().Used;
+		for (const TextureHandle handle : small)
+			device.DestroyTexture(handle);
+		for (uint32_t frame = 3; frame < 11; frame++)
+		{
+			gpu.BeginFrame(frame);
+			device.DrainRetireQueue();
+		}
+		CHECK(device.GetVideoMemory().Used + 40 * 1024 * 1024 <= full);
+	}
+
 	TEST_CASE("rhi gpu: copies move texture regions (colour and part of a depth texture), a depth clear value lands, async reads return texels and bytes")
 	{
 		Gpu gpu;

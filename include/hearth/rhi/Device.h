@@ -361,6 +361,10 @@ namespace hearth::rhi {
 		// block-compressed formats are sampled and copied only, BC and ASTC
 		// each where the GPU has them.
 		virtual bool SupportsFormat(Format format, TextureUsage usage) const = 0;
+		// The memory of the GPU's largest heap of its own, asked of the driver
+		// at each call: once a second is plenty. Zeros where nothing says
+		// (WebGPU, a driver without VK_EXT_memory_budget).
+		virtual VideoMemory GetVideoMemory() const { return {}; }
 
 		virtual SamplerHandle CreateSampler(const SamplerDesc& desc, const char* debugName) = 0;
 		virtual void DestroySampler(SamplerHandle handle) = 0;
