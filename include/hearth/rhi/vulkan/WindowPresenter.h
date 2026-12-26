@@ -198,6 +198,7 @@ namespace hearth::rhi {
 		std::vector<std::pair<VkCommandPool, VkCommandBuffer>> m_GraphLists;
 		std::vector<RecordJob> m_RecordJobs;
 		std::vector<VkCommandBuffer> m_SubmitLists;
+		uint32_t m_NextTrimmed = 0; // the record thread whose command pool gives back next
 		// Offscreen frames' submit values (the swapchain keeps them when
 		// there is one).
 		std::atomic<uint64_t> m_FrameLastValues[VulkanDevice::FramesInFlight] = {};

@@ -76,6 +76,9 @@ its `CopyTextureToBuffer`, and one implementing `rhi::Device` adds
 - Vulkan: a freed storage buffer's tombstone write stays in the descriptor
   log until every slot's set has applied it (it was dropped with the
   buffer's other writes).
+- A window's command pools give unused memory back, one pool a frame. A program
+  whose passes change in length as things come and go no longer grows for
+  minutes.
 
 ## 0.24.0
 

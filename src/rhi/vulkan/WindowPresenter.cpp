@@ -521,6 +521,12 @@ namespace hearth::rhi {
 			for (const auto& [pool, buffer] : frame.RetireCommandBuffers)
 				vkFreeCommandBuffers(m_Device->GetDevice(), pool, 1, &buffer);
 			frame.RetireCommandBuffers.clear();
+			// What a pool holds and no buffer uses goes back, one pool a
+			// frame: passes whose length changes as things come and go leave
+			// pieces that fit nothing, and a pool never gives them up itself.
+			vkTrimCommandPool(m_Device->GetDevice(), m_Device->GetCommandPool(frame.Slot, m_NextTrimmed), 0);
+			if (frame.Slot == m_WindowSlotBase) // each thread's pool of every slot in turn
+				m_NextTrimmed = (m_NextTrimmed + 1) % m_Device->GetRecordThreadCount();
 			// The slot's record-start reset: retire entries tagged for it can
 			// free.
 			m_RhiDevice.NoteSlotReset(frame.Slot);
